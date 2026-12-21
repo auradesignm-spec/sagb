@@ -1,0 +1,433 @@
+import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  Award,
+  Bell,
+  Building2,
+  CalendarClock,
+  CheckCheck,
+  LayoutDashboard,
+  Lightbulb,
+  Lock,
+  LogOut,
+  Menu,
+  MessageSquare,
+  Shield,
+  UserPlus,
+  UserRound,
+  X,
+} from 'lucide-react';
+import { usePortal } from '../context/PortalContext';
+import { notificationTypeLabel } from '../lib/notifications';
+import {
+  canAccessDepartment,
+  formatArabicDateTime,
+  isAdminUser,
+  roleLabelArabic,
+} from '../lib/rbac';
+import type { AppRoute, DepartmentSlug } from '../types/sagb';
+import { Avatar } from './Avatar';
+
+interface NavItem {
+  route: AppRoute;
+  label: string;
+  icon: React.FC<{ className?: string }>;
+  adminOnly?: boolean;
+  department?: DepartmentSlug;
+}
+
+const ROUTE_TITLES: Record<AppRoute, { title: string; section: string }> = {
+  dashboard: { title: 'لوحة القيادة الرئيسية', section: 'الرئيسية' },
+  chat: { title: 'المحادثات الداخلية', section: 'التواصل' },
+  'admin-requests': { title: 'طلبات الانضمام', section: 'الإدارة' },
+  'admin-roles': { title: 'إدارة الصلاحيات والأقسام', section: 'الإدارة' },
+  'admin-points': { title: 'نظام النقاط والترتيب', section: 'الإدارة' },
+  profile: { title: 'الملف الشخصي', section: 'الحساب' },
+  'dept-management': { title: 'قسم الإدارة', section: 'الأقسام' },
+  'dept-planning': { title: 'قسم التخطيط', section: 'الأقسام' },
+  'dept-ideas': { title: 'قسم الأفكار', section: 'الأقسام' },
+};
+
+export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const {
+    currentUser,
+    activeRoute,
+    setActiveRoute,
+    notifications,
+    unreadCount,
+    pendingRequestsCount,
+    markNotificationRead,
+    markAllNotificationsRead,
+    logout,
+    toast,
+    clearToast,
+  } = usePortal();
+
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  const isAdmin = isAdminUser(currentUser);
+
+  const primaryNav: NavItem[] = [
+    { route: 'dashboard', label: 'لوحة القيادة', icon: LayoutDashboard },
+    { route: 'chat', label: 'المحادثات', icon: MessageSquare },
+    { route: 'profile', label: 'الملف الشخصي', icon: UserRound },
+  ];
+
+  const adminNav: NavItem[] = [
+    { route: 'admin-requests', label: 'طلبات الانضمام', icon: UserPlus, adminOnly: true },
+    { route: 'admin-roles', label: 'الصلاحيات والأقسام', icon: Shield, adminOnly: true },
+    { route: 'admin-points', label: 'النقاط والترتيب', icon: Award },
+  ];
+
+  const departmentNav: NavItem[] = [
+    { route: 'dept-management', label: 'قسم الإدارة', icon: Building2, department: 'management' },
+    { route: 'dept-planning', label: 'قسم التخطيط', icon: CalendarClock, department: 'planning' },
+    { route: 'dept-ideas', label: 'قسم الأفكار', icon: Lightbulb, department: 'ideas' },
+  ];
+
+  const handleSelectRoute = (route: AppRoute, locked: boolean) => {
+    if (locked) return;
+    setActiveRoute(route);
+    setMobileOpen(false);
+    setNotifOpen(false);
+  };
+
+  const renderSidebarContent = () => (
+    <div className="flex flex-col h-full bg-[#0F0F13] border-l border-white/[0.08]">
+      {/* Brand */}
+      <div className="h-16 px-5 flex items-center justify-between border-b border-white/[0.08] shrink-0">
+        <button
+          type="button"
+          onClick={() => handleSelectRoute('dashboard', false)}
+          className="flex items-center gap-3 cursor-pointer"
+        >
+          <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#E50914] text-white font-extrabold text-base">
+            س
+          </span>
+          <span className="text-lg font-extrabold tracking-wide whitespace-nowrap">
+            ساجب
+          </span>
+        </button>
+        <button
+          type="button"
+          aria-label="إغلاق القائمة"
+          onClick={() => setMobileOpen(false)}
+          className="lg:hidden p-1.5 text-[#A1A1AA] hover:text-white cursor-pointer"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Navigation */}
+      <nav aria-label="التنقل الرئيسي" className="flex-1 overflow-y-auto px-3 py-5 space-y-6">
+        <div className="space-y-1">
+          <div className="px-3 mb-2 text-xs font-semibold text-zinc-500">عام</div>
+          {primaryNav.map((item) => {
+            const Icon = item.icon;
+            const active = activeRoute === item.route;
+            return (
+              <button
+                key={item.route}
+                type="button"
+                onClick={() => handleSelectRoute(item.route, false)}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-[#E50914]/15 text-white border border-[#E50914]/40'
+                    : 'text-[#A1A1AA] hover:text-white hover:bg-white/[0.04] border border-transparent'
+                }`}
+              >
+                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#FF1E2D]' : 'text-zinc-400'}`} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="space-y-1">
+          <div className="px-3 mb-2 text-xs font-semibold text-zinc-500">القيادة والتقييم</div>
+          {adminNav.map((item) => {
+            const locked = Boolean(item.adminOnly && !isAdmin);
+            const Icon = item.icon;
+            const active = activeRoute === item.route;
+            if (locked) return null;
+            return (
+              <button
+                key={item.route}
+                type="button"
+                onClick={() => handleSelectRoute(item.route, false)}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-[#E50914]/15 text-white border border-[#E50914]/40'
+                    : 'text-[#A1A1AA] hover:text-white hover:bg-white/[0.04] border border-transparent'
+                }`}
+              >
+                <span className="flex items-center gap-3">
+                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#FF1E2D]' : 'text-zinc-400'}`} />
+                  <span>{item.label}</span>
+                </span>
+                {item.route === 'admin-requests' && pendingRequestsCount > 0 && (
+                  <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#E50914] text-white font-mono text-[11px] font-bold flex items-center justify-center tabular-nums">
+                    {pendingRequestsCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="space-y-1">
+          <div className="px-3 mb-2 text-xs font-semibold text-zinc-500">الأقسام</div>
+          {departmentNav.map((item) => {
+            const allowed = item.department ? canAccessDepartment(currentUser, item.department) : true;
+            const Icon = item.icon;
+            const active = activeRoute === item.route;
+            return (
+              <button
+                key={item.route}
+                type="button"
+                disabled={!allowed}
+                onClick={() => handleSelectRoute(item.route, !allowed)}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
+                  !allowed
+                    ? 'text-zinc-600 cursor-not-allowed opacity-75 border border-transparent'
+                    : active
+                    ? 'bg-[#E50914]/15 text-white border border-[#E50914]/40 cursor-pointer'
+                    : 'text-[#A1A1AA] hover:text-white hover:bg-white/[0.04] border border-transparent cursor-pointer'
+                }`}
+              >
+                <span className="flex items-center gap-3">
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${
+                      !allowed ? 'text-zinc-600' : active ? 'text-[#FF1E2D]' : 'text-zinc-400'
+                    }`}
+                  />
+                  <span>{item.label}</span>
+                </span>
+                {!allowed && <Lock className="w-3.5 h-3.5 text-zinc-600 shrink-0" aria-label="قسم مقفل" />}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Current User Footer */}
+      <div className="p-3 border-t border-white/[0.08] shrink-0">
+        {currentUser && (
+          <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#14141A]">
+            <button
+              type="button"
+              onClick={() => handleSelectRoute('profile', false)}
+              className="flex items-center gap-2.5 min-w-0 flex-1 text-right cursor-pointer"
+            >
+              <Avatar name={currentUser.displayName} src={currentUser.photoURL} size="sm" />
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-white truncate">
+                  {currentUser.displayName}
+                </div>
+                <div className="text-xs text-[#A1A1AA] truncate">
+                  {roleLabelArabic(currentUser.role)} ·{' '}
+                  <span className="font-mono tabular-nums text-zinc-300">{currentUser.points}</span>
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              aria-label="تسجيل الخروج"
+              title="تسجيل الخروج"
+              onClick={() => void logout()}
+              className="p-2 rounded-lg text-zinc-400 hover:text-[#FF1E2D] hover:bg-white/[0.05] transition-colors cursor-pointer shrink-0"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const meta = ROUTE_TITLES[activeRoute];
+
+  return (
+    <div dir="rtl" className="min-h-screen bg-[#070709] text-white flex">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:block w-[260px] shrink-0 sticky top-0 h-screen no-print">
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Drawer */}
+      <AnimatePresence>
+        {mobileOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setMobileOpen(false)}
+              className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm lg:hidden no-print"
+            />
+            <motion.aside
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              className="fixed inset-y-0 right-0 z-50 w-[272px] lg:hidden no-print"
+            >
+              {renderSidebarContent()}
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* Main Content Shell */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-30 h-16 px-4 sm:px-8 bg-[#070709]/85 backdrop-blur-md border-b border-white/[0.08] flex items-center justify-between gap-4 no-print">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              aria-label="فتح القائمة"
+              onClick={() => setMobileOpen(true)}
+              className="lg:hidden p-2 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.06] cursor-pointer shrink-0"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="min-w-0 flex items-center gap-2 text-sm">
+              <span className="text-zinc-500 hidden sm:inline whitespace-nowrap">{meta.section}</span>
+              <span className="text-zinc-600 hidden sm:inline" aria-hidden="true">/</span>
+              <h1 className="font-bold text-white truncate whitespace-nowrap">{meta.title}</h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0 relative">
+            <button
+              type="button"
+              aria-label={`الإشعارات (${unreadCount} غير مقروءة)`}
+              onClick={() => setNotifOpen((prev) => !prev)}
+              className="relative p-2.5 rounded-lg bg-[#14141A] hover:bg-[#1C1C24] border border-white/[0.08] text-zinc-200 transition-colors cursor-pointer"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#E50914] text-white font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+
+            <AnimatePresence>
+              {notifOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setNotifOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <motion.div
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 6 }}
+                    transition={{ duration: 0.16 }}
+                    className="absolute left-0 top-12 z-40 w-[330px] sm:w-[360px] max-h-[440px] flex flex-col bg-[#14141A] border border-white/[0.12] rounded-xl shadow-2xl overflow-hidden"
+                  >
+                    <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-2">
+                      <h2 className="text-sm font-bold text-white">الإشعارات</h2>
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void markAllNotificationsRead()}
+                          className="inline-flex items-center gap-1 text-xs text-[#FF1E2D] hover:text-red-300 font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5" />
+                          <span>تحديد الكل كمقروء</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="overflow-y-auto divide-y divide-white/[0.06]">
+                      {notifications.length === 0 ? (
+                        <div className="p-8 text-center text-sm text-[#A1A1AA]">
+                          لا توجد إشعارات جديدة حالياً.
+                        </div>
+                      ) : (
+                        notifications.map((n) => (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => {
+                              void markNotificationRead(n.id);
+                              setActiveRoute(n.link);
+                              setNotifOpen(false);
+                            }}
+                            className={`w-full text-right p-4 transition-colors cursor-pointer hover:bg-white/[0.03] ${
+                              !n.read ? 'bg-[#E50914]/[0.05]' : ''
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 text-xs text-[#A1A1AA] mb-1">
+                              <span className={!n.read ? 'text-[#FF1E2D] font-semibold' : ''}>
+                                {notificationTypeLabel(n.type)}
+                              </span>
+                              <span className="tabular-nums">{formatArabicDateTime(n.createdAt)}</span>
+                            </div>
+                            <div className="text-sm font-bold text-white mb-0.5">{n.title}</div>
+                            <p className="text-xs text-[#A1A1AA] leading-relaxed">{n.message}</p>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </motion.div>
+                </>
+              )}
+            </AnimatePresence>
+          </div>
+        </header>
+
+        {/* Active Page Viewport */}
+        <main className="flex-1 px-4 py-6 sm:px-8 sm:py-8 max-w-[1380px] w-full mx-auto">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeRoute}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            >
+              {children}
+            </motion.div>
+          </AnimatePresence>
+        </main>
+      </div>
+
+      {/* Toast Feedback */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 14 }}
+            className="fixed bottom-6 left-6 z-50 no-print"
+          >
+            <div
+              role="status"
+              className={`px-4 py-3 rounded-lg border text-sm font-semibold shadow-2xl flex items-center gap-3 ${
+                toast.tone === 'error'
+                  ? 'bg-[#220B0E] border-red-500/40 text-red-200'
+                  : toast.tone === 'info'
+                  ? 'bg-[#14141A] border-white/[0.14] text-zinc-100'
+                  : 'bg-[#0C1F17] border-emerald-500/35 text-emerald-200'
+              }`}
+            >
+              <span>{toast.text}</span>
+              <button
+                type="button"
+                aria-label="إغلاق التنبيه"
+                onClick={clearToast}
+                className="text-current opacity-70 hover:opacity-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};

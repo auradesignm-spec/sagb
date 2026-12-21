@@ -1,0 +1,6 @@
+{
+  "name": "ساجب (SAGB) — بوابة القيادة الداخلية",
+  "description": "منصة داخلية متكاملة لوكالة التسويق الإبداعي ساجب لإدارة الأقسام والصلاحيات بالسحب والإفلات، نظام النقاط والترتيب، وإدارة الأفكار وتصدير تقارير PDF عربية احترافية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

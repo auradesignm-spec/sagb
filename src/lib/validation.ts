@@ -1,0 +1,180 @@
+import { z } from 'zod';
+import { IDEA_FORM_FIELDS } from '../config/ideaFormFields';
+import type { IdeaFormFieldConfig } from '../types/sagb';
+
+export function buildIdeaSchema(fields: IdeaFormFieldConfig[] = IDEA_FORM_FIELDS) {
+  const shape: Record<string, z.ZodTypeAny> = {};
+  for (const field of fields) {
+    const minLen = field.required ? (field.minLength ?? 1) : 0;
+    let schema = z
+      .string()
+      .trim()
+      .max(field.maxLength, `يجب ألا يتجاوز "${field.label}" ${field.maxLength} حرفاً`);
+
+    if (field.required) {
+      schema = schema.min(minLen, `حقل "${field.label}" مطلوب (على الأقل ${minLen} أحرف)`);
+    }
+    shape[field.id] = schema;
+  }
+  return z.object(shape);
+}
+
+export const ideaSubmissionSchema = buildIdeaSchema(IDEA_FORM_FIELDS);
+
+export const ideaReviewSchema = z.object({
+  status: z.enum(['new', 'reviewing', 'approved', 'rejected']),
+  feedback: z.string().trim().max(1200, 'يجب ألا تتجاوز الملاحظات 1200 حرف'),
+});
+
+export const awardPointsSchema = z.object({
+  targetUserId: z.string().trim().min(1, 'اختر العضو أولاً').max(128),
+  delta: z
+    .number({ error: 'أدخل رقماً صحيحاً للنقاط' })
+    .int('النقاط يجب أن تكون رقماً صحيحاً')
+    .refine((val) => val !== 0, 'يجب أن تكون قيمة النقاط غير صفرية')
+    .refine((val) => val >= -5000 && val <= 5000, 'الحد المسموح بين -5000 و +5000 نقطة'),
+  category: z.string().trim().min(2, 'اختر تصنيف النقاط').max(60),
+  reason: z
+    .string()
+    .trim()
+    .min(3, 'يجب كتابة سبب واضح لا يقل عن 3 أحرف')
+    .max(400, 'السبب يجب ألا يتجاوز 400 حرف'),
+});
+
+export const createTaskSchema = z.object({
+  title: z.string().trim().min(2, 'عنوان المهمة مطلوب').max(140),
+  description: z.string().trim().max(1200),
+  priority: z.enum(['high', 'medium', 'low']),
+  assigneeId: z.string().trim().min(1, 'اختر العضو المكلف').max(128),
+  dueDate: z.string().trim().max(32),
+});
+
+export const createAnnouncementSchema = z.object({
+  title: z.string().trim().min(3, 'عنوان الإعلان مطلوب').max(140),
+  body: z.string().trim().min(5, 'نص الإعلان قصير جداً').max(1500),
+});
+
+export const loginSchema = z.object({
+  email: z.string().trim().email('أدخل بريداً إلكترونياً صحيحاً'),
+  password: z.string().min(6, 'كلمة المرور يجب أن تكون 6 أحرف على الأقل'),
+});
+
+export const registerSchema = loginSchema.extend({
+  displayName: z.string().trim().min(2, 'الاسم الكامل مطلوب').max(80),
+  title: z.string().trim().min(2, 'المسمى الوظيفي مطلوب').max(80),
+});
+
+export const joinRequestUpdateSchema = z.object({
+  title: z.string().trim().min(2, 'أدخل المسمى الوظيفي المطلوب').max(80),
+  note: z.string().trim().max(500, 'الرسالة يجب ألا تتجاوز 500 حرف'),
+});
+
+export const approveJoinRequestSchema = z.object({
+  uid: z.string().trim().min(1).max(128),
+  title: z.string().trim().min(2, 'المسمى الوظيفي مطلوب').max(80),
+  role: z.enum(['admin', 'head', 'member']),
+  departmentIds: z.array(z.enum(['management', 'planning', 'ideas'])),
+  headDepartmentIds: z.array(z.enum(['management', 'planning', 'ideas'])),
+  initialPoints: z
+    .number({ error: 'أدخل رقماً صحيحاً للنقاط' })
+    .int('النقاط يجب أن تكون رقماً صحيحاً')
+    .min(0, 'النقاط الابتدائية يجب أن تكون صفراً أو أكثر')
+    .max(5000, 'الحد الأقصى للنقاط الابتدائية 5000'),
+  adminNote: z.string().trim().max(400),
+});
+
+export const chatMessageSchema = z
+  .object({
+    type: z.enum(['text', 'media', 'voice', 'sticker']),
+    text: z.string().trim().max(2000, 'الرسالة يجب ألا تتجاوز 2000 حرف'),
+    mediaUrl: z.string().trim().max(600, 'رابط الوسائط طويل جداً').optional(),
+    mediaName: z.string().trim().max(120).optional(),
+    voiceDurationSec: z
+      .number({ error: 'مدة التسجيل الصوتي غير صالحة' })
+      .int('مدة التسجيل يجب أن تكون بالثواني')
+      .min(1, 'التسجيل الصوتي قصير جداً')
+      .max(300, 'الحد الأقصى للرسالة الصوتية 5 دقائق')
+      .optional(),
+    stickerUrl: z.string().trim().max(600, 'رابط الملصق طويل جداً').optional(),
+    stickerLabel: z.string().trim().max(80).optional(),
+    stickerPackId: z.enum(['sagb-brand', 'reactions', 'campaigns']).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.type === 'text' && val.text.length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['text'],
+        message: 'اكتب نص الرسالة أولاً',
+      });
+    }
+    if (val.type === 'media') {
+      if (!val.mediaUrl) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['mediaUrl'],
+          message: 'أدخل رابط الوسائط (https://...)',
+        });
+      } else {
+        try {
+          const parsed = new URL(val.mediaUrl);
+          if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+            throw new Error('bad protocol');
+          }
+        } catch {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['mediaUrl'],
+            message: 'رابط الوسائط يجب أن يبدأ بـ https:// أو http://',
+          });
+        }
+      }
+    }
+    if (val.type === 'voice' && !val.voiceDurationSec) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['voiceDurationSec'],
+        message: 'سجّل ملاحظة صوتية قبل الإرسال',
+      });
+    }
+    if (val.type === 'sticker') {
+      const sUrl = val.stickerUrl || '';
+      const validRelative =
+        /^\/stickers\/[a-zA-Z0-9_\-]+\.(svg|png|webp)$/.test(sUrl) ||
+        /^\/api\/stickers\/file\/[a-zA-Z0-9_\-]+\.(png|webp)$/.test(sUrl);
+      let validHttps = false;
+      if (!validRelative) {
+        try {
+          validHttps = new URL(sUrl).protocol === 'https:';
+        } catch {
+          validHttps = false;
+        }
+      }
+      if (!validRelative && !validHttps) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['stickerUrl'],
+          message: 'رابط الملصق غير صالح.',
+        });
+      }
+    }
+  });
+
+export const chatChannelSettingsSchema = z.object({
+  sendPermission: z.enum(['all', 'admins_and_heads', 'admins_only']),
+  allowMedia: z.boolean(),
+  allowLinks: z.boolean(),
+  allowVoiceNotes: z.boolean(),
+  allowStickers: z.boolean(),
+  stickerUploadPermission: z.enum(['admins_only', 'admins_and_heads', 'all']),
+  locked: z.boolean(),
+});
+
+export const chatMuteSchema = z.object({
+  uid: z.string().trim().min(1, 'اختر العضو أولاً').max(128),
+  duration: z.enum(['15m', '1h', '24h', 'permanent']),
+  reason: z.string().trim().max(300, 'سبب الكتم يجب ألا يتجاوز 300 حرف'),
+});
+
+export function sanitizePlainText(input: string): string {
+  return input.replace(/[<>]/g, '').trim();
+}

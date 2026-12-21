@@ -1,0 +1,2196 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  arrayUnion,
+  collection,
+  deleteDoc,
+  doc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  Building2,
+  CalendarClock,
+  CheckCheck,
+  ExternalLink,
+  Eye,
+  Hash,
+  Image as ImageIcon,
+  Lightbulb,
+  Link2,
+  Lock,
+  Megaphone,
+  MessageSquare,
+  Mic,
+  Pin,
+  PinOff,
+  Reply,
+  Send,
+  Settings2,
+  ShieldAlert,
+  Square,
+  Sticker,
+  Trash2,
+  Unlock,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { usePortal } from '../context/PortalContext';
+import {
+  canUserAccessChannel,
+  canUserSendMessage,
+  checkMessageRateLimit,
+  computeSeenReceipts,
+  DEFAULT_CHAT_CHANNELS,
+  extractMentions,
+  isChannelModerator,
+  isSafeMediaUrl,
+  isUserMuted,
+  resolveMentionRecipients,
+  type SeenReader,
+} from '../lib/chat';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { dispatchNotificationEvent } from '../lib/notifications';
+import { formatArabicDateTime, generateSafeId, roleLabelArabic } from '../lib/rbac';
+import { isSafeStickerUrl } from '../lib/stickers';
+import {
+  chatChannelSettingsSchema,
+  chatMessageSchema,
+  chatMuteSchema,
+  sanitizePlainText,
+} from '../lib/validation';
+import type {
+  ChatChannel,
+  ChatChannelId,
+  ChatMessage,
+  ChatMessageType,
+  ChatMute,
+  ChatReplyRef,
+  ChatSendPermission,
+  ChatTypingUser,
+  CustomSticker,
+  MemberProfile,
+  StickerItem,
+  StickerPackId,
+  StickerUploadPermission,
+} from '../types/sagb';
+import { Avatar } from './Avatar';
+import { StickerPicker } from './StickerPicker';
+
+function tsToIso(val: unknown): string {
+  if (val && typeof val === 'object' && 'toDate' in val && typeof (val as { toDate: () => Date }).toDate === 'function') {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (typeof val === 'string') return val;
+  return new Date().toISOString();
+}
+
+function formatDuration(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function channelIcon(id: ChatChannelId) {
+  switch (id) {
+    case 'general':
+      return Hash;
+    case 'management':
+      return Building2;
+    case 'planning':
+      return CalendarClock;
+    case 'ideas':
+      return Lightbulb;
+  }
+}
+
+function permissionLabel(perm: ChatSendPermission): string {
+  switch (perm) {
+    case 'all':
+      return 'الجميع';
+    case 'admins_and_heads':
+      return 'الإدارة والمديرون';
+    case 'admins_only':
+      return 'إعلانات الأدمن فقط';
+  }
+}
+
+function renderMessageText(text: string): React.ReactNode {
+  const parts = text.split(/(@[a-zA-Z0-9_\u0600-\u06FF]+|https?:\/\/[^\s]+)/g);
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    if (part.startsWith('@')) {
+      return (
+        <span
+          key={idx}
+          className="inline-block px-1 rounded bg-[#E50914]/15 text-[#FF6B73] font-semibold"
+        >
+          {part}
+        </span>
+      );
+    }
+    if (/^https?:\/\//i.test(part) && isSafeMediaUrl(part)) {
+      return (
+        <a
+          key={idx}
+          href={part}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline decoration-white/30 hover:decoration-[#FF1E2D] text-red-300 hover:text-red-200 break-all"
+        >
+          {part}
+        </a>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+const VOICE_BARS = [35, 65, 45, 85, 55, 95, 40, 75, 60, 90, 50, 70, 35, 80, 55, 65, 45, 75];
+
+const MediaBubble: React.FC<{ url: string; name?: string }> = ({ url, name }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+  if (!isSafeMediaUrl(url)) return null;
+
+  return (
+    <div className="mt-2 max-w-[360px]">
+      {!imgFailed ? (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="block rounded-lg overflow-hidden border border-white/[0.1] bg-[#0B0B0E] hover:border-[#E50914]/45 transition-colors"
+        >
+          <img
+            src={url}
+            alt={name || 'وسائط مرفقة'}
+            referrerPolicy="no-referrer"
+            onError={() => setImgFailed(true)}
+            className="w-full max-h-[260px] object-cover"
+          />
+          {name && (
+            <div className="px-3 py-2 text-xs text-[#A1A1AA] truncate border-t border-white/[0.06]">
+              {name}
+            </div>
+          )}
+        </a>
+      ) : (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] hover:border-[#E50914]/45 transition-colors"
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            <Link2 className="w-4 h-4 text-[#FF1E2D] shrink-0" />
+            <span className="text-sm text-zinc-200 truncate">{name || url}</span>
+          </span>
+          <ExternalLink className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+        </a>
+      )}
+    </div>
+  );
+};
+
+const MiniSeenAvatar: React.FC<{ reader: SeenReader }> = ({ reader }) => {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [reader.photoURL]);
+
+  const initials =
+    reader.displayName
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 1)
+      .map((p) => p[0])
+      .join('') || 'س';
+
+  return (
+    <span
+      title={reader.displayName}
+      className="w-[18px] h-[18px] rounded-full overflow-hidden ring-2 ring-[#14141A] bg-[#1F1F28] flex items-center justify-center text-[9px] font-bold text-white shrink-0 select-none"
+    >
+      {reader.photoURL && !failed ? (
+        <img
+          src={reader.photoURL}
+          alt={reader.displayName}
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover object-top"
+        />
+      ) : (
+        <span className="bg-gradient-to-br from-[#E50914]/45 to-zinc-800 w-full h-full flex items-center justify-center">
+          {initials}
+        </span>
+      )}
+    </span>
+  );
+};
+
+export const ChatView: React.FC = () => {
+  const { currentUser, members: contextMembers, showToast } = usePortal();
+  const [liveMembers, setLiveMembers] = useState<MemberProfile[]>([]);
+  const [seenModalMsgId, setSeenModalMsgId] = useState<string | null>(null);
+
+  const members = useMemo<MemberProfile[]>(() => {
+    const byUid = new Map<string, MemberProfile>();
+    for (const m of contextMembers) byUid.set(m.uid, m);
+    for (const m of liveMembers) byUid.set(m.uid, m);
+    return Array.from(byUid.values());
+  }, [contextMembers, liveMembers]);
+
+  const [channelsMap, setChannelsMap] = useState<Record<ChatChannelId, ChatChannel>>(() => {
+    const map = {} as Record<ChatChannelId, ChatChannel>;
+    for (const c of DEFAULT_CHAT_CHANNELS) map[c.id] = c;
+    return map;
+  });
+  const [activeChannelId, setActiveChannelId] = useState<ChatChannelId>('general');
+  const [mobileChannelsOpen, setMobileChannelsOpen] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(true);
+  const [pendingMessages, setPendingMessages] = useState<ChatMessage[]>([]);
+  const [mutes, setMutes] = useState<ChatMute[]>([]);
+  const [myMute, setMyMute] = useState<ChatMute | null>(null);
+  const [typingUsers, setTypingUsers] = useState<ChatTypingUser[]>([]);
+  const [customStickers, setCustomStickers] = useState<CustomSticker[]>([]);
+
+  // Composer state
+  const [draft, setDraft] = useState('');
+  const [replyTo, setReplyTo] = useState<ChatReplyRef | null>(null);
+  const [mediaOpen, setMediaOpen] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
+  const [mediaUrl, setMediaUrl] = useState('');
+  const [mediaName, setMediaName] = useState('');
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+
+  // Mute form state (Moderator Drawer)
+  const [muteTargetUid, setMuteTargetUid] = useState('');
+  const [muteDuration, setMuteDuration] = useState<'15m' | '1h' | '24h' | 'permanent'>('1h');
+  const [muteReason, setMuteReason] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const messagesScrollRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const recentSentRef = useRef<number[]>([]);
+  const lastTypingWriteRef = useRef<number>(0);
+  const markedReadRef = useRef<Set<string>>(new Set());
+  const voiceTimerRef = useRef<number | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const bootstrappedRef = useRef(false);
+
+  const activeChannel = channelsMap[activeChannelId] || DEFAULT_CHAT_CHANNELS[0];
+  const isModerator = isChannelModerator(currentUser, activeChannelId);
+  const isAdmin = currentUser?.role === 'admin';
+
+  // Ensure active channel stays valid if permissions change
+  useEffect(() => {
+    if (currentUser && !canUserAccessChannel(currentUser, activeChannelId)) {
+      setActiveChannelId('general');
+    }
+  }, [activeChannelId, currentUser]);
+
+  // Live listener on members so newly approved members' photos appear immediately in seen receipts
+  useEffect(() => {
+    if (!currentUser) return;
+    const unsub = onSnapshot(
+      query(collection(db, 'members'), limit(100)),
+      (snap) => {
+        const list: MemberProfile[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            const deptIds = Array.isArray(data.departmentIds) ? data.departmentIds : [];
+            return {
+              uid: String(data.uid || d.id),
+              displayName: String(data.displayName || 'عضو ساجب'),
+              title: String(data.title || 'عضو الفريق'),
+              photoURL:
+                typeof data.photoURL === 'string' && data.photoURL ? data.photoURL : undefined,
+              role: (data.role as MemberProfile['role']) || 'member',
+              approvalStatus: (data.approvalStatus as MemberProfile['approvalStatus']) || 'pending',
+              points: typeof data.points === 'number' ? data.points : 0,
+              departmentIds: deptIds,
+              headDepartmentIds: Array.isArray(data.headDepartmentIds) ? data.headDepartmentIds : [],
+              writeDepartmentIds: Array.isArray(data.writeDepartmentIds)
+                ? data.writeDepartmentIds
+                : deptIds,
+              achievements: [],
+              createdAt: tsToIso(data.createdAt),
+              updatedAt: tsToIso(data.updatedAt),
+            };
+          })
+          .filter((m) => m.approvalStatus === 'approved' || currentUser.role === 'admin');
+        setLiveMembers(list);
+      },
+      () => {
+        // Silently keep contextMembers fallback
+      }
+    );
+    return unsub;
+  }, [currentUser]);
+
+  // Listen to chat_channels metadata & bootstrap missing docs if Admin
+  useEffect(() => {
+    if (!currentUser) return;
+    const unsub = onSnapshot(
+      query(collection(db, 'chat_channels'), limit(10)),
+      (snap) => {
+        const next: Record<ChatChannelId, ChatChannel> = {} as Record<ChatChannelId, ChatChannel>;
+        for (const c of DEFAULT_CHAT_CHANNELS) next[c.id] = c;
+
+        const existingIds = new Set<string>();
+        for (const d of snap.docs) {
+          const data = d.data();
+          const id = data.id as ChatChannelId;
+          if (!next[id]) continue;
+          existingIds.add(id);
+          next[id] = {
+            ...next[id],
+            name: String(data.name || next[id].name),
+            description: String(data.description || next[id].description),
+            sendPermission: (data.sendPermission as ChatSendPermission) || 'all',
+            allowMedia: Boolean(data.allowMedia),
+            allowLinks: Boolean(data.allowLinks),
+            allowVoiceNotes: Boolean(data.allowVoiceNotes),
+            allowStickers:
+              typeof data.allowStickers === 'boolean' ? data.allowStickers : true,
+            stickerUploadPermission:
+              (data.stickerUploadPermission as StickerUploadPermission) ||
+              next[id].stickerUploadPermission,
+            locked: Boolean(data.locked),
+            updatedAt: tsToIso(data.updatedAt),
+            updatedBy: String(data.updatedBy || 'system'),
+          };
+        }
+        setChannelsMap(next);
+
+        if (currentUser.role === 'admin' && !bootstrappedRef.current) {
+          const missing = DEFAULT_CHAT_CHANNELS.filter((c) => !existingIds.has(c.id));
+          if (missing.length > 0) {
+            bootstrappedRef.current = true;
+            const batch = writeBatch(db);
+            for (const c of missing) {
+              batch.set(doc(db, 'chat_channels', c.id), {
+                id: c.id,
+                name: c.name,
+                description: c.description,
+                departmentSlug: c.departmentSlug,
+                sendPermission: c.sendPermission,
+                allowMedia: c.allowMedia,
+                allowLinks: c.allowLinks,
+                allowVoiceNotes: c.allowVoiceNotes,
+                allowStickers: c.allowStickers,
+                stickerUploadPermission: c.stickerUploadPermission,
+                locked: c.locked,
+                updatedAt: serverTimestamp(),
+                updatedBy: currentUser.uid,
+              });
+            }
+            batch.commit().catch(() => {
+              bootstrappedRef.current = false;
+            });
+          } else {
+            bootstrappedRef.current = true;
+          }
+        }
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'chat_channels');
+      }
+    );
+    return unsub;
+  }, [currentUser]);
+
+  // Listen to custom uploaded stickers across the agency
+  useEffect(() => {
+    if (!currentUser) return;
+    const unsub = onSnapshot(
+      query(collection(db, 'custom_stickers'), orderBy('createdAt', 'desc'), limit(60)),
+      (snap) => {
+        const list: CustomSticker[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: String(data.id || d.id),
+              packId: (data.packId as StickerPackId) || 'sagb-brand',
+              label: String(data.label || 'ملصق مخصص'),
+              url: String(data.url || ''),
+              mimeType: (data.mimeType as 'image/png' | 'image/webp') || 'image/png',
+              width: typeof data.width === 'number' ? data.width : 256,
+              height: typeof data.height === 'number' ? data.height : 256,
+              sizeBytes: typeof data.sizeBytes === 'number' ? data.sizeBytes : 0,
+              uploadedBy: String(data.uploadedBy || ''),
+              uploadedByName: String(data.uploadedByName || 'عضو'),
+              createdAt: tsToIso(data.createdAt),
+            };
+          })
+          .filter((s) => isSafeStickerUrl(s.url));
+        setCustomStickers(list);
+      },
+      () => {
+        setCustomStickers([]);
+      }
+    );
+    return unsub;
+  }, [currentUser]);
+
+  // Listen to messages in active channel
+  useEffect(() => {
+    if (!currentUser || !canUserAccessChannel(currentUser, activeChannelId)) return;
+    setMessagesLoading(true);
+    setPendingMessages([]);
+    setReplyTo(null);
+    setMediaOpen(false);
+    setStickerOpen(false);
+    markedReadRef.current = new Set();
+
+    const msgQuery = query(
+      collection(db, 'chat_channels', activeChannelId, 'messages'),
+      orderBy('createdAt', 'desc'),
+      limit(80)
+    );
+
+    const unsub = onSnapshot(
+      msgQuery,
+      (snap) => {
+        const list: ChatMessage[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: String(data.id || d.id),
+              channelId: (data.channelId as ChatChannelId) || activeChannelId,
+              authorId: String(data.authorId || ''),
+              authorName: String(data.authorName || 'عضو ساجب'),
+              authorRole: (data.authorRole as ChatMessage['authorRole']) || 'member',
+              authorPhotoURL:
+                typeof data.authorPhotoURL === 'string' && data.authorPhotoURL
+                  ? data.authorPhotoURL
+                  : undefined,
+              type: (data.type as ChatMessageType) || 'text',
+              text: String(data.text || ''),
+              mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
+              mediaName: typeof data.mediaName === 'string' ? data.mediaName : undefined,
+              voiceDurationSec:
+                typeof data.voiceDurationSec === 'number' ? data.voiceDurationSec : undefined,
+              stickerUrl: typeof data.stickerUrl === 'string' ? data.stickerUrl : undefined,
+              stickerLabel: typeof data.stickerLabel === 'string' ? data.stickerLabel : undefined,
+              stickerPackId: (data.stickerPackId as StickerPackId | undefined) || undefined,
+              replyTo:
+                data.replyTo && typeof data.replyTo === 'object'
+                  ? (data.replyTo as ChatReplyRef)
+                  : null,
+              mentions: Array.isArray(data.mentions) ? (data.mentions as string[]) : [],
+              pinned: Boolean(data.pinned),
+              deleted: Boolean(data.deleted),
+              readBy: Array.isArray(data.readBy) ? (data.readBy as string[]) : [],
+              createdAt: tsToIso(data.createdAt),
+              updatedAt: tsToIso(data.updatedAt),
+            };
+          })
+          .reverse();
+
+        setMessages(list);
+        setMessagesLoading(false);
+        const serverIds = new Set(list.map((m) => m.id));
+        setPendingMessages((prev) => prev.filter((p) => !serverIds.has(p.id)));
+      },
+      (err) => {
+        setMessagesLoading(false);
+        handleFirestoreError(err, OperationType.LIST, `chat_channels/${activeChannelId}/messages`);
+      }
+    );
+
+    return unsub;
+  }, [activeChannelId, currentUser]);
+
+  // Listen to mute status (full list for moderators, own doc only for members)
+  useEffect(() => {
+    if (!currentUser || !canUserAccessChannel(currentUser, activeChannelId)) return;
+
+    if (isModerator) {
+      const unsub = onSnapshot(
+        query(collection(db, 'chat_channels', activeChannelId, 'mutes'), limit(50)),
+        (snap) => {
+          const list: ChatMute[] = snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              uid: String(data.uid || d.id),
+              targetName: String(data.targetName || 'عضو'),
+              reason: String(data.reason || ''),
+              mutedBy: String(data.mutedBy || ''),
+              permanent: Boolean(data.permanent),
+              mutedUntil: data.mutedUntil ? tsToIso(data.mutedUntil) : null,
+              createdAt: tsToIso(data.createdAt),
+            };
+          });
+          setMutes(list);
+          setMyMute(list.find((m) => m.uid === currentUser.uid) || null);
+        },
+        () => {
+          setMutes([]);
+        }
+      );
+      return unsub;
+    }
+
+    const unsub = onSnapshot(
+      doc(db, 'chat_channels', activeChannelId, 'mutes', currentUser.uid),
+      (snap) => {
+        if (!snap.exists()) {
+          setMyMute(null);
+          return;
+        }
+        const data = snap.data();
+        setMyMute({
+          uid: String(data.uid || currentUser.uid),
+          targetName: String(data.targetName || currentUser.displayName),
+          reason: String(data.reason || ''),
+          mutedBy: String(data.mutedBy || ''),
+          permanent: Boolean(data.permanent),
+          mutedUntil: data.mutedUntil ? tsToIso(data.mutedUntil) : null,
+          createdAt: tsToIso(data.createdAt),
+        });
+      },
+      () => {
+        setMyMute(null);
+      }
+    );
+    return unsub;
+  }, [activeChannelId, currentUser, isModerator]);
+
+  // Listen to typing indicators (filtered to recent < 6s)
+  useEffect(() => {
+    if (!currentUser || !canUserAccessChannel(currentUser, activeChannelId)) return;
+
+    const unsub = onSnapshot(
+      query(collection(db, 'chat_channels', activeChannelId, 'typing'), limit(20)),
+      (snap) => {
+        const list: ChatTypingUser[] = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            uid: String(data.uid || d.id),
+            displayName: String(data.displayName || 'عضو'),
+            updatedAt: tsToIso(data.updatedAt),
+          };
+        });
+        setTypingUsers(list);
+      },
+      () => {
+        setTypingUsers([]);
+      }
+    );
+
+    return () => {
+      unsub();
+      deleteDoc(doc(db, 'chat_channels', activeChannelId, 'typing', currentUser.uid)).catch(() => {
+        // Ignore cleanup errors on channel switch
+      });
+    };
+  }, [activeChannelId, currentUser]);
+
+  // Tick to expire old typing indicators cleanly
+  const [clockNow, setClockNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setClockNow(Date.now()), 2500);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const activeTyping = useMemo(
+    () =>
+      typingUsers.filter(
+        (t) =>
+          t.uid !== currentUser?.uid &&
+          clockNow - new Date(t.updatedAt).getTime() < 6500
+      ),
+    [clockNow, currentUser?.uid, typingUsers]
+  );
+
+  const displayedMessages = useMemo(() => {
+    const serverIds = new Set(messages.map((m) => m.id));
+    return [...messages, ...pendingMessages.filter((p) => !serverIds.has(p.id))];
+  }, [messages, pendingMessages]);
+
+  const pinnedMessages = useMemo(
+    () => messages.filter((m) => m.pinned && !m.deleted),
+    [messages]
+  );
+
+  const seenReceipts = useMemo(
+    () =>
+      computeSeenReceipts({
+        messages: displayedMessages,
+        members,
+        currentUserId: currentUser?.uid,
+      }),
+    [currentUser?.uid, displayedMessages, members]
+  );
+
+  const activeSeenReaders = seenModalMsgId
+    ? seenReceipts.readersByMessage[seenModalMsgId] || []
+    : [];
+
+  // Auto-scroll only the messages container to latest message
+  useEffect(() => {
+    const el = messagesScrollRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
+  }, [displayedMessages.length, activeChannelId]);
+
+  // Mark visible unread messages from others as read (throttled via ref Set, capped at 50 per Firestore rules)
+  useEffect(() => {
+    if (!currentUser) return;
+    const unread = messages
+      .filter(
+        (m) =>
+          !m.deleted &&
+          m.authorId !== currentUser.uid &&
+          m.readBy.length < 50 &&
+          !m.readBy.includes(currentUser.uid) &&
+          !markedReadRef.current.has(m.id)
+      )
+      .slice(-8);
+
+    if (unread.length === 0) return;
+    for (const m of unread) {
+      markedReadRef.current.add(m.id);
+      updateDoc(doc(db, 'chat_channels', activeChannelId, 'messages', m.id), {
+        readBy: arrayUnion(currentUser.uid),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        markedReadRef.current.delete(m.id);
+      });
+    }
+  }, [activeChannelId, currentUser, messages]);
+
+  const eligibleMembers = useMemo<MemberProfile[]>(
+    () => members.filter((m) => m.approvalStatus === 'approved' && canUserAccessChannel(m, activeChannelId)),
+    [activeChannelId, members]
+  );
+
+  const muteCandidates = useMemo(
+    () => eligibleMembers.filter((m) => m.role !== 'admin' && m.uid !== currentUser?.uid),
+    [currentUser?.uid, eligibleMembers]
+  );
+
+  const sendStatus = useMemo(
+    () =>
+      canUserSendMessage({
+        user: currentUser,
+        channel: activeChannel,
+        mute: myMute,
+        nowMs: clockNow,
+      }),
+    [activeChannel, clockNow, currentUser, myMute]
+  );
+
+  const activeMutes = useMemo(
+    () => mutes.filter((m) => isUserMuted(m, clockNow)),
+    [clockNow, mutes]
+  );
+
+  // Clean up voice timer/recorder on unmount
+  const stopVoiceRecording = useCallback(() => {
+    if (voiceTimerRef.current) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+      mediaRecorderRef.current.stream.getTracks().forEach((tr) => tr.stop());
+    }
+    mediaRecorderRef.current = null;
+    setVoiceActive(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopVoiceRecording();
+    };
+  }, [stopVoiceRecording]);
+
+  const emitTypingPing = useCallback(() => {
+    if (!currentUser || !sendStatus.allowed) return;
+    const now = Date.now();
+    if (now - lastTypingWriteRef.current < 2200) return;
+    lastTypingWriteRef.current = now;
+    setDoc(doc(db, 'chat_channels', activeChannelId, 'typing', currentUser.uid), {
+      uid: currentUser.uid,
+      displayName: currentUser.displayName,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {
+      // Non-critical presence update
+    });
+  }, [activeChannelId, currentUser, sendStatus.allowed]);
+
+  const clearTypingPing = useCallback(() => {
+    if (!currentUser) return;
+    deleteDoc(doc(db, 'chat_channels', activeChannelId, 'typing', currentUser.uid)).catch(() => {
+      // Non-critical presence cleanup
+    });
+  }, [activeChannelId, currentUser]);
+
+  const handleDraftChange = (value: string) => {
+    setDraft(value);
+    const cursorMatch = value.match(/(?:^|\s)@([a-zA-Z0-9_\u0600-\u06FF]*)$/);
+    setMentionQuery(cursorMatch ? cursorMatch[1].toLowerCase() : null);
+    if (value.trim().length > 0) {
+      emitTypingPing();
+    } else {
+      clearTypingPing();
+    }
+  };
+
+  const insertMention = (token: string) => {
+    const updated = draft.replace(/(^|\s)@[a-zA-Z0-9_\u0600-\u06FF]*$/, `$1@${token} `);
+    setDraft(updated);
+    setMentionQuery(null);
+    composerRef.current?.focus();
+  };
+
+  const mentionSuggestions = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const roleOptions = [
+      { token: 'everyone', label: 'الجميع (@everyone)' },
+      { token: 'admin', label: 'الأدمن (@admin)' },
+      { token: 'head', label: 'المديرون (@head)' },
+    ];
+    const memberOptions = eligibleMembers
+      .filter((m) => m.uid !== currentUser?.uid)
+      .map((m) => ({
+        token: m.displayName.trim().split(/\s+/)[0] || m.displayName,
+        label: `${m.displayName} · ${roleLabelArabic(m.role)}`,
+      }));
+    const all = [...roleOptions, ...memberOptions];
+    if (!mentionQuery) return all.slice(0, 6);
+    return all
+      .filter(
+        (opt) =>
+          opt.token.toLowerCase().includes(mentionQuery) ||
+          opt.label.toLowerCase().includes(mentionQuery)
+      )
+      .slice(0, 6);
+  }, [currentUser?.uid, eligibleMembers, mentionQuery]);
+
+  const dispatchChatNotifications = useCallback(
+    async (msgText: string, messageType: ChatMessageType) => {
+      if (!currentUser) return;
+      const snippet = sanitizePlainText(
+        msgText ||
+          (messageType === 'media'
+            ? 'أرسل وسائط جديدة'
+            : messageType === 'sticker'
+            ? 'أرسل ملصقاً'
+            : 'أرسل رسالة صوتية')
+      ).slice(0, 120);
+
+      // 1. Mention notifications
+      const mentionRecipients = resolveMentionRecipients({
+        text: msgText,
+        senderId: currentUser.uid,
+        members: eligibleMembers,
+        channelId: activeChannelId,
+      });
+
+      if (mentionRecipients.length > 0) {
+        await dispatchNotificationEvent(
+          {
+            type: 'ON_CHAT_MENTION',
+            recipientIds: mentionRecipients,
+            title: `إشارة في #${activeChannel.name}`,
+            message: `${currentUser.displayName}: ${snippet}`,
+            link: 'chat',
+          },
+          async (items) => {
+            const batch = writeBatch(db);
+            for (const item of items) {
+              batch.set(doc(db, 'notifications', item.id), {
+                ...item,
+                createdAt: serverTimestamp(),
+              });
+            }
+            try {
+              await batch.commit();
+            } catch {
+              // Non-blocking notification failure
+            }
+          }
+        );
+      }
+
+      // 2. Announcement notifications (Admin posting inside admins_only channel)
+      if (currentUser.role === 'admin' && activeChannel.sendPermission === 'admins_only') {
+        const alreadyNotified = new Set(mentionRecipients);
+        const others = eligibleMembers
+          .filter((m) => m.uid !== currentUser.uid && !alreadyNotified.has(m.uid))
+          .map((m) => m.uid)
+          .slice(0, 40);
+        if (others.length > 0) {
+          await dispatchNotificationEvent(
+            {
+              type: 'ON_CHAT_ANNOUNCEMENT',
+              recipientIds: others,
+              title: `إعلان جديد في #${activeChannel.name}`,
+              message: `${currentUser.displayName}: ${snippet}`,
+              link: 'chat',
+            },
+            async (items) => {
+              const batch = writeBatch(db);
+              for (const item of items) {
+                batch.set(doc(db, 'notifications', item.id), {
+                  ...item,
+                  createdAt: serverTimestamp(),
+                });
+              }
+              try {
+                await batch.commit();
+              } catch {
+                // Non-blocking notification failure
+              }
+            }
+          );
+        }
+      }
+    },
+    [activeChannel.name, activeChannel.sendPermission, activeChannelId, currentUser, eligibleMembers]
+  );
+
+  const sendMessage = async (opts: {
+    type: ChatMessageType;
+    text: string;
+    mediaUrl?: string;
+    mediaName?: string;
+    voiceDurationSec?: number;
+    stickerUrl?: string;
+    stickerLabel?: string;
+    stickerPackId?: StickerPackId;
+  }) => {
+    if (!currentUser || sending) return;
+
+    const cleanText = sanitizePlainText(opts.text);
+    const parsed = chatMessageSchema.safeParse({
+      type: opts.type,
+      text: cleanText,
+      mediaUrl: opts.mediaUrl?.trim() || undefined,
+      mediaName: opts.mediaName ? sanitizePlainText(opts.mediaName) : undefined,
+      voiceDurationSec: opts.voiceDurationSec,
+      stickerUrl: opts.stickerUrl?.trim() || undefined,
+      stickerLabel: opts.stickerLabel ? sanitizePlainText(opts.stickerLabel) : undefined,
+      stickerPackId: opts.stickerPackId,
+    });
+
+    if (!parsed.success) {
+      showToast(parsed.error.issues[0]?.message || 'تحقق من محتوى الرسالة', 'error');
+      return;
+    }
+
+    const policyCheck = canUserSendMessage({
+      user: currentUser,
+      channel: activeChannel,
+      mute: myMute,
+      messageType: opts.type,
+      text: cleanText,
+    });
+    if (!policyCheck.allowed) {
+      showToast(policyCheck.reason || 'الإرسال غير متاح حالياً.', 'error');
+      return;
+    }
+
+    const nowMs = Date.now();
+    const rate = checkMessageRateLimit(recentSentRef.current, nowMs);
+    if (!rate.allowed) {
+      showToast(rate.reason || 'انتظر لحظة قبل الإرسال مجدداً.', 'error');
+      return;
+    }
+
+    recentSentRef.current = [...recentSentRef.current.filter((t) => nowMs - t < 15_000), nowMs];
+    const msgId = generateSafeId('msg');
+    const mentions = extractMentions(cleanText);
+    const nowIso = new Date().toISOString();
+
+    const optimistic: ChatMessage = {
+      id: msgId,
+      channelId: activeChannelId,
+      authorId: currentUser.uid,
+      authorName: currentUser.displayName,
+      authorRole: currentUser.role,
+      authorPhotoURL: currentUser.photoURL,
+      type: opts.type,
+      text: cleanText,
+      mediaUrl: parsed.data.mediaUrl,
+      mediaName: parsed.data.mediaName,
+      voiceDurationSec: parsed.data.voiceDurationSec,
+      stickerUrl: parsed.data.stickerUrl,
+      stickerLabel: parsed.data.stickerLabel,
+      stickerPackId: parsed.data.stickerPackId,
+      replyTo: replyTo || null,
+      mentions,
+      pinned: false,
+      deleted: false,
+      readBy: [currentUser.uid],
+      pending: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    // Optimistic UI update
+    setPendingMessages((prev) => [...prev, optimistic]);
+    setDraft('');
+    setReplyTo(null);
+    setMentionQuery(null);
+    setMediaUrl('');
+    setMediaName('');
+    setMediaOpen(false);
+    setStickerOpen(false);
+    clearTypingPing();
+    setSending(true);
+
+    const payload: Record<string, unknown> = {
+      id: msgId,
+      channelId: activeChannelId,
+      authorId: currentUser.uid,
+      authorName: currentUser.displayName,
+      authorRole: currentUser.role,
+      type: opts.type,
+      text: cleanText,
+      mentions,
+      pinned: false,
+      deleted: false,
+      readBy: [currentUser.uid],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (currentUser.photoURL) payload.authorPhotoURL = currentUser.photoURL;
+    if (parsed.data.mediaUrl) payload.mediaUrl = parsed.data.mediaUrl;
+    if (parsed.data.mediaName) payload.mediaName = parsed.data.mediaName;
+    if (typeof parsed.data.voiceDurationSec === 'number') {
+      payload.voiceDurationSec = parsed.data.voiceDurationSec;
+    }
+    if (parsed.data.stickerUrl) payload.stickerUrl = parsed.data.stickerUrl;
+    if (parsed.data.stickerLabel) payload.stickerLabel = parsed.data.stickerLabel;
+    if (parsed.data.stickerPackId) payload.stickerPackId = parsed.data.stickerPackId;
+    if (optimistic.replyTo) {
+      payload.replyTo = optimistic.replyTo;
+    }
+
+    try {
+      await setDoc(doc(db, 'chat_channels', activeChannelId, 'messages', msgId), payload);
+      void dispatchChatNotifications(cleanText, opts.type);
+    } catch (err) {
+      // Rollback optimistic message
+      setPendingMessages((prev) => prev.filter((p) => p.id !== msgId));
+      setDraft(opts.text);
+      const msg =
+        err instanceof Error && err.message.includes('permission')
+          ? 'تم رفض الرسالة حسب صلاحيات القناة أو الكتم.'
+          : 'تعذّر إرسال الرسالة، يرجى المحاولة مجدداً.';
+      showToast(msg, 'error');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleToggleVoice = async () => {
+    if (voiceActive) {
+      const duration = Math.max(1, voiceSeconds);
+      stopVoiceRecording();
+      setVoiceSeconds(0);
+      await sendMessage({
+        type: 'voice',
+        text: draft.trim() || 'رسالة صوتية',
+        voiceDurationSec: Math.min(300, duration),
+      });
+      return;
+    }
+
+    if (!activeChannel.allowVoiceNotes && !isAdmin) {
+      showToast('إرسال الرسائل الصوتية معطّل في هذه القناة.', 'error');
+      return;
+    }
+
+    try {
+      if (navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined') {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const recorder = new MediaRecorder(stream);
+        mediaRecorderRef.current = recorder;
+        recorder.start();
+      }
+    } catch {
+      // Fallback to silent duration timer when mic permission is unavailable in sandbox/iframe
+      showToast('تم تفعيل مؤقت التسجيل الصوتي بدون ميكروفون.', 'info');
+    }
+
+    setVoiceSeconds(0);
+    setVoiceActive(true);
+    voiceTimerRef.current = window.setInterval(() => {
+      setVoiceSeconds((prev) => prev + 1);
+    }, 1000);
+  };
+
+  useEffect(() => {
+    if (voiceActive && voiceSeconds >= 300) {
+      stopVoiceRecording();
+      showToast('تم إيقاف التسجيل عند الحد الأقصى (5 دقائق).', 'info');
+    }
+  }, [showToast, stopVoiceRecording, voiceActive, voiceSeconds]);
+
+  const handleTogglePin = async (msg: ChatMessage) => {
+    if (!isModerator) return;
+    try {
+      await updateDoc(doc(db, 'chat_channels', activeChannelId, 'messages', msg.id), {
+        pinned: !msg.pinned,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(!msg.pinned ? 'تم تثبيت الرسالة' : 'تم إلغاء تثبيت الرسالة', 'info');
+    } catch {
+      showToast('تعذّر تحديث حالة التثبيت', 'error');
+    }
+  };
+
+  const handleDeleteMessage = async (msg: ChatMessage) => {
+    if (!currentUser) return;
+    if (msg.authorId !== currentUser.uid && !isModerator) return;
+    try {
+      const updatePayload: Record<string, unknown> = {
+        deleted: true,
+        text: '',
+        updatedAt: serverTimestamp(),
+      };
+      if (msg.pinned) {
+        updatePayload.pinned = false;
+      }
+      await updateDoc(doc(db, 'chat_channels', activeChannelId, 'messages', msg.id), updatePayload);
+      showToast('تم حذف الرسالة', 'info');
+    } catch {
+      showToast('تعذّر حذف الرسالة', 'error');
+    }
+  };
+
+  const updateChannelSettings = async (patch: Partial<ChatChannel>) => {
+    if (!currentUser || !isModerator) return;
+    const nextState: ChatChannel = {
+      ...activeChannel,
+      ...patch,
+      updatedBy: currentUser.uid,
+      updatedAt: new Date().toISOString(),
+    };
+    const parsed = chatChannelSettingsSchema.safeParse({
+      sendPermission: nextState.sendPermission,
+      allowMedia: nextState.allowMedia,
+      allowLinks: nextState.allowLinks,
+      allowVoiceNotes: nextState.allowVoiceNotes,
+      allowStickers: nextState.allowStickers,
+      stickerUploadPermission: nextState.stickerUploadPermission,
+      locked: nextState.locked,
+    });
+    if (!parsed.success) return;
+
+    setSavingSettings(true);
+    setChannelsMap((prev) => ({ ...prev, [activeChannelId]: nextState }));
+
+    try {
+      await setDoc(doc(db, 'chat_channels', activeChannelId), {
+        id: activeChannelId,
+        name: activeChannel.name,
+        description: activeChannel.description,
+        departmentSlug: activeChannel.departmentSlug,
+        sendPermission: nextState.sendPermission,
+        allowMedia: nextState.allowMedia,
+        allowLinks: nextState.allowLinks,
+        allowVoiceNotes: nextState.allowVoiceNotes,
+        allowStickers: nextState.allowStickers,
+        stickerUploadPermission: nextState.stickerUploadPermission,
+        locked: nextState.locked,
+        updatedAt: serverTimestamp(),
+        updatedBy: currentUser.uid,
+      });
+      showToast('تم تحديث إعدادات القناة بنجاح.');
+    } catch {
+      setChannelsMap((prev) => ({ ...prev, [activeChannelId]: activeChannel }));
+      showToast('تعذّر حفظ إعدادات القناة (تأكد من صلاحية الإدارة).', 'error');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleMuteMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser || !isModerator) return;
+    const parsed = chatMuteSchema.safeParse({
+      uid: muteTargetUid,
+      duration: muteDuration,
+      reason: muteReason,
+    });
+    if (!parsed.success) {
+      showToast(parsed.error.issues[0]?.message || 'تحقق من بيانات الكتم', 'error');
+      return;
+    }
+
+    const target = members.find((m) => m.uid === parsed.data.uid);
+    if (!target) return;
+
+    const permanent = parsed.data.duration === 'permanent';
+    const msMap: Record<string, number> = {
+      '15m': 15 * 60_000,
+      '1h': 60 * 60_000,
+      '24h': 24 * 60 * 60_000,
+    };
+    const mutedUntilTs = permanent
+      ? null
+      : Timestamp.fromMillis(Date.now() + msMap[parsed.data.duration]);
+
+    try {
+      await setDoc(doc(db, 'chat_channels', activeChannelId, 'mutes', target.uid), {
+        uid: target.uid,
+        targetName: target.displayName,
+        reason: sanitizePlainText(parsed.data.reason),
+        mutedBy: currentUser.uid,
+        permanent,
+        mutedUntil: mutedUntilTs,
+        createdAt: serverTimestamp(),
+      });
+      setMuteTargetUid('');
+      setMuteReason('');
+      showToast(`تم كتم ${target.displayName} في #${activeChannel.name}`, 'info');
+    } catch {
+      showToast('تعذّر تنفيذ الكتم، تحقق من الصلاحيات.', 'error');
+    }
+  };
+
+  const handleUnmuteMember = async (uid: string, name: string) => {
+    if (!isModerator) return;
+    try {
+      await deleteDoc(doc(db, 'chat_channels', activeChannelId, 'mutes', uid));
+      showToast(`تم رفع الكتم عن ${name}`);
+    } catch {
+      showToast('تعذّر رفع الكتم', 'error');
+    }
+  };
+
+  const scrollToMessage = (id: string) => {
+    const el = document.getElementById(`chat-msg-${id}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const renderChannelList = () => (
+    <div className="flex flex-col h-full bg-[#0F0F13] border-l border-white/[0.08]">
+      <div className="px-4 py-4 border-b border-white/[0.08] flex items-center justify-between">
+        <div>
+          <h2 className="text-sm font-bold text-white">قنوات التواصل</h2>
+          <p className="text-xs text-[#A1A1AA] mt-0.5 tabular-nums">
+            {DEFAULT_CHAT_CHANNELS.filter((c) => canUserAccessChannel(currentUser, c.id)).length} قنوات متاحة
+          </p>
+        </div>
+        <button
+          type="button"
+          aria-label="إغلاق قائمة القنوات"
+          onClick={() => setMobileChannelsOpen(false)}
+          className="md:hidden p-1.5 text-zinc-400 hover:text-white cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
+        {DEFAULT_CHAT_CHANNELS.map((base) => {
+          const ch = channelsMap[base.id] || base;
+          const allowed = canUserAccessChannel(currentUser, ch.id);
+          const active = activeChannelId === ch.id;
+          const Icon = channelIcon(ch.id);
+
+          return (
+            <button
+              key={ch.id}
+              type="button"
+              disabled={!allowed}
+              onClick={() => {
+                if (!allowed) return;
+                setActiveChannelId(ch.id);
+                setMobileChannelsOpen(false);
+              }}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors ${
+                !allowed
+                  ? 'text-zinc-600 cursor-not-allowed opacity-70'
+                  : active
+                  ? 'bg-[#E50914]/15 text-white border border-[#E50914]/40 cursor-pointer'
+                  : 'text-[#A1A1AA] hover:text-white hover:bg-white/[0.04] border border-transparent cursor-pointer'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${
+                    !allowed ? 'text-zinc-600' : active ? 'text-[#FF1E2D]' : 'text-zinc-400'
+                  }`}
+                />
+                <span className="truncate">{ch.name}</span>
+              </span>
+              <span className="flex items-center gap-1.5 shrink-0">
+                {!allowed && <Lock className="w-3.5 h-3.5 text-zinc-600" aria-label="غير مصرح" />}
+                {allowed && ch.locked && (
+                  <Lock className="w-3.5 h-3.5 text-amber-400" aria-label="مقفلة" />
+                )}
+                {allowed && !ch.locked && ch.sendPermission === 'admins_only' && (
+                  <Megaphone className="w-3.5 h-3.5 text-[#FF1E2D]" aria-label="إعلانات فقط" />
+                )}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="p-3.5 border-t border-white/[0.08] text-xs text-zinc-500 leading-relaxed">
+        القنوات معزولة حسب صلاحيات الأقسام، وتُطبَّق سياسات الإرسال والكتم من الخادم مباشرة.
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="relative h-[calc(100dvh-9.5rem)] sm:h-[calc(100dvh-10.5rem)] min-h-[420px] rounded-xl overflow-hidden border border-white/[0.08] bg-[#14141A] flex">
+      {/* Desktop Channels Rail */}
+      <aside className="hidden md:block w-[230px] shrink-0 h-full">{renderChannelList()}</aside>
+
+      {/* Mobile Channels Overlay */}
+      <AnimatePresence>
+        {mobileChannelsOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setMobileChannelsOpen(false)}
+              className="fixed inset-0 z-30 bg-black/70 md:hidden"
+            />
+            <motion.aside
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ duration: 0.2 }}
+              className="fixed inset-y-0 right-0 z-40 w-[260px] md:hidden"
+            >
+              {renderChannelList()}
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* Main Chat Deck */}
+      <section className="flex-1 min-w-0 flex flex-col h-full bg-[#14141A]">
+        {/* Channel Header */}
+        <header className="px-4 sm:px-6 py-3.5 border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0 bg-[#14141A]">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileChannelsOpen(true)}
+              className="md:hidden p-2 rounded-lg bg-[#0F0F13] border border-white/[0.08] text-zinc-300 cursor-pointer shrink-0"
+              aria-label="عرض القنوات"
+            >
+              <MessageSquare className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-extrabold text-white truncate">
+                  #{activeChannel.name}
+                </h2>
+                {activeChannel.locked && (
+                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-label="قناة مقفلة" />
+                )}
+              </div>
+              <p className="text-xs text-[#A1A1AA] truncate mt-0.5">
+                {permissionLabel(activeChannel.sendPermission)}
+                <span className="mx-1.5 text-zinc-600">·</span>
+                <span className="tabular-nums">{eligibleMembers.length} عضو</span>
+                <span className="hidden sm:inline">
+                  <span className="mx-1.5 text-zinc-600">·</span>
+                  {activeChannel.description}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          {isModerator && (
+            <button
+              type="button"
+              onClick={() => setControlsOpen(true)}
+              className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#0F0F13] hover:bg-white/[0.06] border border-white/[0.08] text-xs font-bold text-white transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <Settings2 className="w-4 h-4 text-[#FF1E2D]" />
+              <span>إعدادات القناة</span>
+            </button>
+          )}
+        </header>
+
+        {/* Pinned Message Banner */}
+        {pinnedMessages.length > 0 && (
+          <div className="px-4 sm:px-6 py-2.5 bg-[#0F0F13] border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => scrollToMessage(pinnedMessages[pinnedMessages.length - 1].id)}
+              className="flex items-center gap-2.5 min-w-0 text-right cursor-pointer flex-1"
+            >
+              <Pin className="w-3.5 h-3.5 text-[#FF1E2D] shrink-0" />
+              <span className="text-xs font-bold text-zinc-300 shrink-0">مثبتة:</span>
+              <span className="text-xs text-[#A1A1AA] truncate">
+                {pinnedMessages[pinnedMessages.length - 1].authorName}:{' '}
+                {pinnedMessages[pinnedMessages.length - 1].text ||
+                  (pinnedMessages[pinnedMessages.length - 1].type === 'media'
+                    ? 'وسائط مرفقة'
+                    : pinnedMessages[pinnedMessages.length - 1].type === 'sticker'
+                    ? `ملصق: ${pinnedMessages[pinnedMessages.length - 1].stickerLabel || ''}`
+                    : 'رسالة صوتية')}
+              </span>
+            </button>
+            {isModerator && (
+              <button
+                type="button"
+                aria-label="إلغاء تثبيت الرسالة"
+                onClick={() => void handleTogglePin(pinnedMessages[pinnedMessages.length - 1])}
+                className="p-1 text-zinc-500 hover:text-white cursor-pointer shrink-0"
+              >
+                <PinOff className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Messages Stream */}
+        <div ref={messagesScrollRef} className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-4">
+          {messagesLoading ? (
+            <div className="h-full flex items-center justify-center text-sm text-[#A1A1AA]">
+              جارٍ تحميل محادثات #{activeChannel.name}...
+            </div>
+          ) : displayedMessages.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-center px-6">
+              <div className="w-12 h-12 rounded-xl bg-[#0F0F13] border border-white/[0.08] flex items-center justify-center mb-3">
+                <MessageSquare className="w-5 h-5 text-[#FF1E2D]" />
+              </div>
+              <p className="text-sm font-bold text-white">لا توجد رسائل في #{activeChannel.name} بعد</p>
+              <p className="text-xs text-[#A1A1AA] mt-1 max-w-xs">
+                ابدأ أول رسالة أو استخدم @ للإشارة إلى عضو أو مدير قسم.
+              </p>
+            </div>
+          ) : (
+            displayedMessages.map((msg) => {
+              const isMine = msg.authorId === currentUser?.uid;
+              const readers = seenReceipts.readersByMessage[msg.id] || [];
+              const inlineReaders = seenReceipts.inlineAvatarsByMessage[msg.id] || [];
+              const visibleInline = inlineReaders.slice(0, 5);
+              const extraInline = Math.max(0, inlineReaders.length - visibleInline.length);
+
+              return (
+                <div
+                  key={msg.id}
+                  id={`chat-msg-${msg.id}`}
+                  className={`group flex items-start gap-3 rounded-lg px-2.5 py-1.5 hover:bg-white/[0.025] transition-colors ${
+                    msg.pending ? 'opacity-65' : ''
+                  }`}
+                >
+                  <Avatar
+                    name={msg.authorName}
+                    src={msg.authorPhotoURL}
+                    size="sm"
+                    className="mt-0.5"
+                  />
+
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-baseline flex-wrap gap-x-2 gap-y-0.5">
+                      <span className="text-sm font-bold text-white">{msg.authorName}</span>
+                      <span className="text-[11px] font-semibold text-zinc-400">
+                        {roleLabelArabic(msg.authorRole)}
+                      </span>
+                      <span className="text-[11px] text-zinc-500 font-mono tabular-nums">
+                        {msg.pending ? 'جارٍ الإرسال...' : formatArabicDateTime(msg.createdAt)}
+                      </span>
+                      {msg.pinned && !msg.deleted && (
+                        <Pin className="w-3 h-3 text-[#FF1E2D] inline" aria-label="مثبتة" />
+                      )}
+                    </div>
+
+                    {msg.replyTo && !msg.deleted && (
+                      <button
+                        type="button"
+                        onClick={() => scrollToMessage(msg.replyTo!.id)}
+                        className="mt-1 mb-1 flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 bg-[#0F0F13] border border-white/[0.06] rounded px-2.5 py-1 max-w-full cursor-pointer"
+                      >
+                        <Reply className="w-3 h-3 text-[#FF1E2D] shrink-0" />
+                        <span className="font-semibold shrink-0">{msg.replyTo.authorName}:</span>
+                        <span className="truncate">{msg.replyTo.snippet}</span>
+                      </button>
+                    )}
+
+                    {msg.deleted ? (
+                      <p className="mt-1 text-sm italic text-zinc-500">تم حذف هذه الرسالة</p>
+                    ) : (
+                      <>
+                        {msg.text && (
+                          <p className="mt-1 text-sm text-zinc-200 leading-relaxed whitespace-pre-wrap break-words">
+                            {renderMessageText(msg.text)}
+                          </p>
+                        )}
+
+                        {msg.type === 'media' && msg.mediaUrl && (
+                          <MediaBubble url={msg.mediaUrl} name={msg.mediaName} />
+                        )}
+
+                        {msg.type === 'sticker' && msg.stickerUrl && isSafeStickerUrl(msg.stickerUrl) && (
+                          <div className="mt-1.5 inline-block">
+                            <img
+                              src={msg.stickerUrl}
+                              alt={msg.stickerLabel || 'ملصق'}
+                              title={msg.stickerLabel || 'ملصق'}
+                              loading="lazy"
+                              className="w-[138px] h-[138px] sm:w-[152px] sm:h-[152px] object-contain drop-shadow-[0_10px_22px_rgba(0,0,0,0.48)] select-none"
+                            />
+                          </div>
+                        )}
+
+                        {msg.type === 'voice' && (
+                          <div className="mt-2 inline-flex items-center gap-3 px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.08]">
+                            <span className="w-8 h-8 rounded-full bg-[#E50914]/15 flex items-center justify-center shrink-0">
+                              <Mic className="w-4 h-4 text-[#FF1E2D]" />
+                            </span>
+                            <div className="flex items-end gap-[3px] h-5" aria-hidden="true">
+                              {VOICE_BARS.map((h, i) => (
+                                <span
+                                  key={i}
+                                  style={{ height: `${h}%` }}
+                                  className="w-[3px] rounded-full bg-zinc-500/70"
+                                />
+                              ))}
+                            </div>
+                            <span className="text-xs font-mono tabular-nums text-zinc-300 shrink-0">
+                              {formatDuration(msg.voiceDurationSec || 0)}
+                            </span>
+                          </div>
+                        )}
+
+                        {!msg.pending && (
+                          <div className="mt-1.5 flex items-center gap-2">
+                            {inlineReaders.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => setSeenModalMsgId(msg.id)}
+                                title={`شوهدت بواسطة: ${inlineReaders.map((r) => r.displayName).join('، ')}`}
+                                className="inline-flex items-center gap-1.5 group/seen cursor-pointer rounded-full py-0.5 px-1 -mx-1 hover:bg-white/[0.05] transition-colors"
+                              >
+                                <span className="flex items-center -space-x-1 space-x-reverse">
+                                  {visibleInline.map((reader) => (
+                                    <MiniSeenAvatar key={reader.uid} reader={reader} />
+                                  ))}
+                                  {extraInline > 0 && (
+                                    <span className="w-[18px] h-[18px] rounded-full ring-2 ring-[#14141A] bg-zinc-800 text-[9px] font-mono font-bold text-zinc-200 flex items-center justify-center shrink-0">
+                                      +{extraInline}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="text-[11px] text-zinc-500 group-hover/seen:text-zinc-300 transition-colors">
+                                  {inlineReaders.length === 1
+                                    ? `شوهدت · ${inlineReaders[0].displayName}`
+                                    : `شوهدت · ${inlineReaders.length}`}
+                                </span>
+                              </button>
+                            ) : isMine && readers.length === 0 ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
+                                <CheckCheck className="w-3.5 h-3.5 text-zinc-600" />
+                                <span>تم الإرسال</span>
+                              </span>
+                            ) : null}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+
+                  {/* Quick Hover Actions */}
+                  {!msg.deleted && !msg.pending && (
+                    <div className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity flex items-center gap-1 bg-[#0F0F13] border border-white/[0.08] rounded-lg p-1 shrink-0">
+                      {readers.length > 0 && (
+                        <button
+                          type="button"
+                          title={`عرض من شاهد الرسالة (${readers.length})`}
+                          aria-label="عرض من شاهد الرسالة"
+                          onClick={() => setSeenModalMsgId(msg.id)}
+                          className="p-1.5 rounded text-zinc-400 hover:text-emerald-300 hover:bg-white/[0.06] cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        title="رد"
+                        aria-label="رد على الرسالة"
+                        onClick={() => {
+                          setReplyTo({
+                            id: msg.id,
+                            authorName: msg.authorName,
+                            snippet: (
+                              msg.text ||
+                              (msg.type === 'media'
+                                ? 'وسائط'
+                                : msg.type === 'sticker'
+                                ? `ملصق: ${msg.stickerLabel || ''}`
+                                : 'رسالة صوتية')
+                            ).slice(0, 80),
+                          });
+                          composerRef.current?.focus();
+                        }}
+                        className="p-1.5 rounded text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                      >
+                        <Reply className="w-3.5 h-3.5" />
+                      </button>
+                      {isModerator && (
+                        <button
+                          type="button"
+                          title={msg.pinned ? 'إلغاء التثبيت' : 'تثبيت الرسالة'}
+                          aria-label={msg.pinned ? 'إلغاء التثبيت' : 'تثبيت الرسالة'}
+                          onClick={() => void handleTogglePin(msg)}
+                          className="p-1.5 rounded text-zinc-400 hover:text-amber-300 hover:bg-white/[0.06] cursor-pointer"
+                        >
+                          {msg.pinned ? (
+                            <PinOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Pin className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      )}
+                      {(isMine || isModerator) && (
+                        <button
+                          type="button"
+                          title="حذف الرسالة"
+                          aria-label="حذف الرسالة"
+                          onClick={() => void handleDeleteMessage(msg)}
+                          className="p-1.5 rounded text-zinc-400 hover:text-red-400 hover:bg-white/[0.06] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+          <div ref={endRef} />
+        </div>
+
+        {/* Typing Indicators Bar */}
+        <div className="px-4 sm:px-6 h-6 flex items-center text-xs text-zinc-400 shrink-0">
+          {activeTyping.length > 0 && (
+            <span className="truncate">
+              يكتب الآن: {activeTyping.map((t) => t.displayName).join('، ')}...
+            </span>
+          )}
+        </div>
+
+        {/* Composer Area */}
+        <div className="px-4 sm:px-6 pb-4 pt-1 shrink-0 relative">
+          {/* Mention Autocomplete */}
+          <AnimatePresence>
+            {mentionSuggestions.length > 0 && sendStatus.allowed && (
+              <motion.div
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 4 }}
+                className="absolute bottom-full right-6 mb-2 z-20 w-[260px] bg-[#0F0F13] border border-white/[0.12] rounded-xl shadow-2xl overflow-hidden"
+              >
+                <div className="px-3 py-1.5 text-[11px] font-semibold text-zinc-500 border-b border-white/[0.06]">
+                  الإشارة السريعة
+                </div>
+                {mentionSuggestions.map((s) => (
+                  <button
+                    key={s.token}
+                    type="button"
+                    onClick={() => insertMention(s.token)}
+                    className="w-full text-right px-3 py-2 text-xs text-zinc-200 hover:bg-white/[0.06] hover:text-white flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span className="truncate">{s.label}</span>
+                    <span className="font-mono text-[#FF6B73] shrink-0">@{s.token}</span>
+                  </button>
+                ))}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Sticker Picker Popover */}
+          <AnimatePresence>
+            {stickerOpen && sendStatus.allowed && (
+              <StickerPicker
+                currentUser={currentUser}
+                channel={activeChannel}
+                myMute={myMute}
+                customStickers={customStickers}
+                onSelectSticker={(sticker: StickerItem) => {
+                  void sendMessage({
+                    type: 'sticker',
+                    text: '',
+                    stickerUrl: sticker.url,
+                    stickerLabel: sticker.label,
+                    stickerPackId: sticker.packId,
+                  });
+                }}
+                onClose={() => setStickerOpen(false)}
+                onNotify={showToast}
+              />
+            )}
+          </AnimatePresence>
+
+          {/* Media URL Popover */}
+          <AnimatePresence>
+            {mediaOpen && sendStatus.allowed && (
+              <motion.div
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 4 }}
+                className="mb-2.5 p-3 rounded-xl bg-[#0F0F13] border border-white/[0.1] space-y-2.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white">إرفاق وسائط عبر رابط آمن</span>
+                  <button
+                    type="button"
+                    onClick={() => setMediaOpen(false)}
+                    className="text-zinc-400 hover:text-white cursor-pointer"
+                    aria-label="إغلاق إرفاق الوسائط"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={mediaUrl}
+                    onChange={(e) => setMediaUrl(e.target.value)}
+                    placeholder="https://example.com/design.png"
+                    className="px-3 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E50914]"
+                  />
+                  <input
+                    type="text"
+                    value={mediaName}
+                    onChange={(e) => setMediaName(e.target.value)}
+                    placeholder="اسم وصفي اختياري (مثال: بوستر الحملة)"
+                    className="px-3 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E50914]"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void sendMessage({
+                        type: 'media',
+                        text: draft,
+                        mediaUrl,
+                        mediaName,
+                      })
+                    }
+                    className="px-3.5 py-1.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] text-xs font-bold text-white cursor-pointer"
+                  >
+                    إرسال الوسائط
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Reply Preview */}
+          {replyTo && sendStatus.allowed && (
+            <div className="mb-2 px-3 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.08] flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <Reply className="w-3.5 h-3.5 text-[#FF1E2D] shrink-0" />
+                <span className="font-bold text-zinc-200 shrink-0">رد على {replyTo.authorName}:</span>
+                <span className="text-zinc-400 truncate">{replyTo.snippet}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="إلغاء الرد"
+                onClick={() => setReplyTo(null)}
+                className="text-zinc-500 hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {!sendStatus.allowed ? (
+            <div className="px-4 py-3 rounded-xl bg-[#0F0F13] border border-white/[0.08] flex items-center gap-2.5 text-sm text-zinc-300">
+              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>{sendStatus.reason}</span>
+            </div>
+          ) : (
+            <div className="flex items-end gap-2 bg-[#0F0F13] border border-white/[0.1] focus-within:border-[#E50914]/70 rounded-xl p-2 transition-colors">
+              <button
+                type="button"
+                title={
+                  activeChannel.allowStickers || isAdmin
+                    ? 'الملصقات'
+                    : 'الملصقات معطّلة في هذه القناة'
+                }
+                aria-label="إرسال ملصق"
+                disabled={!activeChannel.allowStickers && !isAdmin}
+                onClick={() => {
+                  setStickerOpen((v) => !v);
+                  setMediaOpen(false);
+                }}
+                className={`p-2 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
+                  stickerOpen
+                    ? 'bg-[#E50914]/20 text-[#FF6B73]'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+                }`}
+              >
+                <Sticker className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                title={
+                  activeChannel.allowMedia || isAdmin
+                    ? 'إرفاق وسائط'
+                    : 'الوسائط معطّلة في هذه القناة'
+                }
+                aria-label="إرفاق وسائط"
+                disabled={!activeChannel.allowMedia && !isAdmin}
+                onClick={() => {
+                  setMediaOpen((v) => !v);
+                  setStickerOpen(false);
+                }}
+                className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0"
+              >
+                <ImageIcon className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                title={
+                  voiceActive
+                    ? 'إيقاف وإرسال الرسالة الصوتية'
+                    : activeChannel.allowVoiceNotes || isAdmin
+                    ? 'تسجيل رسالة صوتية'
+                    : 'الرسائل الصوتية معطّلة في هذه القناة'
+                }
+                aria-label="رسالة صوتية"
+                disabled={!voiceActive && !activeChannel.allowVoiceNotes && !isAdmin}
+                onClick={() => void handleToggleVoice()}
+                className={`p-2 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
+                  voiceActive
+                    ? 'bg-[#E50914] text-white'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+                }`}
+              >
+                {voiceActive ? <Square className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+              </button>
+
+              {voiceActive ? (
+                <div className="flex-1 flex items-center justify-between px-3 py-2 text-sm text-white">
+                  <span className="font-semibold">جارٍ تسجيل رسالة صوتية...</span>
+                  <span className="font-mono tabular-nums text-[#FF6B73]">
+                    {formatDuration(voiceSeconds)}
+                  </span>
+                </div>
+              ) : (
+                <textarea
+                  ref={composerRef}
+                  rows={1}
+                  value={draft}
+                  onChange={(e) => handleDraftChange(e.target.value)}
+                  onBlur={clearTypingPing}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void sendMessage({ type: 'text', text: draft });
+                    }
+                  }}
+                  placeholder={`اكتب رسالة في #${activeChannel.name}... (استخدم @ للإشارة)`}
+                  className="flex-1 bg-transparent resize-none max-h-32 py-2 px-1.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none leading-relaxed"
+                />
+              )}
+
+              <button
+                type="button"
+                aria-label="إرسال الرسالة"
+                disabled={sending || (!voiceActive && draft.trim().length === 0)}
+                onClick={() => {
+                  if (voiceActive) {
+                    void handleToggleVoice();
+                  } else {
+                    void sendMessage({ type: 'text', text: draft });
+                  }
+                }}
+                className="p-2.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors cursor-pointer shrink-0"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* WhatsApp-Style Channel Admin Controls Drawer */}
+      <AnimatePresence>
+        {controlsOpen && isModerator && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setControlsOpen(false)}
+              className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm"
+            />
+            <motion.aside
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              className="fixed inset-y-0 left-0 z-50 w-full max-w-[380px] bg-[#0F0F13] border-r border-white/[0.1] flex flex-col shadow-2xl"
+            >
+              <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-extrabold text-white">إعدادات #{activeChannel.name}</h3>
+                  <p className="text-xs text-[#A1A1AA] mt-0.5">تحكم فوري بصلاحيات الإرسال والكتم</p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="إغلاق الإعدادات"
+                  onClick={() => setControlsOpen(false)}
+                  className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-5 space-y-6">
+                {/* Lock Toggle */}
+                <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#14141A] border border-white/[0.08]">
+                  <div className="flex items-center gap-3">
+                    {activeChannel.locked ? (
+                      <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                    ) : (
+                      <Unlock className="w-4 h-4 text-emerald-400 shrink-0" />
+                    )}
+                    <div>
+                      <div className="text-sm font-bold text-white">قفل القناة</div>
+                      <div className="text-xs text-[#A1A1AA]">
+                        {activeChannel.locked ? 'مقفلة حالياً للأعضاء' : 'مفتوحة للمحادثة'}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingSettings}
+                    onClick={() => void updateChannelSettings({ locked: !activeChannel.locked })}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                      activeChannel.locked
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                    }`}
+                  >
+                    {activeChannel.locked ? 'فتح القناة' : 'قفل'}
+                  </button>
+                </div>
+
+                {/* Send Permission Segmented Control */}
+                <div className="space-y-2.5">
+                  <div className="text-xs font-bold text-zinc-300">من يمكنه إرسال الرسائل؟</div>
+                  <div className="grid grid-cols-1 gap-2">
+                    {(
+                      [
+                        { id: 'all', title: 'الجميع', desc: 'كل الأعضاء المعتمدين في القناة' },
+                        {
+                          id: 'admins_and_heads',
+                          title: 'الإدارة والمديرون',
+                          desc: 'الأدمن ومديرو الأقسام فقط',
+                        },
+                        {
+                          id: 'admins_only',
+                          title: 'وضع الإعلانات (الأدمن فقط)',
+                          desc: 'إرسال تنبيهات رسمية لجميع أعضاء القناة',
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = activeChannel.sendPermission === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={savingSettings}
+                          onClick={() => void updateChannelSettings({ sendPermission: opt.id })}
+                          className={`text-right p-3 rounded-xl border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#E50914]/15 border-[#E50914]/50 text-white'
+                              : 'bg-[#14141A] border-white/[0.08] text-zinc-300 hover:bg-white/[0.04]'
+                          }`}
+                        >
+                          <div className="text-sm font-bold">{opt.title}</div>
+                          <div className="text-xs text-[#A1A1AA] mt-0.5">{opt.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Content Policy Toggles */}
+                <div className="space-y-2.5">
+                  <div className="text-xs font-bold text-zinc-300">سياسات المحتوى</div>
+                  <div className="divide-y divide-white/[0.06] rounded-xl bg-[#14141A] border border-white/[0.08]">
+                    {(
+                      [
+                        { key: 'allowMedia', label: 'السماح بإرسال الوسائط' },
+                        { key: 'allowLinks', label: 'السماح بإرسال الروابط' },
+                        { key: 'allowVoiceNotes', label: 'السماح بالرسائل الصوتية' },
+                        { key: 'allowStickers', label: 'السماح بالملصقات' },
+                      ] as const
+                    ).map((toggle) => {
+                      const enabled = activeChannel[toggle.key];
+                      return (
+                        <div
+                          key={toggle.key}
+                          className="flex items-center justify-between gap-3 px-4 py-3"
+                        >
+                          <span className="text-sm text-zinc-200">{toggle.label}</span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={enabled}
+                            disabled={savingSettings}
+                            onClick={() =>
+                              void updateChannelSettings({ [toggle.key]: !enabled })
+                            }
+                            className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
+                              enabled ? 'bg-[#E50914]' : 'bg-zinc-700'
+                            }`}
+                          >
+                            <span
+                              className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                                enabled ? '-translate-x-5' : 'translate-x-0'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Sticker Upload Permission Control */}
+                  <div className="pt-2 space-y-2">
+                    <div className="text-xs font-bold text-zinc-300">من يمكنه رفع ملصقات مخصصة؟</div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'admins_only', label: 'الأدمن فقط' },
+                          { id: 'admins_and_heads', label: 'والمديرون' },
+                          { id: 'all', label: 'الجميع' },
+                        ] as const
+                      ).map((opt) => {
+                        const active = activeChannel.stickerUploadPermission === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={savingSettings}
+                            onClick={() =>
+                              void updateChannelSettings({ stickerUploadPermission: opt.id })
+                            }
+                            className={`py-2 px-2 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#E50914]/20 border-[#E50914]/60 text-white'
+                                : 'bg-[#14141A] border-white/[0.08] text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Mute Member Section */}
+                <div className="space-y-3 pt-2 border-t border-white/[0.08]">
+                  <div className="flex items-center gap-2 text-xs font-bold text-zinc-300">
+                    <VolumeX className="w-4 h-4 text-[#FF1E2D]" />
+                    <span>كتم عضو داخل القناة</span>
+                  </div>
+
+                  <form onSubmit={handleMuteMember} className="space-y-2.5">
+                    <select
+                      value={muteTargetUid}
+                      onChange={(e) => setMuteTargetUid(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white focus:outline-none focus:border-[#E50914]"
+                    >
+                      <option value="">اختر العضو...</option>
+                      {muteCandidates.map((m) => (
+                        <option key={m.uid} value={m.uid}>
+                          {m.displayName} ({roleLabelArabic(m.role)})
+                        </option>
+                      ))}
+                    </select>
+
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          { id: '15m', label: '15 د' },
+                          { id: '1h', label: 'ساعة' },
+                          { id: '24h', label: '24 س' },
+                          { id: 'permanent', label: 'دائم' },
+                        ] as const
+                      ).map((dur) => (
+                        <button
+                          key={dur.id}
+                          type="button"
+                          onClick={() => setMuteDuration(dur.id)}
+                          className={`py-2 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
+                            muteDuration === dur.id
+                              ? 'bg-[#E50914]/20 border-[#E50914]/60 text-white'
+                              : 'bg-[#14141A] border-white/[0.08] text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {dur.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <input
+                      type="text"
+                      value={muteReason}
+                      onChange={(e) => setMuteReason(e.target.value)}
+                      placeholder="سبب الكتم (اختياري)"
+                      className="w-full px-3 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E50914]"
+                    />
+
+                    <button
+                      type="submit"
+                      disabled={!muteTargetUid}
+                      className="w-full py-2.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
+                    >
+                      تطبيق الكتم
+                    </button>
+                  </form>
+
+                  {/* Active Mutes List */}
+                  {activeMutes.length > 0 && (
+                    <div className="space-y-2 pt-2">
+                      <div className="text-[11px] font-semibold text-zinc-500">
+                        المكتومون حالياً ({activeMutes.length})
+                      </div>
+                      {activeMutes.map((m) => (
+                        <div
+                          key={m.uid}
+                          className="p-3 rounded-lg bg-[#14141A] border border-white/[0.08] flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold text-white truncate">
+                              {m.targetName}
+                            </div>
+                            <div className="text-xs text-[#A1A1AA] truncate tabular-nums">
+                              {m.permanent
+                                ? 'كتم دائم'
+                                : m.mutedUntil
+                                ? `حتى ${formatArabicDateTime(m.mutedUntil)}`
+                                : 'كتم مؤقت'}
+                              {m.reason ? ` · ${m.reason}` : ''}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleUnmuteMember(m.uid, m.targetName)}
+                            className="px-2.5 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-xs font-semibold text-zinc-200 cursor-pointer shrink-0"
+                          >
+                            إلغاء الكتم
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* Seen By Details Modal (Instagram-style) */}
+      <AnimatePresence>
+        {seenModalMsgId && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setSeenModalMsgId(null)}
+              className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm"
+            />
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="شوهدت بواسطة"
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 6 }}
+              transition={{ duration: 0.16 }}
+              className="fixed z-50 left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[92vw] max-w-[360px] bg-[#0F0F13] border border-white/[0.12] rounded-2xl shadow-2xl overflow-hidden"
+            >
+              <div className="px-4 py-3.5 border-b border-white/[0.08] flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-[#FF1E2D]" />
+                  <h3 className="text-sm font-bold text-white">
+                    شوهدت بواسطة ({activeSeenReaders.length})
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  aria-label="إغلاق القائمة"
+                  onClick={() => setSeenModalMsgId(null)}
+                  className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="max-h-[320px] overflow-y-auto divide-y divide-white/[0.06]">
+                {activeSeenReaders.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-zinc-400">
+                    لم يشاهد هذه الرسالة أي عضو آخر بعد.
+                  </div>
+                ) : (
+                  activeSeenReaders.map((reader) => (
+                    <div
+                      key={reader.uid}
+                      className="px-4 py-3 flex items-center gap-3"
+                    >
+                      <Avatar
+                        name={reader.displayName}
+                        src={reader.photoURL}
+                        size="sm"
+                        className="rounded-full"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-bold text-white truncate">
+                          {reader.displayName}
+                        </div>
+                        <div className="text-xs text-[#A1A1AA]">
+                          {roleLabelArabic(reader.role)}
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};

@@ -1,0 +1,284 @@
+import React, { useState } from 'react';
+import { motion } from 'framer-motion';
+import { ArrowLeft, ShieldCheck } from 'lucide-react';
+import { usePortal } from '../context/PortalContext';
+import { SEED_HERO_IMAGE } from '../data/seedData';
+import { loginSchema, registerSchema } from '../lib/validation';
+
+export const AuthPortal: React.FC = () => {
+  const { loginWithGoogle, loginWithEmail, registerWithEmail } = usePortal();
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [displayName, setDisplayName] = useState('');
+  const [title, setTitle] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleGoogle = async () => {
+    setError('');
+    setSubmitting(true);
+    try {
+      await loginWithGoogle();
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message.includes('popup-closed')
+          ? 'تم إغلاق نافذة تسجيل الدخول قبل الإتمام.'
+          : 'تعذّر تسجيل الدخول عبر Google حالياً. تأكد من السماح بالنوافذ المنبثقة وحاول مجدداً.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSubmitting(true);
+    try {
+      if (mode === 'login') {
+        const parsed = loginSchema.safeParse({ email, password });
+        if (!parsed.success) {
+          setError(parsed.error.issues[0]?.message || 'بيانات الدخول غير صحيحة.');
+          setSubmitting(false);
+          return;
+        }
+        await loginWithEmail(parsed.data.email, parsed.data.password);
+      } else {
+        const parsed = registerSchema.safeParse({ displayName, title, email, password });
+        if (!parsed.success) {
+          setError(parsed.error.issues[0]?.message || 'يرجى التحقق من الحقول المطلوبة.');
+          setSubmitting(false);
+          return;
+        }
+        await registerWithEmail(
+          parsed.data.displayName,
+          parsed.data.title,
+          parsed.data.email,
+          parsed.data.password
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('operation-not-allowed')) {
+        setError(
+          'تسجيل الدخول بالبريد الإلكتروني غير مفعّل بعد في إعدادات Firebase. استخدم زر Google للمتابعة.'
+        );
+      } else if (msg.includes('invalid-credential') || msg.includes('wrong-password')) {
+        setError('البريد الإلكتروني أو كلمة المرور غير صحيحة.');
+      } else if (msg.includes('email-already-in-use')) {
+        setError('هذا البريد الإلكتروني مسجل مسبقاً.');
+      } else {
+        setError('تعذّر إتمام الطلب. تحقق من البيانات وحاول مجدداً.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      dir="rtl"
+      className="min-h-screen bg-[#070709] text-white grid lg:grid-cols-12 items-stretch"
+    >
+      {/* Visual Architectural Side */}
+      <section className="relative hidden lg:flex lg:col-span-7 overflow-hidden bg-[#0F0F13] border-l border-white/[0.08]">
+        <img
+          src={SEED_HERO_IMAGE}
+          alt="مركز قيادة ساجب الإبداعي"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover"
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#070709] via-[#070709]/55 to-[#070709]/55" />
+        <div className="relative z-10 flex flex-col justify-between w-full p-12 xl:p-16">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-[#E50914] text-white font-extrabold text-lg tracking-wider">
+              س
+            </span>
+            <span className="text-xl font-extrabold tracking-wide whitespace-nowrap">
+              ساجب <span className="font-mono text-sm font-semibold text-zinc-300 mr-1">SAGB</span>
+            </span>
+          </div>
+
+          <div className="max-w-xl">
+            <h1 className="text-4xl xl:text-5xl font-extrabold leading-[1.2] tracking-tight text-balance mb-5">
+              بوابة القيادة الداخلية لوكالة التسويق الإبداعي
+            </h1>
+            <p className="text-base text-zinc-300 leading-relaxed mb-8">
+              منصة موحدة لإدارة الأقسام والصلاحيات بالسحب والإفلات، تتبع النقاط والترتيب، ومراجعة الأفكار وتصديرها في تقارير PDF تنفيذية عربية بدقة طباعية كاملة.
+            </p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-zinc-300 border-t border-white/[0.12] pt-6">
+              <span className="whitespace-nowrap">صلاحيات متعددة الأدوار</span>
+              <span aria-hidden="true" className="text-zinc-500">·</span>
+              <span className="whitespace-nowrap">سجل نقاط وتدقيق موثّق</span>
+              <span aria-hidden="true" className="text-zinc-500">·</span>
+              <span className="whitespace-nowrap">تصدير PDF عربي مجمع</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Auth Form Side */}
+      <section className="lg:col-span-5 flex flex-col justify-center px-6 py-10 sm:px-12 xl:px-16 relative">
+        <div className="w-full max-w-md mx-auto">
+          <div className="flex lg:hidden items-center gap-3 mb-8">
+            <span className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#E50914] text-white font-extrabold">
+              س
+            </span>
+            <span className="text-lg font-extrabold">
+              ساجب <span className="font-mono text-xs text-[#A1A1AA] mr-1">SAGB</span>
+            </span>
+          </div>
+
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+          >
+            <h2 className="text-2xl sm:text-3xl font-extrabold mb-2">
+              {mode === 'login' ? 'تسجيل الدخول إلى البوابة' : 'إنشاء حساب عضو جديد'}
+            </h2>
+            <p className="text-sm text-[#A1A1AA] mb-7">
+              {mode === 'login'
+                ? 'أدخل بيانات حسابك للوصول إلى أقسامك وصلاحياتك المعتمدة.'
+                : 'سجّل حسابك الجديد ليتم اعتماد أقسامك لاحقاً من قبل الإدارة.'}
+            </p>
+
+            {/* Quick Mode Segmented Control */}
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0F0F13] border border-white/[0.08] mb-6">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setError('');
+                }}
+                className={`py-2 text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  mode === 'login'
+                    ? 'bg-[#14141A] text-white border border-white/[0.1]'
+                    : 'text-[#A1A1AA] hover:text-white'
+                }`}
+              >
+                تسجيل الدخول
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('register');
+                  setError('');
+                }}
+                className={`py-2 text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  mode === 'register'
+                    ? 'bg-[#14141A] text-white border border-white/[0.1]'
+                    : 'text-[#A1A1AA] hover:text-white'
+                }`}
+              >
+                حساب جديد
+              </button>
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="mb-5 p-3.5 rounded-lg bg-red-500/10 border border-red-500/30 text-sm text-red-300 leading-relaxed"
+              >
+                {error}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {mode === 'register' && (
+                <>
+                  <div>
+                    <label htmlFor="auth-name" className="block text-sm font-medium text-zinc-200 mb-1.5">
+                      الاسم الكامل
+                    </label>
+                    <input
+                      id="auth-name"
+                      type="text"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="مثال: سارة المنصور"
+                      className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-white placeholder:text-zinc-500 focus:border-[#E50914] transition-colors"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="auth-title" className="block text-sm font-medium text-zinc-200 mb-1.5">
+                      المسمى الوظيفي
+                    </label>
+                    <input
+                      id="auth-title"
+                      type="text"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="مثال: مصمم محتوى رقمي"
+                      className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-white placeholder:text-zinc-500 focus:border-[#E50914] transition-colors"
+                      required
+                    />
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label htmlFor="auth-email" className="block text-sm font-medium text-zinc-200 mb-1.5">
+                  البريد الإلكتروني
+                </label>
+                <input
+                  id="auth-email"
+                  type="email"
+                  dir="ltr"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@sagb.agency"
+                  className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-white text-right placeholder:text-zinc-500 focus:border-[#E50914] transition-colors"
+                  required
+                />
+              </div>
+
+              <div>
+                <label htmlFor="auth-password" className="block text-sm font-medium text-zinc-200 mb-1.5">
+                  كلمة المرور
+                </label>
+                <input
+                  id="auth-password"
+                  type="password"
+                  dir="ltr"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-white text-right placeholder:text-zinc-500 focus:border-[#E50914] transition-colors"
+                  required
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full mt-2 flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-60 text-white font-bold text-sm sagb-cta-glow transition-all cursor-pointer"
+              >
+                <span>{mode === 'login' ? 'دخول' : 'إنشاء الحساب'}</span>
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            </form>
+
+            <div className="my-6 flex items-center gap-3 text-xs text-zinc-500">
+              <div className="h-px flex-1 bg-white/[0.08]" />
+              <span>أو</span>
+              <div className="h-px flex-1 bg-white/[0.08]" />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleGoogle}
+              disabled={submitting}
+              className="w-full flex items-center justify-center gap-2.5 px-5 py-3 rounded-lg bg-[#14141A] hover:bg-[#1C1C24] border border-white/[0.12] text-white text-sm font-semibold transition-colors cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4 text-[#E50914]" />
+              <span>المتابعة بحساب Google الموثّق</span>
+            </button>
+          </motion.div>
+        </div>
+      </section>
+    </div>
+  );
+};

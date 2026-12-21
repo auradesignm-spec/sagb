@@ -1,0 +1,80 @@
+import React from 'react';
+import { AdminRequestsView } from './components/AdminRequestsView';
+import { AdminRolesView } from './components/AdminRolesView';
+import { AuthPortal } from './components/AuthPortal';
+import { ChatView } from './components/ChatView';
+import { DashboardView } from './components/DashboardView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { IdeasDeptView } from './components/IdeasDeptView';
+import { ManagementDeptView } from './components/ManagementDeptView';
+import { PendingApprovalView } from './components/PendingApprovalView';
+import { PlanningDeptView } from './components/PlanningDeptView';
+import { PointsLeaderboardView } from './components/PointsLeaderboardView';
+import { ProfileView } from './components/ProfileView';
+import { SidebarLayout } from './components/SidebarLayout';
+import { PortalProvider, usePortal } from './context/PortalContext';
+
+const PortalRouter: React.FC = () => {
+  const { authReady, workspaceLoading, sessionMode, currentUser, activeRoute } = usePortal();
+
+  if (!authReady || (sessionMode === 'firebase' && workspaceLoading && !currentUser)) {
+    return (
+      <div
+        dir="rtl"
+        className="min-h-screen bg-[#070709] text-white flex items-center justify-center p-6"
+      >
+        <div className="space-y-3 text-center">
+          <div className="w-10 h-10 mx-auto rounded-lg bg-[#E50914] flex items-center justify-center font-extrabold text-lg">
+            س
+          </div>
+          <p className="text-sm text-[#A1A1AA]">جارٍ تجهيز بوابة ساجب...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (sessionMode === 'unauthenticated' || !currentUser) {
+    return <AuthPortal />;
+  }
+
+  if (currentUser.role !== 'admin' && currentUser.approvalStatus !== 'approved') {
+    return <PendingApprovalView />;
+  }
+
+  const renderPage = () => {
+    switch (activeRoute) {
+      case 'dashboard':
+        return <DashboardView />;
+      case 'chat':
+        return <ChatView />;
+      case 'admin-requests':
+        return <AdminRequestsView />;
+      case 'admin-roles':
+        return <AdminRolesView />;
+      case 'admin-points':
+        return <PointsLeaderboardView />;
+      case 'profile':
+        return <ProfileView />;
+      case 'dept-management':
+        return <ManagementDeptView />;
+      case 'dept-planning':
+        return <PlanningDeptView />;
+      case 'dept-ideas':
+        return <IdeasDeptView />;
+      default:
+        return <DashboardView />;
+    }
+  };
+
+  return <SidebarLayout>{renderPage()}</SidebarLayout>;
+};
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <PortalProvider>
+        <PortalRouter />
+      </PortalProvider>
+    </ErrorBoundary>
+  );
+}

@@ -1,0 +1,1656 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User as FirebaseUser,
+} from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { INITIAL_DEPARTMENTS } from '../data/seedData';
+import {
+  auth,
+  BOOTSTRAP_ADMIN_EMAIL,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+  testConnection,
+} from '../lib/firebase';
+import { dispatchNotificationEvent } from '../lib/notifications';
+import {
+  canPromoteToHead,
+  computeEffectiveRole,
+  generateSafeId,
+} from '../lib/rbac';
+import { sanitizePlainText } from '../lib/validation';
+import type {
+  AgencyAnnouncement,
+  AppRoute,
+  ApprovalStatus,
+  AuditLogEntry,
+  Department,
+  DepartmentSlug,
+  DepartmentTask,
+  IdeaStatus,
+  IdeaSubmission,
+  JoinRequest,
+  MemberProfile,
+  NotificationItem,
+  TaskPriority,
+  TaskStatus,
+  UserRole,
+} from '../types/sagb';
+import type { PointsLedgerEntry } from '../types/sagb';
+
+export type SessionMode = 'unauthenticated' | 'firebase';
+
+export interface ApproveJoinRequestInput {
+  uid: string;
+  title: string;
+  role: UserRole;
+  departmentIds: DepartmentSlug[];
+  headDepartmentIds: DepartmentSlug[];
+  initialPoints: number;
+  adminNote: string;
+}
+
+interface PortalContextValue {
+  authReady: boolean;
+  workspaceLoading: boolean;
+  sessionMode: SessionMode;
+  currentUser: MemberProfile | null;
+  myJoinRequest: JoinRequest | null;
+  joinRequests: JoinRequest[];
+  pendingRequestsCount: number;
+  activeRoute: AppRoute;
+  setActiveRoute: (route: AppRoute) => void;
+  members: MemberProfile[];
+  departments: Department[];
+  ideas: IdeaSubmission[];
+  tasks: DepartmentTask[];
+  announcements: AgencyAnnouncement[];
+  pointsLedger: PointsLedgerEntry[];
+  auditLogs: AuditLogEntry[];
+  notifications: NotificationItem[];
+  unreadCount: number;
+  toast: { id: string; text: string; tone: 'success' | 'error' | 'info' } | null;
+  clearToast: () => void;
+  showToast: (text: string, tone?: 'success' | 'error' | 'info') => void;
+  loginWithGoogle: () => Promise<void>;
+  loginWithEmail: (email: string, password: string) => Promise<void>;
+  registerWithEmail: (
+    displayName: string,
+    title: string,
+    email: string,
+    password: string
+  ) => Promise<void>;
+  logout: () => Promise<void>;
+  updateMyJoinRequest: (title: string, note: string) => Promise<boolean>;
+  approveJoinRequest: (input: ApproveJoinRequestInput) => Promise<boolean>;
+  rejectJoinRequest: (uid: string, adminNote: string) => Promise<boolean>;
+  grantMemberToDepartment: (uid: string, deptId: DepartmentSlug) => Promise<void>;
+  removeMemberFromDepartment: (uid: string, deptId: DepartmentSlug) => Promise<void>;
+  toggleDepartmentHead: (uid: string, deptId: DepartmentSlug) => Promise<void>;
+  toggleDepartmentWrite: (uid: string, deptId: DepartmentSlug) => Promise<void>;
+  awardPoints: (input: {
+    targetUserId: string;
+    delta: number;
+    category: string;
+    reason: string;
+  }) => Promise<boolean>;
+  submitIdea: (payload: Record<string, string>) => Promise<boolean>;
+  reviewIdea: (
+    ideaId: string,
+    status: IdeaStatus,
+    feedback: string
+  ) => Promise<boolean>;
+  createTask: (input: {
+    title: string;
+    description: string;
+    priority: TaskPriority;
+    assigneeId: string;
+    dueDate: string;
+    departmentId: DepartmentSlug;
+  }) => Promise<boolean>;
+  updateTaskStatus: (taskId: string, status: TaskStatus) => Promise<void>;
+  createAnnouncement: (title: string, body: string) => Promise<boolean>;
+  markNotificationRead: (notifId: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+  refreshWorkspace: () => Promise<void>;
+}
+
+const PortalContext = createContext<PortalContextValue | null>(null);
+
+function normalizeTimestamp(val: unknown): string {
+  if (
+    val &&
+    typeof val === 'object' &&
+    'toDate' in val &&
+    typeof (val as { toDate: () => Date }).toDate === 'function'
+  ) {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (typeof val === 'string') return val;
+  return new Date().toISOString();
+}
+
+function mapMemberDoc(data: Record<string, unknown>): MemberProfile {
+  const deptIds = Array.isArray(data.departmentIds) ? (data.departmentIds as DepartmentSlug[]) : [];
+  const headIds = Array.isArray(data.headDepartmentIds)
+    ? (data.headDepartmentIds as DepartmentSlug[])
+    : [];
+  const writeIds = Array.isArray(data.writeDepartmentIds)
+    ? (data.writeDepartmentIds as DepartmentSlug[])
+    : deptIds;
+  const pts = typeof data.points === 'number' ? data.points : 0;
+  const role = (data.role as UserRole) || 'member';
+  const approvalStatus = (data.approvalStatus as ApprovalStatus) || 'pending';
+
+  return {
+    uid: String(data.uid || ''),
+    displayName: String(data.displayName || 'عضو ساجب'),
+    title: String(data.title || 'عضو الفريق'),
+    photoURL: typeof data.photoURL === 'string' && data.photoURL ? data.photoURL : undefined,
+    role,
+    approvalStatus,
+    points: pts,
+    departmentIds: deptIds,
+    headDepartmentIds: headIds,
+    writeDepartmentIds: writeIds,
+    achievements:
+      role === 'admin'
+        ? ['قيادة ساجب', 'صلاحيات الإدارة الكاملة']
+        : pts >= 500
+        ? ['مساهم مميز', 'عضو معتمد']
+        : approvalStatus === 'approved'
+        ? ['عضو معتمد']
+        : [],
+    createdAt: normalizeTimestamp(data.createdAt),
+    updatedAt: normalizeTimestamp(data.updatedAt),
+  };
+}
+
+function mapJoinRequestDoc(data: Record<string, unknown>): JoinRequest {
+  return {
+    uid: String(data.uid || ''),
+    displayName: String(data.displayName || 'مستخدم جديد'),
+    email: String(data.email || ''),
+    photoURL: typeof data.photoURL === 'string' && data.photoURL ? data.photoURL : undefined,
+    title: String(data.title || 'عضو جديد'),
+    note: String(data.note || ''),
+    status: (data.status as ApprovalStatus) || 'pending',
+    adminNote: typeof data.adminNote === 'string' ? data.adminNote : undefined,
+    reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : undefined,
+    createdAt: normalizeTimestamp(data.createdAt),
+    updatedAt: normalizeTimestamp(data.updatedAt),
+  };
+}
+
+export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [authReady, setAuthReady] = useState(false);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [sessionMode, setSessionMode] = useState<SessionMode>('unauthenticated');
+  const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
+  const [currentUser, setCurrentUser] = useState<MemberProfile | null>(null);
+  const [myJoinRequest, setMyJoinRequest] = useState<JoinRequest | null>(null);
+  const [activeRoute, setActiveRoute] = useState<AppRoute>('dashboard');
+
+  const [members, setMembers] = useState<MemberProfile[]>([]);
+  const [joinRequests, setJoinRequests] = useState<JoinRequest[]>([]);
+  const [departments, setDepartments] = useState<Department[]>(INITIAL_DEPARTMENTS);
+  const [ideas, setIdeas] = useState<IdeaSubmission[]>([]);
+  const [tasks, setTasks] = useState<DepartmentTask[]>([]);
+  const [announcements, setAnnouncements] = useState<AgencyAnnouncement[]>([]);
+  const [pointsLedger, setPointsLedger] = useState<PointsLedgerEntry[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+
+  const pendingTitleRef = useRef<string | null>(null);
+  const registeringRef = useRef<boolean>(false);
+  const [toast, setToast] = useState<PortalContextValue['toast']>(null);
+
+  const showToast = useCallback(
+    (text: string, tone: 'success' | 'error' | 'info' = 'success') => {
+      const id = generateSafeId('toast');
+      setToast({ id, text, tone });
+      window.setTimeout(() => {
+        setToast((prev) => (prev?.id === id ? null : prev));
+      }, 3800);
+    },
+    []
+  );
+
+  const clearToast = useCallback(() => setToast(null), []);
+
+  const userNotifications = useMemo(() => {
+    if (!currentUser?.uid) return [];
+    return notifications
+      .filter((n) => n.recipientId === currentUser.uid)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [notifications, currentUser?.uid]);
+
+  const unreadCount = useMemo(
+    () => userNotifications.filter((n) => !n.read).length,
+    [userNotifications]
+  );
+
+  const pendingRequestsCount = useMemo(
+    () => joinRequests.filter((r) => r.status === 'pending').length,
+    [joinRequests]
+  );
+
+  const clearWorkspaceState = useCallback(() => {
+    setCurrentUser(null);
+    setMyJoinRequest(null);
+    setMembers([]);
+    setJoinRequests([]);
+    setDepartments(INITIAL_DEPARTMENTS);
+    setIdeas([]);
+    setTasks([]);
+    setAnnouncements([]);
+    setPointsLedger([]);
+    setAuditLogs([]);
+    setNotifications([]);
+    setSessionMode('unauthenticated');
+    setActiveRoute('dashboard');
+  }, []);
+
+  const loadApprovedAgencyData = useCallback(
+    async (user: FirebaseUser, meProfile: MemberProfile) => {
+      const isAdmin = meProfile.role === 'admin';
+      const isIdeasHead = isAdmin || meProfile.headDepartmentIds.includes('ideas');
+
+      try {
+        // Bootstrap core departments if missing (Admin only)
+        if (isAdmin) {
+          const deptCheck = await getDocs(query(collection(db, 'departments'), limit(10)));
+          if (deptCheck.empty) {
+            const batch = writeBatch(db);
+            for (const d of INITIAL_DEPARTMENTS) {
+              batch.set(doc(db, 'departments', d.id), {
+                id: d.id,
+                slug: d.slug,
+                name: d.name,
+                description: d.description,
+                headIds: [],
+                updatedAt: serverTimestamp(),
+              });
+            }
+            await batch.commit();
+          }
+        }
+
+        const membersSnap = await getDocs(query(collection(db, 'members'), limit(100)));
+        const loadedMembers = membersSnap.docs
+          .map((d) => mapMemberDoc(d.data() as Record<string, unknown>))
+          .filter((m) => m.approvalStatus === 'approved' || isAdmin);
+        setMembers(loadedMembers);
+
+        const freshMe = loadedMembers.find((m) => m.uid === user.uid) || meProfile;
+        setCurrentUser(freshMe);
+
+        const deptsSnap = await getDocs(query(collection(db, 'departments'), limit(10)));
+        if (!deptsSnap.empty) {
+          setDepartments(
+            deptsSnap.docs.map((d) => {
+              const data = d.data();
+              const fallback = INITIAL_DEPARTMENTS.find((x) => x.id === data.id);
+              return {
+                id: data.id,
+                slug: data.slug,
+                name: data.name,
+                shortName: fallback?.shortName || data.name,
+                description: data.description || '',
+                headIds: Array.isArray(data.headIds) ? data.headIds : [],
+                updatedAt: normalizeTimestamp(data.updatedAt),
+              };
+            })
+          );
+        }
+
+        if (isAdmin || freshMe.departmentIds.includes('ideas')) {
+          const ideasQuery = isIdeasHead
+            ? query(collection(db, 'ideas'), orderBy('createdAt', 'desc'), limit(80))
+            : query(collection(db, 'ideas'), where('authorId', '==', user.uid), limit(60));
+          const ideasSnap = await getDocs(ideasQuery);
+          setIdeas(
+            ideasSnap.docs
+              .map((d) => {
+                const data = d.data();
+                return {
+                  ...(data as IdeaSubmission),
+                  createdAt: normalizeTimestamp(data.createdAt),
+                  updatedAt: normalizeTimestamp(data.updatedAt),
+                };
+              })
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          );
+        } else {
+          setIdeas([]);
+        }
+
+        if (isAdmin || freshMe.departmentIds.includes('planning')) {
+          const tasksSnap = await getDocs(query(collection(db, 'tasks'), limit(80)));
+          setTasks(
+            tasksSnap.docs.map((d) => {
+              const data = d.data();
+              return {
+                ...(data as DepartmentTask),
+                createdAt: normalizeTimestamp(data.createdAt),
+                updatedAt: normalizeTimestamp(data.updatedAt),
+              };
+            })
+          );
+        } else {
+          const myTasksSnap = await getDocs(
+            query(collection(db, 'tasks'), where('assigneeId', '==', user.uid), limit(40))
+          );
+          setTasks(
+            myTasksSnap.docs.map((d) => {
+              const data = d.data();
+              return {
+                ...(data as DepartmentTask),
+                createdAt: normalizeTimestamp(data.createdAt),
+                updatedAt: normalizeTimestamp(data.updatedAt),
+              };
+            })
+          );
+        }
+
+        const annSnap = await getDocs(query(collection(db, 'announcements'), limit(30)));
+        setAnnouncements(
+          annSnap.docs
+            .map((d) => {
+              const data = d.data();
+              return {
+                ...(data as AgencyAnnouncement),
+                createdAt: normalizeTimestamp(data.createdAt),
+              };
+            })
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        );
+
+        const ledgerQuery = isAdmin
+          ? query(collection(db, 'points_ledger'), limit(80))
+          : query(collection(db, 'points_ledger'), where('targetUserId', '==', user.uid), limit(80));
+        const ledgerSnap = await getDocs(ledgerQuery);
+        setPointsLedger(
+          ledgerSnap.docs
+            .map((d) => {
+              const data = d.data();
+              return {
+                ...(data as PointsLedgerEntry),
+                createdAt: normalizeTimestamp(data.createdAt),
+              };
+            })
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        );
+
+        if (isAdmin) {
+          const auditSnap = await getDocs(query(collection(db, 'audit_logs'), limit(80)));
+          setAuditLogs(
+            auditSnap.docs
+              .map((d) => {
+                const data = d.data();
+                return {
+                  ...(data as AuditLogEntry),
+                  createdAt: normalizeTimestamp(data.createdAt),
+                };
+              })
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          );
+        } else {
+          setAuditLogs([]);
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, 'workspace');
+      }
+    },
+    []
+  );
+
+  const bootstrapSignedInUser = useCallback(
+    async (user: FirebaseUser) => {
+      setWorkspaceLoading(true);
+      try {
+        const isBootstrapAdmin =
+          user.emailVerified &&
+          user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+
+        const memberRef = doc(db, 'members', user.uid);
+        let profileSnap;
+        try {
+          profileSnap = await getDoc(memberRef);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.GET, `members/${user.uid}`);
+        }
+
+        let profile: MemberProfile;
+        if (!profileSnap.exists()) {
+          const chosenTitle = sanitizePlainText(
+            pendingTitleRef.current || (isBootstrapAdmin ? 'المدير العام' : 'عضو جديد')
+          ).slice(0, 80);
+          pendingTitleRef.current = null;
+
+          const safeName = sanitizePlainText(user.displayName || user.email?.split('@')[0] || 'عضو ساجب').slice(0, 80);
+
+          const initialData = {
+            uid: user.uid,
+            displayName: safeName.length >= 2 ? safeName : 'عضو ساجب',
+            title: chosenTitle.length >= 2 ? chosenTitle : 'عضو جديد',
+            photoURL: (user.photoURL || '').slice(0, 500),
+            role: (isBootstrapAdmin ? 'admin' : 'member') as UserRole,
+            approvalStatus: (isBootstrapAdmin ? 'approved' : 'pending') as ApprovalStatus,
+            points: 0,
+            departmentIds: isBootstrapAdmin
+              ? (['management', 'planning', 'ideas'] as DepartmentSlug[])
+              : ([] as DepartmentSlug[]),
+            headDepartmentIds: isBootstrapAdmin ? (['management'] as DepartmentSlug[]) : ([] as DepartmentSlug[]),
+            writeDepartmentIds: isBootstrapAdmin
+              ? (['management', 'planning', 'ideas'] as DepartmentSlug[])
+              : ([] as DepartmentSlug[]),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+
+          const batch = writeBatch(db);
+          batch.set(memberRef, initialData);
+          if (user.email) {
+            batch.set(doc(db, 'users', user.uid, 'private', 'info'), {
+              uid: user.uid,
+              email: user.email,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          if (isBootstrapAdmin) {
+            batch.set(doc(db, 'admins', user.uid), {
+              uid: user.uid,
+              grantedBy: user.uid,
+              createdAt: serverTimestamp(),
+            });
+          } else {
+            // Create join request for Admin review
+            batch.set(doc(db, 'join_requests', user.uid), {
+              uid: user.uid,
+              displayName: initialData.displayName,
+              email: user.email || 'no-email@pending.local',
+              photoURL: (user.photoURL || '').slice(0, 500),
+              title: initialData.title,
+              note: '',
+              status: 'pending',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          try {
+            await batch.commit();
+          } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, `members/${user.uid}`);
+          }
+
+          profile = {
+            ...initialData,
+            achievements: isBootstrapAdmin ? ['قيادة ساجب', 'صلاحيات الإدارة الكاملة'] : [],
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+        } else {
+          profile = mapMemberDoc(profileSnap.data() as Record<string, unknown>);
+
+          // Ensure bootstrap admin always has approved admin privileges
+          if (isBootstrapAdmin && (profile.role !== 'admin' || profile.approvalStatus !== 'approved')) {
+            const batch = writeBatch(db);
+            batch.update(memberRef, {
+              role: 'admin',
+              approvalStatus: 'approved',
+              departmentIds: ['management', 'planning', 'ideas'],
+              headDepartmentIds: ['management'],
+              writeDepartmentIds: ['management', 'planning', 'ideas'],
+              updatedAt: serverTimestamp(),
+            });
+            batch.set(doc(db, 'admins', user.uid), {
+              uid: user.uid,
+              grantedBy: user.uid,
+              createdAt: serverTimestamp(),
+            });
+            await batch.commit();
+            profile = {
+              ...profile,
+              role: 'admin',
+              approvalStatus: 'approved',
+              departmentIds: ['management', 'planning', 'ideas'],
+              headDepartmentIds: ['management'],
+              writeDepartmentIds: ['management', 'planning', 'ideas'],
+            };
+          }
+        }
+
+        setCurrentUser(profile);
+        setSessionMode('firebase');
+
+        // Load own join request if pending/rejected
+        if (profile.approvalStatus !== 'approved' && !isBootstrapAdmin) {
+          try {
+            const jrSnap = await getDoc(doc(db, 'join_requests', user.uid));
+            if (jrSnap.exists()) {
+              setMyJoinRequest(mapJoinRequestDoc(jrSnap.data() as Record<string, unknown>));
+            }
+          } catch {
+            // Non-blocking fallback
+          }
+        } else {
+          setMyJoinRequest(null);
+          await loadApprovedAgencyData(user, profile);
+        }
+      } finally {
+        setWorkspaceLoading(false);
+      }
+    },
+    [loadApprovedAgencyData]
+  );
+
+  // Auth listener
+  useEffect(() => {
+    void testConnection();
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFbUser(user);
+      if (user) {
+        // Avoid racing registerWithEmail before updateProfile finishes setting displayName
+        if (registeringRef.current) {
+          return;
+        }
+        try {
+          await bootstrapSignedInUser(user);
+        } catch {
+          showToast('تعذّر تحميل بيانات الحساب السحابي. يرجى المحاولة مجدداً.', 'error');
+        }
+      } else {
+        clearWorkspaceState();
+      }
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, [bootstrapSignedInUser, clearWorkspaceState, showToast]);
+
+  // Live listener on current user's member document (so Pending -> Approved unlocks instantly!)
+  const uid = fbUser?.uid;
+  const approvalStatus = currentUser?.approvalStatus;
+  useEffect(() => {
+    if (!authReady || !uid || !fbUser) return;
+    if (approvalStatus === 'approved') return;
+
+    const unsub = onSnapshot(
+      doc(db, 'members', uid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const updated = mapMemberDoc(snap.data() as Record<string, unknown>);
+        setCurrentUser(updated);
+        if (updated.approvalStatus === 'approved') {
+          showToast('تم اعتماد حسابك! مرحباً بك في بوابة ساجب.');
+          void loadApprovedAgencyData(fbUser, updated);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, `members/${uid}`);
+      }
+    );
+    return unsub;
+  }, [authReady, uid, fbUser, approvalStatus, loadApprovedAgencyData, showToast]);
+
+  // Live listener on join_requests for Admin (so new user logins pop up immediately!)
+  const isAdmin = currentUser?.role === 'admin' && currentUser?.approvalStatus === 'approved';
+  useEffect(() => {
+    if (!authReady || !uid || !isAdmin) return;
+
+    const q = query(collection(db, 'join_requests'), limit(80));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapJoinRequestDoc(d.data() as Record<string, unknown>))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        setJoinRequests(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'join_requests');
+      }
+    );
+    return unsub;
+  }, [authReady, uid, isAdmin]);
+
+  // Live listener on notifications for current user
+  useEffect(() => {
+    if (!authReady || !uid || currentUser?.approvalStatus !== 'approved') return;
+    const q = query(
+      collection(db, 'notifications'),
+      where('recipientId', '==', uid),
+      limit(40)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setNotifications(
+          snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              ...(data as NotificationItem),
+              createdAt: normalizeTimestamp(data.createdAt),
+            };
+          })
+        );
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'notifications');
+      }
+    );
+    return unsub;
+  }, [authReady, uid, currentUser?.approvalStatus]);
+
+  const refreshWorkspace = useCallback(async () => {
+    if (!fbUser || !currentUser) return;
+    await bootstrapSignedInUser(fbUser);
+  }, [bootstrapSignedInUser, currentUser, fbUser]);
+
+  const loginWithGoogle = useCallback(async () => {
+    await signInWithPopup(auth, googleProvider);
+  }, []);
+
+  const loginWithEmail = useCallback(async (email: string, password: string) => {
+    await signInWithEmailAndPassword(auth, email, password);
+  }, []);
+
+  const registerWithEmail = useCallback(
+    async (displayName: string, title: string, email: string, password: string) => {
+      registeringRef.current = true;
+      try {
+        pendingTitleRef.current = sanitizePlainText(title);
+        const cred = await createUserWithEmailAndPassword(auth, email, password);
+        await updateProfile(cred.user, { displayName: sanitizePlainText(displayName) });
+        await bootstrapSignedInUser(cred.user);
+      } finally {
+        registeringRef.current = false;
+        setAuthReady(true);
+      }
+    },
+    [bootstrapSignedInUser]
+  );
+
+  const logout = useCallback(async () => {
+    await signOut(auth);
+    clearWorkspaceState();
+  }, [clearWorkspaceState]);
+
+  const appendAuditLog = useCallback(
+    async (entry: Omit<AuditLogEntry, 'id' | 'createdAt'>) => {
+      const newLog: AuditLogEntry = {
+        ...entry,
+        id: generateSafeId('log'),
+        createdAt: new Date().toISOString(),
+      };
+      setAuditLogs((prev) => [newLog, ...prev]);
+
+      try {
+        await setDoc(doc(db, 'audit_logs', newLog.id), {
+          ...newLog,
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `audit_logs/${newLog.id}`);
+      }
+    },
+    []
+  );
+
+  const pushNotificationEvent = useCallback(
+    async (
+      type: NotificationItem['type'],
+      recipientIds: string[],
+      title: string,
+      message: string,
+      link: AppRoute
+    ) => {
+      await dispatchNotificationEvent(
+        { type, recipientIds, title, message, link },
+        async (items) => {
+          const batch = writeBatch(db);
+          for (const item of items) {
+            batch.set(doc(db, 'notifications', item.id), {
+              ...item,
+              createdAt: serverTimestamp(),
+            });
+          }
+          try {
+            await batch.commit();
+          } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, 'notifications');
+          }
+        }
+      );
+    },
+    []
+  );
+
+  const updateMyJoinRequest = useCallback(
+    async (title: string, note: string): Promise<boolean> => {
+      if (!fbUser || !currentUser) return false;
+      const cleanTitle = sanitizePlainText(title).slice(0, 80);
+      const cleanNote = sanitizePlainText(note).slice(0, 500);
+
+      try {
+        const jrRef = doc(db, 'join_requests', fbUser.uid);
+        const jrSnap = await getDoc(jrRef);
+        const batch = writeBatch(db);
+        if (jrSnap.exists()) {
+          batch.update(jrRef, {
+            displayName: currentUser.displayName,
+            title: cleanTitle,
+            note: cleanNote,
+            status: 'pending',
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(jrRef, {
+            uid: fbUser.uid,
+            displayName: currentUser.displayName,
+            email: fbUser.email || 'no-email@pending.local',
+            photoURL: fbUser.photoURL || '',
+            title: cleanTitle,
+            note: cleanNote,
+            status: 'pending',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        batch.update(doc(db, 'members', fbUser.uid), {
+          title: cleanTitle,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+
+        setMyJoinRequest((prev) =>
+          prev
+            ? { ...prev, title: cleanTitle, note: cleanNote, status: 'pending', updatedAt: new Date().toISOString() }
+            : {
+                uid: fbUser.uid,
+                displayName: currentUser.displayName,
+                email: fbUser.email || '',
+                title: cleanTitle,
+                note: cleanNote,
+                status: 'pending',
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              }
+        );
+        setCurrentUser((prev) => (prev ? { ...prev, title: cleanTitle } : prev));
+        showToast('تم إرسال تحديث طلب الانضمام إلى الأدمن بنجاح.');
+        return true;
+      } catch {
+        showToast('تعذّر تحديث طلب الانضمام. يرجى المحاولة مجدداً.', 'error');
+        return false;
+      }
+    },
+    [currentUser, fbUser, showToast]
+  );
+
+  const approveJoinRequest = useCallback(
+    async (input: ApproveJoinRequestInput): Promise<boolean> => {
+      if (!currentUser || currentUser.role !== 'admin') {
+        showToast('اعتماد الطلبات مخصص للأدمن فقط.', 'error');
+        return false;
+      }
+      const req = joinRequests.find((r) => r.uid === input.uid);
+      if (!req) return false;
+
+      // Enforce max 2 heads per department (admins have implicit authority without occupying head slots)
+      const finalHeadDepts: DepartmentSlug[] =
+        input.role === 'admin'
+          ? []
+          : input.headDepartmentIds.filter((dId) => input.departmentIds.includes(dId));
+
+      for (const deptId of finalHeadDepts) {
+        const dept = departments.find((d) => d.id === deptId);
+        if (dept) {
+          const check = canPromoteToHead(dept, input.uid);
+          if (!check.allowed) {
+            showToast(`${dept.name}: ${check.reason}`, 'error');
+            return false;
+          }
+        }
+      }
+
+      const finalDepts: DepartmentSlug[] =
+        input.role === 'admin'
+          ? ['management', 'planning', 'ideas']
+          : Array.from(new Set(input.departmentIds));
+
+      const effectiveRole: UserRole =
+        input.role === 'admin'
+          ? 'admin'
+          : finalHeadDepts.length > 0
+          ? 'head'
+          : 'member';
+
+      const cleanTitle = sanitizePlainText(input.title).slice(0, 80);
+      const cleanAdminNote = sanitizePlainText(input.adminNote).slice(0, 400);
+
+      try {
+        const batch = writeBatch(db);
+
+        // 1. Update member doc
+        batch.update(doc(db, 'members', input.uid), {
+          title: cleanTitle,
+          role: effectiveRole,
+          approvalStatus: 'approved',
+          departmentIds: finalDepts,
+          headDepartmentIds: finalHeadDepts,
+          writeDepartmentIds: finalDepts,
+          points: input.initialPoints,
+          updatedAt: serverTimestamp(),
+        });
+
+        // 2. Grant admin marker if admin role selected
+        if (effectiveRole === 'admin') {
+          batch.set(doc(db, 'admins', input.uid), {
+            uid: input.uid,
+            grantedBy: currentUser.uid,
+            createdAt: serverTimestamp(),
+          });
+        }
+
+        // 3. Department memberships & headIds
+        for (const deptId of finalDepts) {
+          const isHeadForDept = finalHeadDepts.includes(deptId);
+          batch.set(doc(db, 'departments', deptId, 'members', input.uid), {
+            uid: input.uid,
+            isHead: isHeadForDept,
+            canWrite: true,
+            grantedBy: currentUser.uid,
+            grantedAt: serverTimestamp(),
+          });
+
+          if (isHeadForDept) {
+            const dept = departments.find((d) => d.id === deptId);
+            if (dept && !dept.headIds.includes(input.uid)) {
+              batch.update(doc(db, 'departments', deptId), {
+                headIds: [...dept.headIds, input.uid],
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+        }
+
+        // 4. Optional initial points ledger entry
+        if (input.initialPoints > 0) {
+          const ledgerId = generateSafeId('pts');
+          batch.set(doc(db, 'points_ledger', ledgerId), {
+            id: ledgerId,
+            targetUserId: input.uid,
+            targetUserName: req.displayName,
+            delta: input.initialPoints,
+            category: 'مبادرة قيادية',
+            reason: cleanAdminNote || 'نقاط ترحيبية عند اعتماد الانضمام',
+            actorId: currentUser.uid,
+            actorName: currentUser.displayName,
+            createdAt: serverTimestamp(),
+          });
+        }
+
+        // 5. Mark join request approved
+        batch.update(doc(db, 'join_requests', input.uid), {
+          status: 'approved',
+          adminNote: cleanAdminNote,
+          reviewedBy: currentUser.displayName,
+          updatedAt: serverTimestamp(),
+        });
+
+        await batch.commit();
+
+        // Reload members & departments optimistically
+        if (fbUser) {
+          await loadApprovedAgencyData(fbUser, currentUser);
+        }
+
+        await appendAuditLog({
+          actorId: currentUser.uid,
+          actorName: currentUser.displayName,
+          targetId: req.uid,
+          targetName: req.displayName,
+          action: 'JOIN_APPROVED',
+          summary: `اعتماد انضمام العضو (${effectiveRole === 'admin' ? 'أدمن' : effectiveRole === 'head' ? 'مدير قسم' : 'عضو'}) · نقاط ابتدائية: ${input.initialPoints}`,
+        });
+
+        await pushNotificationEvent(
+          'ON_JOIN_APPROVED',
+          [req.uid],
+          'تم اعتماد حسابك في ساجب',
+          cleanAdminNote || `رحّب بك ${currentUser.displayName} وتم تفعيل صلاحياتك وأقسامك بنجاح.`,
+          'dashboard'
+        );
+
+        showToast(`تم اعتماد وتفعيل حساب ${req.displayName}`);
+        return true;
+      } catch {
+        showToast('تعذّر اعتماد طلب الانضمام. تحقق من الصلاحيات وحاول مجدداً.', 'error');
+        return false;
+      }
+    },
+    [appendAuditLog, currentUser, departments, fbUser, joinRequests, loadApprovedAgencyData, pushNotificationEvent, showToast]
+  );
+
+  const rejectJoinRequest = useCallback(
+    async (uid: string, adminNote: string): Promise<boolean> => {
+      if (!currentUser || currentUser.role !== 'admin') return false;
+      const req = joinRequests.find((r) => r.uid === uid);
+      if (!req) return false;
+      const cleanNote = sanitizePlainText(adminNote).slice(0, 400);
+
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'join_requests', uid), {
+          status: 'rejected',
+          adminNote: cleanNote,
+          reviewedBy: currentUser.displayName,
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'members', uid), {
+          approvalStatus: 'rejected',
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+
+        await appendAuditLog({
+          actorId: currentUser.uid,
+          actorName: currentUser.displayName,
+          targetId: req.uid,
+          targetName: req.displayName,
+          action: 'JOIN_REJECTED',
+          summary: cleanNote ? `رفض طلب الانضمام — ${cleanNote}` : 'رفض طلب الانضمام',
+        });
+        showToast(`تم رفض طلب ${req.displayName}`, 'info');
+        return true;
+      } catch {
+        showToast('تعذّر رفض الطلب حالياً. حاول مجدداً.', 'error');
+        return false;
+      }
+    },
+    [appendAuditLog, currentUser, joinRequests, showToast]
+  );
+
+  const grantMemberToDepartment = useCallback(
+    async (targetUid: string, deptId: DepartmentSlug) => {
+      if (!currentUser || currentUser.role !== 'admin') {
+        showToast('هذه الصلاحية مخصصة لمديري النظام (الأدمن) فقط.', 'error');
+        return;
+      }
+      const target = members.find((m) => m.uid === targetUid);
+      const dept = departments.find((d) => d.id === deptId);
+      if (!target || !dept || target.departmentIds.includes(deptId)) return;
+
+      const updatedDepts = [...target.departmentIds, deptId];
+      const updatedWriteDepts = Array.from(new Set([...target.writeDepartmentIds, deptId]));
+
+      setMembers((prev) =>
+        prev.map((m) =>
+          m.uid === targetUid
+            ? {
+                ...m,
+                departmentIds: updatedDepts,
+                writeDepartmentIds: updatedWriteDepts,
+                updatedAt: new Date().toISOString(),
+              }
+            : m
+        )
+      );
+
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'members', targetUid), {
+          departmentIds: updatedDepts,
+          writeDepartmentIds: updatedWriteDepts,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'departments', deptId, 'members', targetUid), {
+          uid: targetUid,
+          isHead: false,
+          canWrite: true,
+          grantedBy: currentUser.uid,
+          grantedAt: serverTimestamp(),
+        });
+        await batch.commit();
+      } catch {
+        setMembers((prev) => prev.map((m) => (m.uid === targetUid ? target : m)));
+        showToast('تعذّر منح الصلاحية في السحابة. تم التراجع عن التغيير.', 'error');
+        return;
+      }
+
+      await appendAuditLog({
+        actorId: currentUser.uid,
+        actorName: currentUser.displayName,
+        targetId: target.uid,
+        targetName: target.displayName,
+        action: 'DEPARTMENT_GRANTED',
+        summary: `منح صلاحية الوصول إلى ${dept.name}`,
+      });
+      await pushNotificationEvent(
+        'ON_DEPARTMENT_ACCESS_GRANTED',
+        [target.uid],
+        `تم منحك صلاحية دخول ${dept.name}`,
+        `أضافك ${currentUser.displayName} إلى ${dept.name}.`,
+        `dept-${deptId}` as AppRoute
+      );
+      showToast(`تمت إضافة ${target.displayName} إلى ${dept.name}`);
+    },
+    [appendAuditLog, currentUser, departments, members, pushNotificationEvent, showToast]
+  );
+
+  const removeMemberFromDepartment = useCallback(
+    async (targetUid: string, deptId: DepartmentSlug) => {
+      if (!currentUser || currentUser.role !== 'admin') {
+        showToast('هذه الصلاحية مخصصة للأدمن فقط.', 'error');
+        return;
+      }
+      const target = members.find((m) => m.uid === targetUid);
+      const dept = departments.find((d) => d.id === deptId);
+      if (!target || !dept) return;
+
+      const updatedDepts = target.departmentIds.filter((d) => d !== deptId);
+      const updatedHeadDepts = target.headDepartmentIds.filter((d) => d !== deptId);
+      const updatedWriteDepts = target.writeDepartmentIds.filter((d) => d !== deptId);
+      const updatedDeptHeads = dept.headIds.filter((id) => id !== targetUid);
+      const nextRole = computeEffectiveRole({
+        ...target,
+        headDepartmentIds: updatedHeadDepts,
+      });
+
+      setMembers((prev) =>
+        prev.map((m) =>
+          m.uid === targetUid
+            ? {
+                ...m,
+                role: nextRole,
+                departmentIds: updatedDepts,
+                headDepartmentIds: updatedHeadDepts,
+                writeDepartmentIds: updatedWriteDepts,
+                updatedAt: new Date().toISOString(),
+              }
+            : m
+        )
+      );
+      setDepartments((prev) =>
+        prev.map((d) => (d.id === deptId ? { ...d, headIds: updatedDeptHeads } : d))
+      );
+
+      try {
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'departments', deptId, 'members', targetUid));
+        batch.update(doc(db, 'members', targetUid), {
+          role: nextRole,
+          departmentIds: updatedDepts,
+          headDepartmentIds: updatedHeadDepts,
+          writeDepartmentIds: updatedWriteDepts,
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'departments', deptId), {
+          headIds: updatedDeptHeads,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+      } catch {
+        setMembers((prev) => prev.map((m) => (m.uid === targetUid ? target : m)));
+        setDepartments((prev) => prev.map((d) => (d.id === deptId ? dept : d)));
+        showToast('تعذّر إزالة العضو من القسم. تم التراجع عن التغيير.', 'error');
+        return;
+      }
+
+      await appendAuditLog({
+        actorId: currentUser.uid,
+        actorName: currentUser.displayName,
+        targetId: target.uid,
+        targetName: target.displayName,
+        action: 'DEPARTMENT_REVOKED',
+        summary: `إزالة العضو من ${dept.name}`,
+      });
+      showToast(`تمت إزالة ${target.displayName} من ${dept.name}`, 'info');
+    },
+    [appendAuditLog, currentUser, departments, members, showToast]
+  );
+
+  const toggleDepartmentHead = useCallback(
+    async (targetUid: string, deptId: DepartmentSlug) => {
+      if (!currentUser || currentUser.role !== 'admin') {
+        showToast('ترقية مديري الأقسام مخصصة للأدمن فقط.', 'error');
+        return;
+      }
+      const target = members.find((m) => m.uid === targetUid);
+      const dept = departments.find((d) => d.id === deptId);
+      if (!target || !dept) return;
+
+      const isAlreadyHead = dept.headIds.includes(targetUid);
+      if (!isAlreadyHead) {
+        const check = canPromoteToHead(dept, targetUid);
+        if (!check.allowed) {
+          showToast(check.reason || 'بلغ القسم الحد الأقصى للمديرين.', 'error');
+          return;
+        }
+      }
+
+      const nextHeadIds = isAlreadyHead
+        ? dept.headIds.filter((id) => id !== targetUid)
+        : [...dept.headIds, targetUid];
+      const nextMemberHeadDepts = isAlreadyHead
+        ? target.headDepartmentIds.filter((d) => d !== deptId)
+        : Array.from(new Set([...target.headDepartmentIds, deptId]));
+      const nextRole = computeEffectiveRole({
+        ...target,
+        headDepartmentIds: nextMemberHeadDepts,
+      });
+
+      setDepartments((prev) =>
+        prev.map((d) => (d.id === deptId ? { ...d, headIds: nextHeadIds } : d))
+      );
+      setMembers((prev) =>
+        prev.map((m) =>
+          m.uid === targetUid
+            ? {
+                ...m,
+                role: nextRole,
+                headDepartmentIds: nextMemberHeadDepts,
+                updatedAt: new Date().toISOString(),
+              }
+            : m
+        )
+      );
+
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'departments', deptId), {
+          headIds: nextHeadIds,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(
+          doc(db, 'departments', deptId, 'members', targetUid),
+          {
+            uid: targetUid,
+            isHead: !isAlreadyHead,
+            canWrite: true,
+            grantedBy: currentUser.uid,
+            grantedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        batch.update(doc(db, 'members', targetUid), {
+          role: nextRole,
+          headDepartmentIds: nextMemberHeadDepts,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+      } catch {
+        setDepartments((prev) => prev.map((d) => (d.id === deptId ? dept : d)));
+        setMembers((prev) => prev.map((m) => (m.uid === targetUid ? target : m)));
+        showToast('تعذّر تحديث صلاحية مدير القسم. تم التراجع عن التغيير.', 'error');
+        return;
+      }
+
+      const actionLabel = isAlreadyHead
+        ? `إلغاء صلاحية مدير ${dept.name}`
+        : `ترقية إلى مدير ${dept.name}`;
+      await appendAuditLog({
+        actorId: currentUser.uid,
+        actorName: currentUser.displayName,
+        targetId: target.uid,
+        targetName: target.displayName,
+        action: isAlreadyHead ? 'ROLE_DEMOTED' : 'ROLE_PROMOTED',
+        summary: actionLabel,
+      });
+      await pushNotificationEvent(
+        'ON_ROLE_CHANGED',
+        [target.uid],
+        actionLabel,
+        `قام ${currentUser.displayName} بتحديث دورك في ${dept.name}.`,
+        `dept-${deptId}` as AppRoute
+      );
+      showToast(`${actionLabel}: ${target.displayName}`);
+    },
+    [appendAuditLog, currentUser, departments, members, pushNotificationEvent, showToast]
+  );
+
+  const toggleDepartmentWrite = useCallback(
+    async (targetUid: string, deptId: DepartmentSlug) => {
+      if (!currentUser || currentUser.role !== 'admin') return;
+      const target = members.find((m) => m.uid === targetUid);
+      if (!target) return;
+      const hasWrite = target.writeDepartmentIds.includes(deptId);
+      const nextWrite = hasWrite
+        ? target.writeDepartmentIds.filter((d) => d !== deptId)
+        : [...target.writeDepartmentIds, deptId];
+
+      setMembers((prev) =>
+        prev.map((m) => (m.uid === targetUid ? { ...m, writeDepartmentIds: nextWrite } : m))
+      );
+
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'departments', deptId, 'members', targetUid), {
+          canWrite: !hasWrite,
+          grantedAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'members', targetUid), {
+          writeDepartmentIds: nextWrite,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+      } catch {
+        setMembers((prev) => prev.map((m) => (m.uid === targetUid ? target : m)));
+        showToast('تعذّر تحديث صلاحية الكتابة. تم التراجع عن التغيير.', 'error');
+        return;
+      }
+      showToast(
+        !hasWrite
+          ? `تم تفعيل صلاحية الإضافة لـ ${target.displayName}`
+          : `تم تحويل ${target.displayName} إلى قراءة فقط`,
+        'info'
+      );
+    },
+    [currentUser, members, showToast]
+  );
+
+  const awardPoints = useCallback(
+    async (input: {
+      targetUserId: string;
+      delta: number;
+      category: string;
+      reason: string;
+    }): Promise<boolean> => {
+      if (!currentUser || currentUser.role !== 'admin') {
+        showToast('منح أو خصم النقاط مخصص للأدمن فقط.', 'error');
+        return false;
+      }
+      const target = members.find((m) => m.uid === input.targetUserId);
+      if (!target) return false;
+
+      const entry: PointsLedgerEntry = {
+        id: generateSafeId('pts'),
+        targetUserId: target.uid,
+        targetUserName: target.displayName,
+        delta: input.delta,
+        category: sanitizePlainText(input.category),
+        reason: sanitizePlainText(input.reason),
+        actorId: currentUser.uid,
+        actorName: currentUser.displayName,
+        createdAt: new Date().toISOString(),
+      };
+
+      setPointsLedger((prev) => [entry, ...prev]);
+      setMembers((prev) =>
+        prev.map((m) =>
+          m.uid === target.uid
+            ? { ...m, points: m.points + input.delta, updatedAt: new Date().toISOString() }
+            : m
+        )
+      );
+      if (currentUser.uid === target.uid) {
+        setCurrentUser((prev) => (prev ? { ...prev, points: prev.points + input.delta } : prev));
+      }
+
+      try {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'points_ledger', entry.id), {
+          ...entry,
+          createdAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'members', target.uid), {
+          points: increment(input.delta),
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+      } catch {
+        setPointsLedger((prev) => prev.filter((p) => p.id !== entry.id));
+        setMembers((prev) => prev.map((m) => (m.uid === target.uid ? target : m)));
+        if (currentUser.uid === target.uid) {
+          setCurrentUser((prev) => (prev ? { ...prev, points: target.points } : prev));
+        }
+        showToast('تعذّر حفظ حركة النقاط. تم التراجع عن التغيير.', 'error');
+        return false;
+      }
+
+      const sign = input.delta > 0 ? `+${input.delta}` : `${input.delta}`;
+      await appendAuditLog({
+        actorId: currentUser.uid,
+        actorName: currentUser.displayName,
+        targetId: target.uid,
+        targetName: target.displayName,
+        action: input.delta > 0 ? 'POINTS_AWARDED' : 'POINTS_DEDUCTED',
+        summary: `${sign} نقطة — ${entry.reason}`,
+      });
+      await pushNotificationEvent(
+        'ON_POINTS_AWARDED',
+        [target.uid],
+        input.delta > 0 ? 'تم منحك نقاط جديدة' : 'تم تحديث رصيد نقاطك',
+        `${sign} نقطة (${entry.category}): ${entry.reason}`,
+        'profile'
+      );
+      showToast(`تم تسجيل ${sign} نقطة لـ ${target.displayName}`);
+      return true;
+    },
+    [appendAuditLog, currentUser, members, pushNotificationEvent, showToast]
+  );
+
+  const submitIdea = useCallback(
+    async (payload: Record<string, string>): Promise<boolean> => {
+      if (!currentUser) return false;
+      const now = new Date().toISOString();
+      const newIdea: IdeaSubmission = {
+        id: generateSafeId('idea'),
+        title: sanitizePlainText(payload.title || ''),
+        category: sanitizePlainText(payload.category || ''),
+        description: sanitizePlainText(payload.description || ''),
+        goal: sanitizePlainText(payload.goal || ''),
+        status: 'new',
+        authorId: currentUser.uid,
+        authorName: currentUser.displayName,
+        feedback: '',
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      setIdeas((prev) => [newIdea, ...prev]);
+
+      try {
+        await setDoc(doc(db, 'ideas', newIdea.id), {
+          ...newIdea,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        setIdeas((prev) => prev.filter((i) => i.id !== newIdea.id));
+        showToast('تعذّر إرسال الفكرة. تحقق من صلاحية الوصول وحاول مجدداً.', 'error');
+        return false;
+      }
+
+      const ideasDept = departments.find((d) => d.id === 'ideas');
+      const recipients = Array.from(
+        new Set([
+          ...(ideasDept?.headIds || []),
+          ...members.filter((m) => m.role === 'admin').map((m) => m.uid),
+        ])
+      ).filter((id) => id !== currentUser.uid);
+
+      if (recipients.length > 0) {
+        await pushNotificationEvent(
+          'ON_IDEA_SUBMITTED',
+          recipients,
+          'فكرة جديدة في قسم الأفكار',
+          `أرسل ${currentUser.displayName} فكرة: "${newIdea.title}".`,
+          'dept-ideas'
+        );
+      }
+      showToast('تم إرسال الفكرة بنجاح إلى مدير قسم الأفكار');
+      return true;
+    },
+    [currentUser, departments, members, pushNotificationEvent, showToast]
+  );
+
+  const reviewIdea = useCallback(
+    async (ideaId: string, status: IdeaStatus, feedback: string): Promise<boolean> => {
+      if (!currentUser) return false;
+      const isAllowed =
+        currentUser.role === 'admin' || currentUser.headDepartmentIds.includes('ideas');
+      if (!isAllowed) {
+        showToast('تغيير حالة الأفكار مخصص لمدير قسم الأفكار أو الأدمن.', 'error');
+        return false;
+      }
+      const targetIdea = ideas.find((i) => i.id === ideaId);
+      if (!targetIdea) return false;
+
+      const cleanFeedback = sanitizePlainText(feedback);
+      setIdeas((prev) =>
+        prev.map((i) =>
+          i.id === ideaId
+            ? {
+                ...i,
+                status,
+                feedback: cleanFeedback,
+                reviewedBy: currentUser.displayName,
+                updatedAt: new Date().toISOString(),
+              }
+            : i
+        )
+      );
+
+      try {
+        await updateDoc(doc(db, 'ideas', ideaId), {
+          status,
+          feedback: cleanFeedback,
+          reviewedBy: currentUser.displayName,
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        setIdeas((prev) => prev.map((i) => (i.id === ideaId ? targetIdea : i)));
+        showToast('تعذّر حفظ المراجعة. تم التراجع عن التغيير.', 'error');
+        return false;
+      }
+
+      const statusText =
+        status === 'approved'
+          ? 'معتمدة'
+          : status === 'reviewing'
+          ? 'قيد المراجعة'
+          : status === 'rejected'
+          ? 'مرفوضة'
+          : 'جديدة';
+      await pushNotificationEvent(
+        'ON_IDEA_STATUS_UPDATED',
+        [targetIdea.authorId],
+        `تحديث حالة الفكرة: ${statusText}`,
+        `قام ${currentUser.displayName} بتحديث "${targetIdea.title}" إلى (${statusText}).`,
+        'dept-ideas'
+      );
+      showToast(`تم تحديث حالة الفكرة إلى "${statusText}"`);
+      return true;
+    },
+    [currentUser, ideas, pushNotificationEvent, showToast]
+  );
+
+  const createTask = useCallback(
+    async (input: {
+      title: string;
+      description: string;
+      priority: TaskPriority;
+      assigneeId: string;
+      dueDate: string;
+      departmentId: DepartmentSlug;
+    }): Promise<boolean> => {
+      if (!currentUser) return false;
+      const assignee = members.find((m) => m.uid === input.assigneeId);
+      if (!assignee) return false;
+
+      const now = new Date().toISOString();
+      const newTask: DepartmentTask = {
+        id: generateSafeId('task'),
+        title: sanitizePlainText(input.title),
+        description: sanitizePlainText(input.description),
+        status: 'todo',
+        priority: input.priority,
+        departmentId: input.departmentId,
+        assigneeId: assignee.uid,
+        assigneeName: assignee.displayName,
+        dueDate: input.dueDate,
+        createdBy: currentUser.uid,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setTasks((prev) => [newTask, ...prev]);
+
+      try {
+        await setDoc(doc(db, 'tasks', newTask.id), {
+          ...newTask,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        setTasks((prev) => prev.filter((t) => t.id !== newTask.id));
+        showToast('تعذّر إنشاء المهمة. تأكد من امتلاك صلاحية إدارة التخطيط.', 'error');
+        return false;
+      }
+      showToast('تمت إضافة المهمة إلى لوحة التخطيط');
+      return true;
+    },
+    [currentUser, members, showToast]
+  );
+
+  const updateTaskStatus = useCallback(
+    async (taskId: string, status: TaskStatus) => {
+      const previous = tasks.find((t) => t.id === taskId);
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === taskId ? { ...t, status, updatedAt: new Date().toISOString() } : t
+        )
+      );
+      try {
+        await updateDoc(doc(db, 'tasks', taskId), {
+          status,
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        if (previous) {
+          setTasks((prev) => prev.map((t) => (t.id === taskId ? previous : t)));
+        }
+        showToast('تعذّر تحديث حالة المهمة حسب صلاحياتك الحالية.', 'error');
+      }
+    },
+    [showToast, tasks]
+  );
+
+  const createAnnouncement = useCallback(
+    async (title: string, body: string): Promise<boolean> => {
+      if (!currentUser) return false;
+      const newAnn: AgencyAnnouncement = {
+        id: generateSafeId('ann'),
+        title: sanitizePlainText(title),
+        body: sanitizePlainText(body),
+        authorId: currentUser.uid,
+        authorName: currentUser.displayName,
+        createdAt: new Date().toISOString(),
+      };
+      setAnnouncements((prev) => [newAnn, ...prev]);
+
+      try {
+        await setDoc(doc(db, 'announcements', newAnn.id), {
+          ...newAnn,
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        setAnnouncements((prev) => prev.filter((a) => a.id !== newAnn.id));
+        showToast('تعذّر نشر التعميم الرسمي. تأكد من صلاحية الإدارة.', 'error');
+        return false;
+      }
+      showToast('تم نشر التعميم الرسمي');
+      return true;
+    },
+    [currentUser, showToast]
+  );
+
+  const markNotificationRead = useCallback(async (notifId: string) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === notifId ? { ...n, read: true } : n))
+    );
+    try {
+      await updateDoc(doc(db, 'notifications', notifId), { read: true });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `notifications/${notifId}`);
+    }
+  }, []);
+
+  const markAllNotificationsRead = useCallback(async () => {
+    if (!currentUser?.uid) return;
+    const unreadIds = notifications
+      .filter((n) => n.recipientId === currentUser.uid && !n.read)
+      .map((n) => n.id);
+    setNotifications((prev) =>
+      prev.map((n) => (n.recipientId === currentUser.uid ? { ...n, read: true } : n))
+    );
+    if (unreadIds.length > 0) {
+      const batch = writeBatch(db);
+      for (const id of unreadIds) {
+        batch.update(doc(db, 'notifications', id), { read: true });
+      }
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'notifications');
+      }
+    }
+  }, [currentUser?.uid, notifications]);
+
+  const value: PortalContextValue = {
+    authReady,
+    workspaceLoading,
+    sessionMode,
+    currentUser,
+    myJoinRequest,
+    joinRequests,
+    pendingRequestsCount,
+    activeRoute,
+    setActiveRoute,
+    members,
+    departments,
+    ideas,
+    tasks,
+    announcements,
+    pointsLedger,
+    auditLogs,
+    notifications: userNotifications,
+    unreadCount,
+    toast,
+    clearToast,
+    showToast,
+    loginWithGoogle,
+    loginWithEmail,
+    registerWithEmail,
+    logout,
+    updateMyJoinRequest,
+    approveJoinRequest,
+    rejectJoinRequest,
+    grantMemberToDepartment,
+    removeMemberFromDepartment,
+    toggleDepartmentHead,
+    toggleDepartmentWrite,
+    awardPoints,
+    submitIdea,
+    reviewIdea,
+    createTask,
+    updateTaskStatus,
+    createAnnouncement,
+    markNotificationRead,
+    markAllNotificationsRead,
+    refreshWorkspace,
+  };
+
+  return <PortalContext.Provider value={value}>{children}</PortalContext.Provider>;
+};
+
+export function usePortal(): PortalContextValue {
+  const ctx = useContext(PortalContext);
+  if (!ctx) {
+    throw new Error('usePortal must be used inside PortalProvider');
+  }
+  return ctx;
+}

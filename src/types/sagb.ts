@@ -1,0 +1,275 @@
+export type UserRole = 'admin' | 'head' | 'member';
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+
+export type DepartmentSlug = 'management' | 'planning' | 'ideas';
+
+export type IdeaStatus = 'new' | 'reviewing' | 'approved' | 'rejected';
+
+export type TaskStatus = 'todo' | 'in_progress' | 'done';
+
+export type TaskPriority = 'high' | 'medium' | 'low';
+
+export type NotificationType =
+  | 'ON_ROLE_CHANGED'
+  | 'ON_DEPARTMENT_ACCESS_GRANTED'
+  | 'ON_POINTS_AWARDED'
+  | 'ON_IDEA_SUBMITTED'
+  | 'ON_IDEA_STATUS_UPDATED'
+  | 'ON_JOIN_REQUEST'
+  | 'ON_JOIN_APPROVED'
+  | 'ON_CHAT_MENTION'
+  | 'ON_CHAT_ANNOUNCEMENT';
+
+export type AppRoute =
+  | 'dashboard'
+  | 'chat'
+  | 'admin-requests'
+  | 'admin-roles'
+  | 'admin-points'
+  | 'profile'
+  | 'dept-management'
+  | 'dept-planning'
+  | 'dept-ideas';
+
+export type ChatChannelId = 'general' | 'management' | 'planning' | 'ideas';
+
+export type ChatSendPermission = 'all' | 'admins_and_heads' | 'admins_only';
+
+export type ChatMessageType = 'text' | 'media' | 'voice' | 'sticker';
+
+export type StickerPackId = 'sagb-brand' | 'reactions' | 'campaigns';
+
+export type StickerUploadPermission = 'admins_only' | 'admins_and_heads' | 'all';
+
+export interface StickerPack {
+  id: StickerPackId;
+  name: string;
+  nameAr: string;
+}
+
+export interface StickerItem {
+  id: string;
+  packId: StickerPackId;
+  label: string;
+  url: string;
+  builtIn?: boolean;
+  mimeType?: 'image/png' | 'image/webp' | 'image/svg+xml';
+  width?: number;
+  height?: number;
+  sizeBytes?: number;
+  uploadedBy?: string;
+  uploadedByName?: string;
+  createdAt?: string;
+}
+
+export interface CustomSticker extends StickerItem {
+  mimeType: 'image/png' | 'image/webp';
+  width: number;
+  height: number;
+  sizeBytes: number;
+  uploadedBy: string;
+  uploadedByName: string;
+  createdAt: string;
+}
+
+export interface ChatChannel {
+  id: ChatChannelId;
+  name: string;
+  description: string;
+  departmentSlug: DepartmentSlug | null;
+  sendPermission: ChatSendPermission;
+  allowMedia: boolean;
+  allowLinks: boolean;
+  allowVoiceNotes: boolean;
+  allowStickers: boolean;
+  stickerUploadPermission: StickerUploadPermission;
+  locked: boolean;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface ChatReplyRef {
+  id: string;
+  authorName: string;
+  snippet: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  channelId: ChatChannelId;
+  authorId: string;
+  authorName: string;
+  authorRole: UserRole;
+  authorPhotoURL?: string;
+  type: ChatMessageType;
+  text: string;
+  mediaUrl?: string;
+  mediaName?: string;
+  voiceDurationSec?: number;
+  stickerUrl?: string;
+  stickerLabel?: string;
+  stickerPackId?: StickerPackId;
+  replyTo?: ChatReplyRef | null;
+  mentions: string[];
+  pinned: boolean;
+  deleted: boolean;
+  readBy: string[];
+  pending?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatMute {
+  uid: string;
+  targetName: string;
+  reason: string;
+  mutedBy: string;
+  permanent: boolean;
+  mutedUntil: string | null;
+  createdAt: string;
+}
+
+export interface ChatTypingUser {
+  uid: string;
+  displayName: string;
+  updatedAt: string;
+}
+
+export interface MemberProfile {
+  uid: string;
+  displayName: string;
+  title: string;
+  email?: string;
+  photoURL?: string;
+  role: UserRole;
+  approvalStatus: ApprovalStatus;
+  points: number;
+  departmentIds: DepartmentSlug[];
+  headDepartmentIds: DepartmentSlug[];
+  writeDepartmentIds: DepartmentSlug[];
+  achievements: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface JoinRequest {
+  uid: string;
+  displayName: string;
+  email: string;
+  photoURL?: string;
+  title: string;
+  note: string;
+  status: ApprovalStatus;
+  adminNote?: string;
+  reviewedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Department {
+  id: DepartmentSlug;
+  slug: DepartmentSlug;
+  name: string;
+  shortName: string;
+  description: string;
+  headIds: string[];
+  updatedAt: string;
+}
+
+export interface IdeaSubmission {
+  id: string;
+  title: string;
+  category: string;
+  description: string;
+  goal: string;
+  status: IdeaStatus;
+  authorId: string;
+  authorName: string;
+  feedback: string;
+  reviewedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DepartmentTask {
+  id: string;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  departmentId: DepartmentSlug;
+  assigneeId: string;
+  assigneeName: string;
+  dueDate: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgencyAnnouncement {
+  id: string;
+  title: string;
+  body: string;
+  authorId: string;
+  authorName: string;
+  createdAt: string;
+}
+
+export interface PointsLedgerEntry {
+  id: string;
+  targetUserId: string;
+  targetUserName: string;
+  delta: number;
+  category: string;
+  reason: string;
+  actorId: string;
+  actorName: string;
+  createdAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  actorId: string;
+  actorName: string;
+  targetId: string;
+  targetName: string;
+  action: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  recipientId: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  read: boolean;
+  link: AppRoute;
+  createdAt: string;
+}
+
+export interface TierInfo {
+  id: string;
+  label: string;
+  minPoints: number;
+  nextPoints: number | null;
+  progressPercent: number;
+  colorClass: string;
+}
+
+export type IdeaFieldType = 'text' | 'textarea' | 'select';
+
+export interface IdeaFormFieldConfig {
+  id: 'title' | 'category' | 'description' | 'goal' | string;
+  label: string;
+  placeholder: string;
+  type: IdeaFieldType;
+  required: boolean;
+  minLength?: number;
+  maxLength: number;
+  options?: { value: string; label: string }[];
+  helperText?: string;
+  showInPdf?: boolean;
+}

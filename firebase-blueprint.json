@@ -1,0 +1,322 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "Admin Marker",
+      "description": "Marks a Firebase Auth UID as a verified agency Admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "MemberProfile": {
+      "title": "Member Profile",
+      "description": "Non-PII agency member profile visible inside the authenticated portal.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["admin", "head", "member"] },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "points": { "type": "integer" },
+        "departmentIds": { "type": "array" },
+        "headDepartmentIds": { "type": "array" },
+        "writeDepartmentIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "title", "role", "approvalStatus", "points", "departmentIds", "headDepartmentIds", "createdAt", "updatedAt"]
+    },
+    "JoinRequest": {
+      "title": "Join Request",
+      "description": "Pending membership request created on first sign-in for Admin review.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 400 },
+        "reviewedBy": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "title", "note", "status", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "User Private Info",
+      "description": "Isolated PII record accessible only by the owner or an Admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "Department": {
+      "title": "Department",
+      "description": "Agency department workspace metadata with up to 2 department heads.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "enum": ["management", "planning", "ideas"] },
+        "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 280 },
+        "headIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "name", "description", "headIds", "updatedAt"]
+    },
+    "DepartmentMembership": {
+      "title": "Department Membership",
+      "description": "RBAC membership entry granting access to a specific department.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isHead": { "type": "boolean" },
+        "canWrite": { "type": "boolean" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "isHead", "canWrite", "grantedBy", "grantedAt"]
+    },
+    "Idea": {
+      "title": "Idea Submission",
+      "description": "Submitted creative idea inside the Ideas Department.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 2500 },
+        "goal": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["new", "reviewing", "approved", "rejected"] },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "feedback": { "type": "string", "maxLength": 1200 },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "description", "goal", "status", "authorId", "authorName", "feedback", "createdAt", "updatedAt"]
+    },
+    "Task": {
+      "title": "Department Task",
+      "description": "Actionable task inside Planning or Management boards.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "status": { "type": "string", "enum": ["todo", "in_progress", "done"] },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "departmentId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assigneeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assigneeName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "description", "status", "priority", "departmentId", "assigneeId", "assigneeName", "dueDate", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Agency Announcement",
+      "description": "Official announcement published in the Management Department.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "body", "authorId", "authorName", "createdAt"]
+    },
+    "PointsLedgerEntry": {
+      "title": "Points Ledger Entry",
+      "description": "Immutable record of Admin-awarded or deducted points.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetUserId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetUserName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "delta": { "type": "integer" },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetUserId", "targetUserName", "delta", "category", "reason", "actorId", "actorName", "createdAt"]
+    },
+    "AuditLogEntry": {
+      "title": "Audit Log Entry",
+      "description": "Immutable administrative action log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorId", "actorName", "targetId", "targetName", "action", "summary", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "Notification Item",
+      "description": "Typed in-app notification for a specific recipient.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": {
+          "type": "string",
+          "enum": [
+            "ON_ROLE_CHANGED",
+            "ON_DEPARTMENT_ACCESS_GRANTED",
+            "ON_POINTS_AWARDED",
+            "ON_IDEA_SUBMITTED",
+            "ON_IDEA_STATUS_UPDATED",
+            "ON_JOIN_REQUEST",
+            "ON_JOIN_APPROVED",
+            "ON_CHAT_MENTION",
+            "ON_CHAT_ANNOUNCEMENT"
+          ]
+        },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "read": { "type": "boolean" },
+        "link": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientId", "type", "title", "message", "read", "link", "createdAt"]
+    },
+    "ChatChannel": {
+      "title": "Chat Channel",
+      "description": "General or department-isolated internal chat channel with WhatsApp-style admin controls.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["general", "management", "planning", "ideas"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 280 },
+        "departmentSlug": { "type": "string" },
+        "sendPermission": { "type": "string", "enum": ["all", "admins_and_heads", "admins_only"] },
+        "allowMedia": { "type": "boolean" },
+        "allowLinks": { "type": "boolean" },
+        "allowVoiceNotes": { "type": "boolean" },
+        "allowStickers": { "type": "boolean" },
+        "stickerUploadPermission": { "type": "string", "enum": ["admins_only", "admins_and_heads", "all"] },
+        "locked": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["id", "name", "description", "sendPermission", "allowMedia", "allowLinks", "allowVoiceNotes", "locked", "updatedAt", "updatedBy"]
+    },
+    "ChatMessage": {
+      "title": "Chat Message",
+      "description": "Real-time message inside a chat channel with reply, mention, pin, soft-delete, sticker, and read receipt support.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channelId": { "type": "string", "enum": ["general", "management", "planning", "ideas"] },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorRole": { "type": "string", "enum": ["admin", "head", "member"] },
+        "authorPhotoURL": { "type": "string", "maxLength": 500 },
+        "type": { "type": "string", "enum": ["text", "media", "voice", "sticker"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "mediaUrl": { "type": "string", "maxLength": 600 },
+        "mediaName": { "type": "string", "maxLength": 120 },
+        "voiceDurationSec": { "type": "integer" },
+        "stickerUrl": { "type": "string", "maxLength": 600 },
+        "stickerLabel": { "type": "string", "maxLength": 80 },
+        "stickerPackId": { "type": "string", "enum": ["sagb-brand", "reactions", "campaigns"] },
+        "replyTo": { "type": "object" },
+        "mentions": { "type": "array" },
+        "pinned": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "readBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "channelId", "authorId", "authorName", "authorRole", "type", "text", "mentions", "pinned", "deleted", "readBy", "createdAt", "updatedAt"]
+    },
+    "ChatMute": {
+      "title": "Chat Mute",
+      "description": "Temporary or permanent member mute within a specific chat channel.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "mutedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "permanent": { "type": "boolean" },
+        "mutedUntil": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "targetName", "reason", "mutedBy", "permanent", "mutedUntil", "createdAt"]
+    },
+    "ChatTypingUser": {
+      "title": "Chat Typing User",
+      "description": "Ephemeral typing presence marker for a channel.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "updatedAt"]
+    },
+    "CustomSticker": {
+      "title": "Custom Sticker",
+      "description": "Uploaded transparent PNG/WebP sticker validated server-side (max 512x512px, 512KB).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "packId": { "type": "string", "enum": ["sagb-brand", "reactions", "campaigns"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "mimeType": { "type": "string", "enum": ["image/png", "image/webp"] },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "sizeBytes": { "type": "integer" },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uploadedByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "packId", "label", "url", "mimeType", "width", "height", "sizeBytes", "uploadedBy", "uploadedByName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": { "schema": { "$ref": "#/entities/AdminMarker" }, "description": "Admin role grant markers" },
+    "/members/{uid}": { "schema": { "$ref": "#/entities/MemberProfile" }, "description": "Non-PII agency member profiles" },
+    "/join_requests/{uid}": { "schema": { "$ref": "#/entities/JoinRequest" }, "description": "Pending membership join requests for Admin approval" },
+    "/users/{uid}/private/info": { "schema": { "$ref": "#/entities/UserPrivateInfo" }, "description": "Private PII isolated per user" },
+    "/departments/{deptId}": { "schema": { "$ref": "#/entities/Department" }, "description": "Agency departments metadata" },
+    "/departments/{deptId}/members/{uid}": { "schema": { "$ref": "#/entities/DepartmentMembership" }, "description": "Department RBAC membership records" },
+    "/ideas/{ideaId}": { "schema": { "$ref": "#/entities/Idea" }, "description": "Ideas submitted to the Ideas Department" },
+    "/tasks/{taskId}": { "schema": { "$ref": "#/entities/Task" }, "description": "Planning and management tasks" },
+    "/announcements/{announcementId}": { "schema": { "$ref": "#/entities/Announcement" }, "description": "Management announcements" },
+    "/points_ledger/{entryId}": { "schema": { "$ref": "#/entities/PointsLedgerEntry" }, "description": "Immutable points ledger" },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLogEntry" }, "description": "Immutable admin audit logs" },
+    "/notifications/{notifId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "In-app notifications per user" },
+    "/chat_channels/{channelId}": { "schema": { "$ref": "#/entities/ChatChannel" }, "description": "General and department-isolated chat channels" },
+    "/chat_channels/{channelId}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Real-time messages inside a channel" },
+    "/chat_channels/{channelId}/mutes/{uid}": { "schema": { "$ref": "#/entities/ChatMute" }, "description": "Per-channel member mutes" },
+    "/chat_channels/{channelId}/typing/{uid}": { "schema": { "$ref": "#/entities/ChatTypingUser" }, "description": "Ephemeral typing indicators" },
+    "/custom_stickers/{stickerId}": { "schema": { "$ref": "#/entities/CustomSticker" }, "description": "Server-validated custom PNG/WebP stickers" }
+  }
+}

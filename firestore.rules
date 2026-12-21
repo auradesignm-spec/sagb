@@ -1,0 +1,631 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Primitive Helpers ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'password'
+      );
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true && request.auth.token.email == 'auradesignm@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isApprovedMember() {
+      return isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/members/$(request.auth.uid)).data.approvalStatus == 'approved'
+      );
+    }
+
+    function hasDeptAccess(deptId) {
+      return isAdmin() || (
+        isApprovedMember() &&
+        exists(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid))
+      );
+    }
+
+    function isDeptHead(deptId) {
+      return isAdmin() || (
+        isApprovedMember() &&
+        exists(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid)).data.isHead == true
+      );
+    }
+
+    function canAccessChatChannel(channelId) {
+      return isAdmin() || (
+        isApprovedMember() && (
+          channelId == 'general' ||
+          hasDeptAccess(channelId)
+        )
+      );
+    }
+
+    function isChatModerator(channelId) {
+      return isAdmin() || (
+        isApprovedMember() && (
+          (channelId == 'general' && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'head') ||
+          (channelId != 'general' && isDeptHead(channelId))
+        )
+      );
+    }
+
+    function isNotMutedInChannel(channelId) {
+      let mutePath = /databases/$(database)/documents/chat_channels/$(channelId)/mutes/$(request.auth.uid);
+      return !exists(mutePath) || (
+        get(mutePath).data.permanent == false &&
+        get(mutePath).data.mutedUntil < request.time
+      );
+    }
+
+    function satisfiesChannelSendPolicy(channelId, msgData) {
+      let chPath = /databases/$(database)/documents/chat_channels/$(channelId);
+      return isAdmin() || (
+        isNotMutedInChannel(channelId) && (
+          !exists(chPath) || (
+            get(chPath).data.locked == false &&
+            (
+              get(chPath).data.sendPermission == 'all' ||
+              (get(chPath).data.sendPermission == 'admins_and_heads' && isChatModerator(channelId))
+            ) &&
+            (msgData.type != 'media' || get(chPath).data.allowMedia == true) &&
+            (msgData.type != 'voice' || get(chPath).data.allowVoiceNotes == true) &&
+            (msgData.type != 'sticker' || !('allowStickers' in get(chPath).data) || get(chPath).data.allowStickers == true) &&
+            (get(chPath).data.allowLinks == true || !msgData.text.matches('(?i).*(https?://|www\\.).*'))
+          )
+        )
+      );
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedStringArray(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isValidId(data.grantedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'title', 'role', 'approvalStatus', 'points', 'departmentIds', 'headDepartmentIds', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'role', 'approvalStatus', 'points', 'departmentIds', 'headDepartmentIds', 'writeDepartmentIds', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isStringBounded(data.displayName, 2, 80) &&
+        isStringBounded(data.title, 2, 80) &&
+        (!('photoURL' in data) || isStringBounded(data.photoURL, 0, 500)) &&
+        data.role in ['admin', 'head', 'member'] &&
+        data.approvalStatus in ['pending', 'approved', 'rejected'] &&
+        data.points is int &&
+        data.points >= -100000 && data.points <= 1000000 &&
+        isBoundedStringArray(data.departmentIds, 10) &&
+        isBoundedStringArray(data.headDepartmentIds, 10) &&
+        (!('writeDepartmentIds' in data) || isBoundedStringArray(data.writeDepartmentIds, 10)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidJoinRequest(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'title', 'note', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'title', 'note', 'status', 'adminNote', 'reviewedBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isStringBounded(data.displayName, 2, 80) &&
+        isStringBounded(data.email, 3, 160) &&
+        (!('photoURL' in data) || isStringBounded(data.photoURL, 0, 500)) &&
+        isStringBounded(data.title, 2, 80) &&
+        isStringBounded(data.note, 0, 500) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('adminNote' in data) || isStringBounded(data.adminNote, 0, 400)) &&
+        (!('reviewedBy' in data) || isStringBounded(data.reviewedBy, 0, 80)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isStringBounded(data.email, 3, 160) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDepartment(data) {
+      return data.keys().hasAll(['id', 'slug', 'name', 'description', 'headIds', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'slug', 'name', 'description', 'headIds', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.slug in ['management', 'planning', 'ideas'] &&
+        isStringBounded(data.name, 2, 60) &&
+        isStringBounded(data.description, 0, 280) &&
+        isBoundedStringArray(data.headIds, 2) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDeptMembership(data) {
+      return data.keys().hasAll(['uid', 'isHead', 'canWrite', 'grantedBy', 'grantedAt']) &&
+        data.keys().hasOnly(['uid', 'isHead', 'canWrite', 'grantedBy', 'grantedAt']) &&
+        isValidId(data.uid) &&
+        data.isHead is bool &&
+        data.canWrite is bool &&
+        isValidId(data.grantedBy) &&
+        data.grantedAt is timestamp;
+    }
+
+    function isValidIdea(data) {
+      return data.keys().hasAll(['id', 'title', 'category', 'description', 'goal', 'status', 'authorId', 'authorName', 'feedback', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'category', 'description', 'goal', 'status', 'authorId', 'authorName', 'feedback', 'reviewedBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isStringBounded(data.title, 3, 140) &&
+        isStringBounded(data.category, 2, 60) &&
+        isStringBounded(data.description, 10, 2500) &&
+        isStringBounded(data.goal, 0, 600) &&
+        data.status in ['new', 'reviewing', 'approved', 'rejected'] &&
+        isValidId(data.authorId) &&
+        isStringBounded(data.authorName, 2, 80) &&
+        isStringBounded(data.feedback, 0, 1200) &&
+        (!('reviewedBy' in data) || isStringBounded(data.reviewedBy, 0, 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll(['id', 'title', 'description', 'status', 'priority', 'departmentId', 'assigneeId', 'assigneeName', 'dueDate', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'description', 'status', 'priority', 'departmentId', 'assigneeId', 'assigneeName', 'dueDate', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isStringBounded(data.title, 2, 140) &&
+        isStringBounded(data.description, 0, 1200) &&
+        data.status in ['todo', 'in_progress', 'done'] &&
+        data.priority in ['high', 'medium', 'low'] &&
+        isValidId(data.departmentId) &&
+        isValidId(data.assigneeId) &&
+        isStringBounded(data.assigneeName, 2, 80) &&
+        isStringBounded(data.dueDate, 0, 32) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['id', 'title', 'body', 'authorId', 'authorName', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'title', 'body', 'authorId', 'authorName', 'createdAt']) &&
+        isValidId(data.id) &&
+        isStringBounded(data.title, 3, 140) &&
+        isStringBounded(data.body, 5, 1500) &&
+        isValidId(data.authorId) &&
+        isStringBounded(data.authorName, 2, 80) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPointsLedger(data) {
+      return data.keys().hasAll(['id', 'targetUserId', 'targetUserName', 'delta', 'category', 'reason', 'actorId', 'actorName', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'targetUserId', 'targetUserName', 'delta', 'category', 'reason', 'actorId', 'actorName', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.targetUserId) &&
+        isStringBounded(data.targetUserName, 2, 80) &&
+        data.delta is int && data.delta != 0 && data.delta >= -5000 && data.delta <= 5000 &&
+        isStringBounded(data.category, 2, 60) &&
+        isStringBounded(data.reason, 3, 400) &&
+        isValidId(data.actorId) &&
+        isStringBounded(data.actorName, 2, 80) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorId', 'actorName', 'targetId', 'targetName', 'action', 'summary', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'actorId', 'actorName', 'targetId', 'targetName', 'action', 'summary', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.actorId) &&
+        isStringBounded(data.actorName, 2, 80) &&
+        isValidId(data.targetId) &&
+        isStringBounded(data.targetName, 1, 80) &&
+        isStringBounded(data.action, 2, 64) &&
+        isStringBounded(data.summary, 2, 400) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'recipientId', 'type', 'title', 'message', 'read', 'link', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'recipientId', 'type', 'title', 'message', 'read', 'link', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.recipientId) &&
+        data.type in ['ON_ROLE_CHANGED', 'ON_DEPARTMENT_ACCESS_GRANTED', 'ON_POINTS_AWARDED', 'ON_IDEA_SUBMITTED', 'ON_IDEA_STATUS_UPDATED', 'ON_JOIN_REQUEST', 'ON_JOIN_APPROVED', 'ON_CHAT_MENTION', 'ON_CHAT_ANNOUNCEMENT'] &&
+        isStringBounded(data.title, 2, 120) &&
+        isStringBounded(data.message, 2, 400) &&
+        data.read is bool &&
+        isStringBounded(data.link, 0, 160) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidChatChannel(data) {
+      return data.keys().hasAll(['id', 'name', 'description', 'sendPermission', 'allowMedia', 'allowLinks', 'allowVoiceNotes', 'locked', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly(['id', 'name', 'description', 'departmentSlug', 'sendPermission', 'allowMedia', 'allowLinks', 'allowVoiceNotes', 'allowStickers', 'stickerUploadPermission', 'locked', 'updatedAt', 'updatedBy']) &&
+        data.id in ['general', 'management', 'planning', 'ideas'] &&
+        isStringBounded(data.name, 1, 60) &&
+        isStringBounded(data.description, 0, 280) &&
+        data.sendPermission in ['all', 'admins_and_heads', 'admins_only'] &&
+        data.allowMedia is bool &&
+        data.allowLinks is bool &&
+        data.allowVoiceNotes is bool &&
+        (!('allowStickers' in data) || data.allowStickers is bool) &&
+        (!('stickerUploadPermission' in data) || data.stickerUploadPermission in ['admins_only', 'admins_and_heads', 'all']) &&
+        data.locked is bool &&
+        data.updatedAt is timestamp &&
+        isStringBounded(data.updatedBy, 1, 128);
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['id', 'channelId', 'authorId', 'authorName', 'authorRole', 'type', 'text', 'mentions', 'pinned', 'deleted', 'readBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'channelId', 'authorId', 'authorName', 'authorRole', 'authorPhotoURL', 'type', 'text', 'mediaUrl', 'mediaName', 'voiceDurationSec', 'stickerUrl', 'stickerLabel', 'stickerPackId', 'replyTo', 'mentions', 'pinned', 'deleted', 'readBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.channelId in ['general', 'management', 'planning', 'ideas'] &&
+        isValidId(data.authorId) &&
+        isStringBounded(data.authorName, 1, 80) &&
+        data.authorRole in ['admin', 'head', 'member'] &&
+        (!('authorPhotoURL' in data) || isStringBounded(data.authorPhotoURL, 0, 500)) &&
+        data.type in ['text', 'media', 'voice', 'sticker'] &&
+        isStringBounded(data.text, 0, 2000) &&
+        (!('mediaUrl' in data) || (isStringBounded(data.mediaUrl, 1, 600) && data.mediaUrl.matches('^https?://.+'))) &&
+        (!('mediaName' in data) || isStringBounded(data.mediaName, 0, 120)) &&
+        (!('voiceDurationSec' in data) || (data.voiceDurationSec is int && data.voiceDurationSec >= 0 && data.voiceDurationSec <= 300)) &&
+        (!('stickerUrl' in data) || (isStringBounded(data.stickerUrl, 1, 600) && data.stickerUrl.matches('^(/stickers/[a-zA-Z0-9_\\-]+\\.(svg|png|webp)|/api/stickers/file/[a-f0-9\\-]{8,64}\\.(png|webp)|https://.+)$'))) &&
+        (!('stickerLabel' in data) || isStringBounded(data.stickerLabel, 0, 80)) &&
+        (!('stickerPackId' in data) || data.stickerPackId in ['sagb-brand', 'reactions', 'campaigns']) &&
+        isBoundedStringArray(data.mentions, 10) &&
+        data.pinned is bool &&
+        data.deleted is bool &&
+        isBoundedStringArray(data.readBy, 50) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomSticker(data) {
+      return data.keys().hasAll(['id', 'packId', 'label', 'url', 'mimeType', 'width', 'height', 'sizeBytes', 'uploadedBy', 'uploadedByName', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'packId', 'label', 'url', 'mimeType', 'width', 'height', 'sizeBytes', 'uploadedBy', 'uploadedByName', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.packId in ['sagb-brand', 'reactions', 'campaigns'] &&
+        isStringBounded(data.label, 1, 60) &&
+        isStringBounded(data.url, 1, 600) &&
+        data.url.matches('^/api/stickers/file/[a-f0-9\\-]{8,64}\\.(png|webp)$') &&
+        data.mimeType in ['image/png', 'image/webp'] &&
+        data.width is int && data.width >= 32 && data.width <= 512 &&
+        data.height is int && data.height >= 32 && data.height <= 512 &&
+        data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 524288 &&
+        isValidId(data.uploadedBy) &&
+        isStringBounded(data.uploadedByName, 1, 80) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidChatMute(data) {
+      return data.keys().hasAll(['uid', 'targetName', 'reason', 'mutedBy', 'permanent', 'mutedUntil', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'targetName', 'reason', 'mutedBy', 'permanent', 'mutedUntil', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isStringBounded(data.targetName, 1, 80) &&
+        isStringBounded(data.reason, 0, 300) &&
+        isValidId(data.mutedBy) &&
+        data.permanent is bool &&
+        (data.mutedUntil == null || data.mutedUntil is timestamp) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTyping(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isStringBounded(data.displayName, 1, 80) &&
+        data.updatedAt is timestamp;
+    }
+
+    // ---- Collections ----
+
+    // 1. Admins marker collection
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(uid) && isValidAdminMarker(incoming()) && incoming().uid == uid && incoming().grantedBy == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // 2. Members (non-PII agency profiles)
+    match /members/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin() || isApprovedMember());
+      allow list: if isAdmin() || isApprovedMember();
+      allow create: if isVerified() && isValidId(uid) && isValidMember(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() || (
+            isOwner(uid) &&
+            incoming().role == 'member' &&
+            incoming().approvalStatus == 'pending' &&
+            incoming().points == 0 &&
+            incoming().departmentIds.size() == 0 &&
+            incoming().headDepartmentIds.size() == 0
+          )
+        );
+      allow update: if isVerified() && isValidId(uid) && isValidMember(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() || (
+            isOwner(uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'photoURL', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // 3. Join Requests (Pending approval queue for Admin — PII isolated to owner & admin)
+    match /join_requests/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(uid) && isOwner(uid) && isValidJoinRequest(incoming()) &&
+        incoming().uid == uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(uid) && isValidJoinRequest(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() || (
+            isOwner(uid) &&
+            incoming().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'note', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // 4. Isolated PII
+    match /users/{uid}/private/info {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if false;
+      allow create: if isVerified() && isValidId(uid) && (isOwner(uid) || isAdmin()) && isValidPrivateInfo(incoming()) && incoming().uid == uid && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(uid) && (isOwner(uid) || isAdmin()) && isValidPrivateInfo(incoming()) && incoming().uid == existing().uid && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // 5. Departments & Membership Subcollection (Master Gate)
+    match /departments/{deptId} {
+      allow get: if isValidId(deptId) && (isAdmin() || isApprovedMember());
+      allow list: if isAdmin() || isApprovedMember();
+      allow create: if isAdmin() && isValidId(deptId) && isValidDepartment(incoming()) && incoming().id == deptId && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(deptId) && isValidDepartment(incoming()) && incoming().id == existing().id && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(deptId);
+
+      match /members/{uid} {
+        allow get: if isValidId(deptId) && isValidId(uid) && (isOwner(uid) || isAdmin() || isDeptHead(deptId));
+        allow list: if isAdmin() || isDeptHead(deptId);
+        allow create: if isAdmin() && isValidId(deptId) && isValidId(uid) && isValidDeptMembership(incoming()) && incoming().uid == uid && incoming().grantedBy == request.auth.uid && incoming().grantedAt == request.time;
+        allow update: if isAdmin() && isValidId(deptId) && isValidId(uid) && isValidDeptMembership(incoming()) && incoming().uid == existing().uid && incoming().grantedAt == request.time;
+        allow delete: if isAdmin() && isValidId(deptId) && isValidId(uid);
+      }
+    }
+
+    // 6. Ideas Department Submissions
+    match /ideas/{ideaId} {
+      allow get: if isValidId(ideaId) && (isAdmin() || isDeptHead('ideas') || existing().authorId == request.auth.uid);
+      allow list: if isAdmin() || isDeptHead('ideas') || (isApprovedMember() && resource.data.authorId == request.auth.uid);
+      allow create: if isVerified() && isValidId(ideaId) && isValidIdea(incoming()) &&
+        incoming().id == ideaId &&
+        incoming().authorId == request.auth.uid &&
+        incoming().status == 'new' &&
+        incoming().feedback == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        hasDeptAccess('ideas');
+      allow update: if isVerified() && isValidId(ideaId) && isValidIdea(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() || (
+            isDeptHead('ideas') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'feedback', 'reviewedBy', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(ideaId);
+    }
+
+    // 7. Planning & Management Tasks
+    match /tasks/{taskId} {
+      allow get: if isValidId(taskId) && (isAdmin() || hasDeptAccess(existing().departmentId) || existing().assigneeId == request.auth.uid);
+      allow list: if isAdmin() || hasDeptAccess('planning') || (isApprovedMember() && resource.data.assigneeId == request.auth.uid);
+      allow create: if isVerified() && isValidId(taskId) && isValidTask(incoming()) &&
+        incoming().id == taskId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isDeptHead(incoming().departmentId));
+      allow update: if isVerified() && isValidId(taskId) && isValidTask(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          isDeptHead(existing().departmentId) || (
+            existing().assigneeId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(taskId);
+    }
+
+    // 8. Management Announcements
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && (isAdmin() || isApprovedMember());
+      allow list: if isAdmin() || isApprovedMember();
+      allow create: if isVerified() && isValidId(announcementId) && isValidAnnouncement(incoming()) &&
+        incoming().id == announcementId &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (isAdmin() || isDeptHead('management'));
+      allow update: if isAdmin() && isValidId(announcementId) && isValidAnnouncement(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(announcementId);
+    }
+
+    // 9. Immutable Points Ledger (Admin Create Only)
+    match /points_ledger/{entryId} {
+      allow get: if isValidId(entryId) && (isAdmin() || existing().targetUserId == request.auth.uid);
+      allow list: if isAdmin() || (isApprovedMember() && resource.data.targetUserId == request.auth.uid);
+      allow create: if isAdmin() && isValidId(entryId) && isValidPointsLedger(incoming()) &&
+        incoming().id == entryId &&
+        incoming().actorId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 10. Immutable Audit Logs (Admin Only)
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId) && isValidAuditLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().actorId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 11. Notifications (approved members can send chat mention/announcement notifications)
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && (isAdmin() || existing().recipientId == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.recipientId == request.auth.uid);
+      allow create: if isVerified() && isValidId(notifId) && isValidNotification(incoming()) &&
+        incoming().id == notifId &&
+        incoming().read == false &&
+        incoming().createdAt == request.time &&
+        (
+          isAdmin() ||
+          (incoming().type == 'ON_IDEA_SUBMITTED' && hasDeptAccess('ideas')) ||
+          (incoming().type == 'ON_CHAT_MENTION' && isApprovedMember())
+        );
+      allow update: if isVerified() && isValidId(notifId) && isValidNotification(incoming()) &&
+        existing().recipientId == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notifId) && (isAdmin() || existing().recipientId == request.auth.uid);
+    }
+
+    // 12. Real-Time Internal Chat Channels (General + Department-Isolated)
+    match /chat_channels/{channelId} {
+      allow get: if isValidId(channelId) && canAccessChatChannel(channelId);
+      allow list: if isAdmin() || isApprovedMember();
+      allow create: if isAdmin() && isValidId(channelId) && isValidChatChannel(incoming()) && incoming().id == channelId && incoming().updatedAt == request.time;
+      allow update: if isValidId(channelId) && isValidChatChannel(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isChatModerator(channelId));
+      allow delete: if false;
+
+      // Messages subcollection with server-side RBAC, mute, lock & policy checks
+      match /messages/{messageId} {
+        allow get: if isValidId(channelId) && isValidId(messageId) && canAccessChatChannel(channelId);
+        allow list: if isValidId(channelId) && canAccessChatChannel(channelId);
+        allow create: if isVerified() && isValidId(channelId) && isValidId(messageId) &&
+          canAccessChatChannel(channelId) &&
+          isValidChatMessage(incoming()) &&
+          incoming().id == messageId &&
+          incoming().channelId == channelId &&
+          incoming().authorId == request.auth.uid &&
+          incoming().pinned == false &&
+          incoming().deleted == false &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          satisfiesChannelSendPolicy(channelId, incoming());
+        allow update: if isVerified() && isValidId(channelId) && isValidId(messageId) &&
+          canAccessChatChannel(channelId) &&
+          isValidChatMessage(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().channelId == existing().channelId &&
+          incoming().authorId == existing().authorId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (isChatModerator(channelId) && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'deleted', 'text', 'updatedAt'])) ||
+            (existing().authorId == request.auth.uid && incoming().deleted == true && incoming().pinned == false && incoming().diff(existing()).affectedKeys().hasOnly(['deleted', 'pinned', 'text', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['readBy', 'updatedAt']) && incoming().readBy.hasAll(existing().readBy))
+          );
+        allow delete: if isAdmin() && isValidId(channelId) && isValidId(messageId);
+      }
+
+      // Per-channel member mutes (Admin / Channel Moderator only)
+      match /mutes/{uid} {
+        allow get: if isValidId(channelId) && isValidId(uid) && (isOwner(uid) || isAdmin() || isChatModerator(channelId));
+        allow list: if isValidId(channelId) && (isAdmin() || isChatModerator(channelId));
+        allow create: if isValidId(channelId) && isValidId(uid) && (isAdmin() || isChatModerator(channelId)) && isValidChatMute(incoming()) && incoming().uid == uid && incoming().mutedBy == request.auth.uid && incoming().createdAt == request.time;
+        allow update: if isValidId(channelId) && isValidId(uid) && (isAdmin() || isChatModerator(channelId)) && isValidChatMute(incoming()) && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(channelId) && isValidId(uid) && (isAdmin() || isChatModerator(channelId));
+      }
+
+      // Ephemeral typing indicators
+      match /typing/{uid} {
+        allow get: if isValidId(channelId) && isValidId(uid) && canAccessChatChannel(channelId);
+        allow list: if isValidId(channelId) && canAccessChatChannel(channelId);
+        allow create, update: if isVerified() && isValidId(channelId) && isValidId(uid) && isOwner(uid) && canAccessChatChannel(channelId) && isValidTyping(incoming()) && incoming().uid == uid && incoming().updatedAt == request.time;
+        allow delete: if isValidId(channelId) && isValidId(uid) && (isOwner(uid) || isAdmin());
+      }
+    }
+
+    // 13. Custom Uploaded Stickers (PNG/WebP validated server-side <= 512x512, <= 512KB)
+    match /custom_stickers/{stickerId} {
+      allow get: if isValidId(stickerId) && isApprovedMember();
+      allow list: if isApprovedMember();
+      allow create: if isVerified() && isValidId(stickerId) && isApprovedMember() &&
+        isValidCustomSticker(incoming()) &&
+        incoming().id == stickerId &&
+        incoming().uploadedBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(stickerId) && (isAdmin() || existing().uploadedBy == request.auth.uid);
+    }
+  }
+}
