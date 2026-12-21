@@ -73,7 +73,14 @@ import {
   trackSkippedNoOp,
   trackWrite,
 } from '../lib/quotaTelemetry';
-import { formatArabicDateTime, generateSafeId, roleLabelArabic } from '../lib/rbac';
+import {
+  formatPortalDateTime,
+  pickText,
+  roleLabel,
+  useLang,
+  type LangMode,
+} from '../lib/i18n';
+import { generateSafeId } from '../lib/rbac';
 import { isSafeStickerUrl } from '../lib/stickers';
 import {
   chatChannelSettingsSchema,
@@ -127,7 +134,40 @@ function channelIcon(id: ChatChannelId) {
   }
 }
 
-function permissionLabel(perm: ChatSendPermission): string {
+function channelCopy(ch: ChatChannel, lang: LangMode): { name: string; description: string } {
+  if (lang !== 'en') return { name: ch.name, description: ch.description };
+  const map: Record<ChatChannelId, { name: string; description: string }> = {
+    general: {
+      name: 'General',
+      description: 'Agency-wide announcements and daily coordination',
+    },
+    management: {
+      name: 'Management',
+      description: 'Executive decisions and operational updates',
+    },
+    planning: {
+      name: 'Planning',
+      description: 'Timelines, campaigns, and task alignment',
+    },
+    ideas: {
+      name: 'Ideas',
+      description: 'Creative brainstorming and idea feedback',
+    },
+  };
+  return map[ch.id] || { name: ch.name, description: ch.description };
+}
+
+function permissionLabel(perm: ChatSendPermission, lang: LangMode): string {
+  if (lang === 'en') {
+    switch (perm) {
+      case 'all':
+        return 'Everyone';
+      case 'admins_and_heads':
+        return 'Admins & Dept Heads';
+      case 'admins_only':
+        return 'Admin Announcements Only';
+    }
+  }
   switch (perm) {
     case 'all':
       return 'الجميع';
@@ -287,6 +327,8 @@ const MiniSeenAvatar: React.FC<{ reader: SeenReader }> = ({ reader }) => {
 
 export const ChatView: React.FC = () => {
   const { currentUser, members, showToast } = usePortal();
+  const lang = useLang();
+  const isEn = lang === 'en';
   const pageVisible = usePageVisible();
   const [seenModalMsgId, setSeenModalMsgId] = useState<string | null>(null);
 
@@ -801,15 +843,15 @@ export const ChatView: React.FC = () => {
   const mentionSuggestions = useMemo(() => {
     if (mentionQuery === null) return [];
     const roleOptions = [
-      { token: 'everyone', label: 'الجميع (@everyone)' },
-      { token: 'admin', label: 'الأدمن (@admin)' },
-      { token: 'head', label: 'المديرون (@head)' },
+      { token: 'everyone', label: pickText(lang, 'الجميع (@everyone)', 'Everyone (@everyone)') },
+      { token: 'admin', label: pickText(lang, 'الأدمن (@admin)', 'Admins (@admin)') },
+      { token: 'head', label: pickText(lang, 'المديرون (@head)', 'Dept Heads (@head)') },
     ];
     const memberOptions = eligibleMembers
       .filter((m) => m.uid !== currentUser?.uid)
       .map((m) => ({
         token: m.displayName.trim().split(/\s+/)[0] || m.displayName,
-        label: `${m.displayName} · ${roleLabelArabic(m.role)}`,
+        label: `${m.displayName} · ${roleLabel(m.role, lang)}`,
       }));
     const all = [...roleOptions, ...memberOptions];
     if (!mentionQuery) return all.slice(0, 6);
@@ -820,7 +862,7 @@ export const ChatView: React.FC = () => {
           opt.label.toLowerCase().includes(mentionQuery)
       )
       .slice(0, 6);
-  }, [currentUser?.uid, eligibleMembers, mentionQuery]);
+  }, [currentUser?.uid, eligibleMembers, lang, mentionQuery]);
 
   const dispatchChatNotifications = useCallback(
     async (msgText: string, messageType: ChatMessageType) => {
@@ -1234,18 +1276,30 @@ export const ChatView: React.FC = () => {
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
+  const activeChannelCopy = channelCopy(activeChannel, lang);
+
   const renderChannelList = () => (
-    <div className="flex flex-col h-full bg-[#0F0F13] border-l border-white/[0.08]">
+    <div
+      className={`flex flex-col h-full bg-[#0F0F13] ${
+        isEn ? 'border-r' : 'border-l'
+      } border-white/[0.08]`}
+    >
       <div className="px-4 py-4 border-b border-white/[0.08] flex items-center justify-between">
         <div>
-          <h2 className="text-sm font-bold text-white">قنوات التواصل</h2>
+          <h2 className="text-sm font-bold text-white">
+            {pickText(lang, 'قنوات التواصل', 'Channels')}
+          </h2>
           <p className="text-xs text-[#A1A1AA] mt-0.5 tabular-nums">
-            {DEFAULT_CHAT_CHANNELS.filter((c) => canUserAccessChannel(currentUser, c.id)).length} قنوات متاحة
+            {pickText(
+              lang,
+              `${DEFAULT_CHAT_CHANNELS.filter((c) => canUserAccessChannel(currentUser, c.id)).length} قنوات متاحة`,
+              `${DEFAULT_CHAT_CHANNELS.filter((c) => canUserAccessChannel(currentUser, c.id)).length} available`
+            )}
           </p>
         </div>
         <button
           type="button"
-          aria-label="إغلاق قائمة القنوات"
+          aria-label={pickText(lang, 'إغلاق قائمة القنوات', 'Close channels list')}
           onClick={() => setMobileChannelsOpen(false)}
           className="md:hidden p-1.5 text-zinc-400 hover:text-white cursor-pointer"
         >
@@ -1256,6 +1310,7 @@ export const ChatView: React.FC = () => {
       <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
         {DEFAULT_CHAT_CHANNELS.map((base) => {
           const ch = channelsMap[base.id] || base;
+          const localizedCh = channelCopy(ch, lang);
           const allowed = canUserAccessChannel(currentUser, ch.id);
           const active = activeChannelId === ch.id;
           const Icon = channelIcon(ch.id);
@@ -1284,15 +1339,26 @@ export const ChatView: React.FC = () => {
                     !allowed ? 'text-zinc-600' : active ? 'text-[#8A0B0B]' : 'text-zinc-400'
                   }`}
                 />
-                <span className="truncate">{ch.name}</span>
+                <span className="truncate">{localizedCh.name}</span>
               </span>
               <span className="flex items-center gap-1.5 shrink-0">
-                {!allowed && <Lock className="w-3.5 h-3.5 text-zinc-600" aria-label="غير مصرح" />}
+                {!allowed && (
+                  <Lock
+                    className="w-3.5 h-3.5 text-zinc-600"
+                    aria-label={pickText(lang, 'غير مصرح', 'Locked')}
+                  />
+                )}
                 {allowed && ch.locked && (
-                  <Lock className="w-3.5 h-3.5 text-amber-400" aria-label="مقفلة" />
+                  <Lock
+                    className="w-3.5 h-3.5 text-amber-400"
+                    aria-label={pickText(lang, 'مقفلة', 'Read-only')}
+                  />
                 )}
                 {allowed && !ch.locked && ch.sendPermission === 'admins_only' && (
-                  <Megaphone className="w-3.5 h-3.5 text-[#8A0B0B]" aria-label="إعلانات فقط" />
+                  <Megaphone
+                    className="w-3.5 h-3.5 text-[#8A0B0B]"
+                    aria-label={pickText(lang, 'إعلانات فقط', 'Announcements only')}
+                  />
                 )}
               </span>
             </button>
@@ -1301,7 +1367,11 @@ export const ChatView: React.FC = () => {
       </div>
 
       <div className="p-3.5 border-t border-white/[0.08] text-xs text-zinc-500 leading-relaxed">
-        القنوات معزولة حسب صلاحيات الأقسام، وتُطبَّق سياسات الإرسال والكتم من الخادم مباشرة.
+        {pickText(
+          lang,
+          'القنوات معزولة حسب صلاحيات الأقسام، وتُطبَّق سياسات الإرسال والكتم من الخادم مباشرة.',
+          'Channels are isolated by department permissions. Sending and mute policies are enforced server-side.'
+        )}
       </div>
     </div>
   );
@@ -1323,11 +1393,11 @@ export const ChatView: React.FC = () => {
               className="fixed inset-0 z-30 bg-black/70 md:hidden"
             />
             <motion.aside
-              initial={{ x: '100%' }}
+              initial={{ x: isEn ? '-100%' : '100%' }}
               animate={{ x: 0 }}
-              exit={{ x: '100%' }}
+              exit={{ x: isEn ? '-100%' : '100%' }}
               transition={{ duration: 0.2 }}
-              className="fixed inset-y-0 right-0 z-40 w-[260px] md:hidden"
+              className={`fixed inset-y-0 ${isEn ? 'left-0' : 'right-0'} z-40 w-[260px] md:hidden`}
             >
               {renderChannelList()}
             </motion.aside>
@@ -1344,26 +1414,31 @@ export const ChatView: React.FC = () => {
               type="button"
               onClick={() => setMobileChannelsOpen(true)}
               className="md:hidden p-2 rounded-lg bg-[#0F0F13] border border-white/[0.08] text-zinc-300 cursor-pointer shrink-0"
-              aria-label="عرض القنوات"
+              aria-label={pickText(lang, 'عرض القنوات', 'Show channels')}
             >
               <MessageSquare className="w-4 h-4" />
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-extrabold text-white truncate">
-                  #{activeChannel.name}
+                  #{activeChannelCopy.name}
                 </h2>
                 {activeChannel.locked && (
-                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-label="قناة مقفلة" />
+                  <Lock
+                    className="w-3.5 h-3.5 text-amber-400 shrink-0"
+                    aria-label={pickText(lang, 'قناة مقفلة', 'Locked channel')}
+                  />
                 )}
               </div>
               <p className="text-xs text-[#A1A1AA] truncate mt-0.5">
-                {permissionLabel(activeChannel.sendPermission)}
+                {permissionLabel(activeChannel.sendPermission, lang)}
                 <span className="mx-1.5 text-zinc-600">·</span>
-                <span className="tabular-nums">{eligibleMembers.length} عضو</span>
+                <span className="tabular-nums">
+                  {pickText(lang, `${eligibleMembers.length} عضو`, `${eligibleMembers.length} members`)}
+                </span>
                 <span className="hidden sm:inline">
                   <span className="mx-1.5 text-zinc-600">·</span>
-                  {activeChannel.description}
+                  {activeChannelCopy.description}
                 </span>
               </p>
             </div>
@@ -1376,7 +1451,7 @@ export const ChatView: React.FC = () => {
               className="sagb-btn-white sagb-btn-sheen inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer shrink-0 whitespace-nowrap"
             >
               <Settings2 className="w-4 h-4 text-[#630404]" />
-              <span>إعدادات القناة</span>
+              <span>{pickText(lang, 'إعدادات القناة', 'Channel Settings')}</span>
             </button>
           )}
         </header>
@@ -1418,16 +1493,30 @@ export const ChatView: React.FC = () => {
         <div ref={messagesScrollRef} className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-4">
           {messagesLoading ? (
             <div className="h-full flex items-center justify-center text-sm text-[#A1A1AA]">
-              جارٍ تحميل محادثات #{activeChannel.name}...
+              {pickText(
+                lang,
+                `جارٍ تحميل محادثات #${activeChannelCopy.name}...`,
+                `Loading #${activeChannelCopy.name}...`
+              )}
             </div>
           ) : displayedMessages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center px-6">
               <div className="w-12 h-12 rounded-xl bg-[#0F0F13] border border-white/[0.08] flex items-center justify-center mb-3">
                 <MessageSquare className="w-5 h-5 text-[#8A0B0B]" />
               </div>
-              <p className="text-sm font-bold text-white">لا توجد رسائل في #{activeChannel.name} بعد</p>
+              <p className="text-sm font-bold text-white">
+                {pickText(
+                  lang,
+                  `لا توجد رسائل في #${activeChannelCopy.name} بعد`,
+                  `No messages in #${activeChannelCopy.name} yet`
+                )}
+              </p>
               <p className="text-xs text-[#A1A1AA] mt-1 max-w-xs">
-                ابدأ أول رسالة أو استخدم @ للإشارة إلى عضو أو مدير قسم.
+                {pickText(
+                  lang,
+                  'ابدأ أول رسالة أو استخدم @ للإشارة إلى عضو أو مدير قسم.',
+                  'Start the conversation or use @ to mention a teammate or head.'
+                )}
               </p>
             </div>
           ) : (
@@ -1440,7 +1529,9 @@ export const ChatView: React.FC = () => {
                     onClick={() => void handleLoadOlderMessages()}
                     className="sagb-btn-white sagb-btn-sheen px-4 py-1.5 rounded-xl text-xs font-extrabold disabled:opacity-50 cursor-pointer"
                   >
-                    {loadingOlder ? 'جارٍ تحميل الرسائل الأقدم...' : 'تحميل الرسائل الأقدم'}
+                    {loadingOlder
+                      ? pickText(lang, 'جارٍ تحميل الرسائل الأقدم...', 'Loading older messages...')
+                      : pickText(lang, 'تحميل الرسائل الأقدم', 'Load older messages')}
                   </button>
                 </div>
               )}
@@ -1470,13 +1561,18 @@ export const ChatView: React.FC = () => {
                     <div className="flex items-baseline flex-wrap gap-x-2 gap-y-0.5">
                       <span className="text-sm font-bold text-white">{msg.authorName}</span>
                       <span className="text-[11px] font-semibold text-zinc-400">
-                        {roleLabelArabic(msg.authorRole)}
+                        {roleLabel(msg.authorRole, lang)}
                       </span>
                       <span className="text-[11px] text-zinc-500 font-mono tabular-nums">
-                        {msg.pending ? 'جارٍ الإرسال...' : formatArabicDateTime(msg.createdAt)}
+                        {msg.pending
+                          ? pickText(lang, 'جارٍ الإرسال...', 'Sending...')
+                          : formatPortalDateTime(msg.createdAt, lang)}
                       </span>
                       {msg.pinned && !msg.deleted && (
-                        <Pin className="w-3 h-3 text-[#8A0B0B] inline" aria-label="مثبتة" />
+                        <Pin
+                          className="w-3 h-3 text-[#8A0B0B] inline"
+                          aria-label={pickText(lang, 'مثبتة', 'Pinned')}
+                        />
                       )}
                     </div>
 
@@ -1877,7 +1973,11 @@ export const ChatView: React.FC = () => {
                       void sendMessage({ type: 'text', text: draft });
                     }
                   }}
-                  placeholder={`اكتب رسالة في #${activeChannel.name}... (استخدم @ للإشارة)`}
+                  placeholder={pickText(
+                    lang,
+                    `اكتب رسالة في #${activeChannelCopy.name}... (استخدم @ للإشارة)`,
+                    `Message #${activeChannelCopy.name}... (use @ to mention)`
+                  )}
                   className="flex-1 bg-transparent resize-none max-h-32 py-2 px-1.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none leading-relaxed"
                 />
               )}
@@ -1922,12 +2022,16 @@ export const ChatView: React.FC = () => {
             >
               <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between">
                 <div>
-                  <h3 className="text-base font-extrabold text-white">إعدادات #{activeChannel.name}</h3>
-                  <p className="text-xs text-[#A1A1AA] mt-0.5">تحكم فوري بصلاحيات الإرسال والكتم</p>
+                  <h3 className="text-base font-extrabold text-white">
+                    {pickText(lang, `إعدادات #${activeChannelCopy.name}`, `#${activeChannelCopy.name} Settings`)}
+                  </h3>
+                  <p className="text-xs text-[#A1A1AA] mt-0.5">
+                    {pickText(lang, 'تحكم فوري بصلاحيات الإرسال والكتم', 'Live send permissions & mutes')}
+                  </p>
                 </div>
                 <button
                   type="button"
-                  aria-label="إغلاق الإعدادات"
+                  aria-label={pickText(lang, 'إغلاق الإعدادات', 'Close settings')}
                   onClick={() => setControlsOpen(false)}
                   className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
                 >
@@ -1945,9 +2049,13 @@ export const ChatView: React.FC = () => {
                       <Unlock className="w-4 h-4 text-emerald-400 shrink-0" />
                     )}
                     <div>
-                      <div className="text-sm font-bold text-white">قفل القناة</div>
+                      <div className="text-sm font-bold text-white">
+                        {pickText(lang, 'قفل القناة', 'Lock Channel')}
+                      </div>
                       <div className="text-xs text-[#A1A1AA]">
-                        {activeChannel.locked ? 'مقفلة حالياً للأعضاء' : 'مفتوحة للمحادثة'}
+                        {activeChannel.locked
+                          ? pickText(lang, 'مقفلة حالياً للأعضاء', 'Currently locked for members')
+                          : pickText(lang, 'مفتوحة للمحادثة', 'Open for discussion')}
                       </div>
                     </div>
                   </div>
@@ -1961,26 +2069,34 @@ export const ChatView: React.FC = () => {
                         : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                     }`}
                   >
-                    {activeChannel.locked ? 'فتح القناة' : 'قفل'}
+                    {activeChannel.locked
+                      ? pickText(lang, 'فتح القناة', 'Unlock')
+                      : pickText(lang, 'قفل', 'Lock')}
                   </button>
                 </div>
 
                 {/* Send Permission Segmented Control */}
                 <div className="space-y-2.5">
-                  <div className="text-xs font-bold text-zinc-300">من يمكنه إرسال الرسائل؟</div>
+                  <div className="text-xs font-bold text-zinc-300">
+                    {pickText(lang, 'من يمكنه إرسال الرسائل؟', 'Who can send messages?')}
+                  </div>
                   <div className="grid grid-cols-1 gap-2">
                     {(
                       [
-                        { id: 'all', title: 'الجميع', desc: 'كل الأعضاء المعتمدين في القناة' },
+                        {
+                          id: 'all',
+                          title: pickText(lang, 'الجميع', 'Everyone'),
+                          desc: pickText(lang, 'كل الأعضاء المعتمدين في القناة', 'All approved channel members'),
+                        },
                         {
                           id: 'admins_and_heads',
-                          title: 'الإدارة والمديرون',
-                          desc: 'الأدمن ومديرو الأقسام فقط',
+                          title: pickText(lang, 'الإدارة والمديرون', 'Admins & Dept Heads'),
+                          desc: pickText(lang, 'الأدمن ومديرو الأقسام فقط', 'Admins and department heads only'),
                         },
                         {
                           id: 'admins_only',
-                          title: 'وضع الإعلانات (الأدمن فقط)',
-                          desc: 'إرسال تنبيهات رسمية لجميع أعضاء القناة',
+                          title: pickText(lang, 'وضع الإعلانات (الأدمن فقط)', 'Announcements (Admins Only)'),
+                          desc: pickText(lang, 'إرسال تنبيهات رسمية لجميع أعضاء القناة', 'Official broadcasts to channel members'),
                         },
                       ] as const
                     ).map((opt) => {
@@ -1991,7 +2107,7 @@ export const ChatView: React.FC = () => {
                           type="button"
                           disabled={savingSettings}
                           onClick={() => void updateChannelSettings({ sendPermission: opt.id })}
-                          className={`text-right p-3 rounded-xl border transition-colors cursor-pointer ${
+                          className={`${isEn ? 'text-left' : 'text-right'} p-3 rounded-xl border transition-colors cursor-pointer ${
                             active
                               ? 'bg-[#630404]/15 border-[#630404]/50 text-white'
                               : 'bg-[#14141A] border-white/[0.08] text-zinc-300 hover:bg-white/[0.04]'
@@ -2007,14 +2123,16 @@ export const ChatView: React.FC = () => {
 
                 {/* Content Policy Toggles */}
                 <div className="space-y-2.5">
-                  <div className="text-xs font-bold text-zinc-300">سياسات المحتوى</div>
+                  <div className="text-xs font-bold text-zinc-300">
+                    {pickText(lang, 'سياسات المحتوى', 'Content Policies')}
+                  </div>
                   <div className="divide-y divide-white/[0.06] rounded-xl bg-[#14141A] border border-white/[0.08]">
                     {(
                       [
-                        { key: 'allowMedia', label: 'السماح بإرسال الوسائط' },
-                        { key: 'allowLinks', label: 'السماح بإرسال الروابط' },
-                        { key: 'allowVoiceNotes', label: 'السماح بالرسائل الصوتية' },
-                        { key: 'allowStickers', label: 'السماح بالملصقات' },
+                        { key: 'allowMedia', label: pickText(lang, 'السماح بإرسال الوسائط', 'Allow media') },
+                        { key: 'allowLinks', label: pickText(lang, 'السماح بإرسال الروابط', 'Allow links') },
+                        { key: 'allowVoiceNotes', label: pickText(lang, 'السماح بالرسائل الصوتية', 'Allow voice notes') },
+                        { key: 'allowStickers', label: pickText(lang, 'السماح بالملصقات', 'Allow stickers') },
                       ] as const
                     ).map((toggle) => {
                       const enabled = activeChannel[toggle.key];
@@ -2041,7 +2159,7 @@ export const ChatView: React.FC = () => {
                             <span
                               className={`block w-4.5 h-4.5 rounded-full transition-transform ${
                                 enabled
-                                  ? '-translate-x-5 bg-white theme-keep-white'
+                                  ? `${isEn ? 'translate-x-5' : '-translate-x-5'} bg-white theme-keep-white`
                                   : 'translate-x-0 bg-[#630404]'
                               }`}
                             />
@@ -2053,13 +2171,15 @@ export const ChatView: React.FC = () => {
 
                   {/* Sticker Upload Permission Control */}
                   <div className="pt-2 space-y-2">
-                    <div className="text-xs font-bold text-zinc-300">من يمكنه رفع ملصقات مخصصة؟</div>
+                    <div className="text-xs font-bold text-zinc-300">
+                      {pickText(lang, 'من يمكنه رفع ملصقات مخصصة؟', 'Who can upload custom stickers?')}
+                    </div>
                     <div className="grid grid-cols-3 gap-1.5">
                       {(
                         [
-                          { id: 'admins_only', label: 'الأدمن فقط' },
-                          { id: 'admins_and_heads', label: 'والمديرون' },
-                          { id: 'all', label: 'الجميع' },
+                          { id: 'admins_only', label: pickText(lang, 'الأدمن فقط', 'Admins') },
+                          { id: 'admins_and_heads', label: pickText(lang, 'والمديرون', '+ Heads') },
+                          { id: 'all', label: pickText(lang, 'الجميع', 'Everyone') },
                         ] as const
                       ).map((opt) => {
                         const active = activeChannel.stickerUploadPermission === opt.id;
@@ -2089,7 +2209,7 @@ export const ChatView: React.FC = () => {
                 <div className="space-y-3 pt-2 border-t border-white/[0.08]">
                   <div className="flex items-center gap-2 text-xs font-bold text-zinc-300">
                     <VolumeX className="w-4 h-4 text-[#8A0B0B]" />
-                    <span>كتم عضو داخل القناة</span>
+                    <span>{pickText(lang, 'كتم عضو داخل القناة', 'Mute Member')}</span>
                   </div>
 
                   <form onSubmit={handleMuteMember} className="space-y-2.5">
@@ -2098,10 +2218,10 @@ export const ChatView: React.FC = () => {
                       onChange={(e) => setMuteTargetUid(e.target.value)}
                       className="w-full px-3 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white focus:outline-none focus:border-[#630404]"
                     >
-                      <option value="">اختر العضو...</option>
+                      <option value="">{pickText(lang, 'اختر العضو...', 'Select member...')}</option>
                       {muteCandidates.map((m) => (
                         <option key={m.uid} value={m.uid}>
-                          {m.displayName} ({roleLabelArabic(m.role)})
+                          {m.displayName} ({roleLabel(m.role, lang)})
                         </option>
                       ))}
                     </select>
@@ -2109,10 +2229,10 @@ export const ChatView: React.FC = () => {
                     <div className="grid grid-cols-4 gap-1.5">
                       {(
                         [
-                          { id: '15m', label: '15 د' },
-                          { id: '1h', label: 'ساعة' },
-                          { id: '24h', label: '24 س' },
-                          { id: 'permanent', label: 'دائم' },
+                          { id: '15m', label: pickText(lang, '15 د', '15m') },
+                          { id: '1h', label: pickText(lang, 'ساعة', '1h') },
+                          { id: '24h', label: pickText(lang, '24 س', '24h') },
+                          { id: 'permanent', label: pickText(lang, 'دائم', 'Perm') },
                         ] as const
                       ).map((dur) => (
                         <button
@@ -2134,7 +2254,7 @@ export const ChatView: React.FC = () => {
                       type="text"
                       value={muteReason}
                       onChange={(e) => setMuteReason(e.target.value)}
-                      placeholder="سبب الكتم (اختياري)"
+                      placeholder={pickText(lang, 'سبب الكتم (اختياري)', 'Reason (optional)')}
                       className="w-full px-3 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#630404]"
                     />
 
@@ -2143,7 +2263,7 @@ export const ChatView: React.FC = () => {
                       disabled={!muteTargetUid}
                       className="w-full py-2.5 rounded-lg bg-[#630404] hover:bg-[#8A0B0B] disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
                     >
-                      تطبيق الكتم
+                      {pickText(lang, 'تطبيق الكتم', 'Apply Mute')}
                     </button>
                   </form>
 
@@ -2151,7 +2271,11 @@ export const ChatView: React.FC = () => {
                   {activeMutes.length > 0 && (
                     <div className="space-y-2 pt-2">
                       <div className="text-[11px] font-semibold text-zinc-500">
-                        المكتومون حالياً ({activeMutes.length})
+                        {pickText(
+                          lang,
+                          `المكتومون حالياً (${activeMutes.length})`,
+                          `Currently muted (${activeMutes.length})`
+                        )}
                       </div>
                       {activeMutes.map((m) => (
                         <div
@@ -2164,10 +2288,14 @@ export const ChatView: React.FC = () => {
                             </div>
                             <div className="text-xs text-[#A1A1AA] truncate tabular-nums">
                               {m.permanent
-                                ? 'كتم دائم'
+                                ? pickText(lang, 'كتم دائم', 'Permanent')
                                 : m.mutedUntil
-                                ? `حتى ${formatArabicDateTime(m.mutedUntil)}`
-                                : 'كتم مؤقت'}
+                                ? pickText(
+                                    lang,
+                                    `حتى ${formatPortalDateTime(m.mutedUntil, lang)}`,
+                                    `Until ${formatPortalDateTime(m.mutedUntil, lang)}`
+                                  )
+                                : pickText(lang, 'كتم مؤقت', 'Temporary')}
                               {m.reason ? ` · ${m.reason}` : ''}
                             </div>
                           </div>
@@ -2176,7 +2304,7 @@ export const ChatView: React.FC = () => {
                             onClick={() => void handleUnmuteMember(m.uid, m.targetName)}
                             className="px-2.5 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-xs font-semibold text-zinc-200 cursor-pointer shrink-0"
                           >
-                            إلغاء الكتم
+                            {pickText(lang, 'إلغاء الكتم', 'Unmute')}
                           </button>
                         </div>
                       ))}
@@ -2214,12 +2342,16 @@ export const ChatView: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <Eye className="w-4 h-4 text-[#8A0B0B]" />
                   <h3 className="text-sm font-bold text-white">
-                    شوهدت بواسطة ({activeSeenReaders.length})
+                    {pickText(
+                      lang,
+                      `شوهدت بواسطة (${activeSeenReaders.length})`,
+                      `Seen by (${activeSeenReaders.length})`
+                    )}
                   </h3>
                 </div>
                 <button
                   type="button"
-                  aria-label="إغلاق القائمة"
+                  aria-label={pickText(lang, 'إغلاق القائمة', 'Close list')}
                   onClick={() => setSeenModalMsgId(null)}
                   className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
                 >
@@ -2229,7 +2361,11 @@ export const ChatView: React.FC = () => {
               <div className="max-h-[320px] overflow-y-auto divide-y divide-white/[0.06]">
                 {activeSeenReaders.length === 0 ? (
                   <div className="p-6 text-center text-xs text-zinc-400">
-                    لم يشاهد هذه الرسالة أي عضو آخر بعد.
+                    {pickText(
+                      lang,
+                      'لم يشاهد هذه الرسالة أي عضو آخر بعد.',
+                      'No one else has seen this message yet.'
+                    )}
                   </div>
                 ) : (
                   activeSeenReaders.map((reader) => (
@@ -2248,7 +2384,7 @@ export const ChatView: React.FC = () => {
                           {reader.displayName}
                         </div>
                         <div className="text-xs text-[#A1A1AA]">
-                          {roleLabelArabic(reader.role)}
+                          {roleLabel(reader.role, lang)}
                         </div>
                       </div>
                     </div>

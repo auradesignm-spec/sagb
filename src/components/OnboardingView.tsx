@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Building2, Check, LogOut, Mail, Phone, ShieldCheck, UserCheck } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
+import { pickText, useLang } from '../lib/i18n';
 import {
   COUNTRY_DIAL_OPTIONS,
   DEPARTMENT_OPTIONS,
@@ -12,11 +13,14 @@ import {
 import type { DepartmentSlug } from '../types/sagb';
 import { Avatar } from './Avatar';
 import { BrandLogo } from './BrandLogo';
+import { LanguageToggle } from './LanguageToggle';
 import { ThemeToggle } from './ThemeToggle';
 
 export const OnboardingView: React.FC = () => {
   const { branding, resolvedLogoUrl, currentUser, myJoinRequest, authEmail, authEmailReadOnly, completeOnboarding, logout } =
     usePortal();
+  const lang = useLang();
+  const isEn = lang === 'en';
 
   const initialPhone = useMemo(
     () =>
@@ -61,7 +65,10 @@ export const OnboardingView: React.FC = () => {
     });
 
     if (!parsed.success) {
-      setFieldError(parsed.error.issues[0]?.message || 'يرجى التحقق من جميع الحقول المطلوبة.');
+      setFieldError(
+        parsed.error.issues[0]?.message ||
+          pickText(lang, 'يرجى التحقق من جميع الحقول المطلوبة.', 'Please check all required fields.')
+      );
       return;
     }
 
@@ -77,13 +84,16 @@ export const OnboardingView: React.FC = () => {
     setSubmitting(false);
 
     if (!result.ok) {
-      setFieldError(result.error || 'تعذّر إرسال البيانات. يرجى المحاولة مجدداً.');
+      setFieldError(
+        result.error ||
+          pickText(lang, 'تعذّر إرسال البيانات. يرجى المحاولة مجدداً.', 'Failed to submit details. Please try again.')
+      );
     }
   };
 
   return (
     <div
-      dir="rtl"
+      dir={isEn ? 'ltr' : 'rtl'}
       className="min-h-screen bg-[#070709] text-white flex items-center justify-center p-4 sm:p-6"
     >
       <motion.div
@@ -96,7 +106,7 @@ export const OnboardingView: React.FC = () => {
 
         <div className="p-6 sm:p-8 space-y-6">
           {/* Header */}
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <BrandLogo
                 logoUrl={resolvedLogoUrl}
@@ -106,14 +116,19 @@ export const OnboardingView: React.FC = () => {
               />
               <div>
                 <h1 className="text-xl sm:text-2xl font-extrabold text-white">
-                  استكمال بيانات الحساب الجديد
+                  {pickText(lang, 'استكمال بيانات الحساب الجديد', 'Complete Your Profile')}
                 </h1>
                 <p className="text-xs sm:text-sm text-[#A1A1AA] mt-0.5">
-                  خطوة إلزامية قبل الوصول إلى أقسام بوابة {branding.siteName} (تُراجع من قِبل الإدارة).
+                  {pickText(
+                    lang,
+                    `خطوة إلزامية قبل الوصول إلى أقسام بوابة ${branding.siteName} (تُراجع من قِبل الإدارة).`,
+                    `Required step before accessing ${branding.siteName} departments (reviewed by Admin).`
+                  )}
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2.5 shrink-0 pt-1">
+            <div className="flex items-center gap-2 shrink-0 pt-1">
+              <LanguageToggle variant="compact" />
               <ThemeToggle variant="compact" />
               <button
                 type="button"
@@ -121,7 +136,7 @@ export const OnboardingView: React.FC = () => {
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-400 hover:text-white cursor-pointer shrink-0"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span>خروج</span>
+                <span>{pickText(lang, 'خروج', 'Sign Out')}</span>
               </button>
             </div>
           </div>
@@ -136,12 +151,12 @@ export const OnboardingView: React.FC = () => {
               <div className="text-xs text-[#A1A1AA] truncate flex items-center gap-1.5 mt-0.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 <span dir="ltr" className="truncate font-mono">
-                  {authEmail || email || 'بانتظار إدخال البريد الإلكتروني'}
+                  {authEmail || email || pickText(lang, 'بانتظار إدخال البريد الإلكتروني', 'Waiting for email')}
                 </span>
               </div>
             </div>
             <span className="text-[11px] font-bold text-amber-400 shrink-0">
-              تسجيل أول مرة
+              {pickText(lang, 'تسجيل أول مرة', 'First-time setup')}
             </span>
           </div>
 
@@ -154,7 +169,7 @@ export const OnboardingView: React.FC = () => {
                   className="text-sm font-semibold text-zinc-200 flex items-center gap-1.5"
                 >
                   <UserCheck className="w-4 h-4 text-[#630404]" />
-                  <span>الاسم الثلاثي الكامل</span>
+                  <span>{pickText(lang, 'الاسم الثلاثي الكامل', 'Full Name (3 parts)')}</span>
                   <span className="text-[#8A0B0B]">*</span>
                 </label>
                 <span
@@ -162,7 +177,7 @@ export const OnboardingView: React.FC = () => {
                     namePartsCount >= 3 ? 'text-emerald-400' : 'text-zinc-500'
                   }`}
                 >
-                  {namePartsCount}/3 مقاطع
+                  {pickText(lang, `${namePartsCount}/3 مقاطع`, `${namePartsCount}/3 parts`)}
                 </span>
               </div>
               <input
@@ -170,7 +185,7 @@ export const OnboardingView: React.FC = () => {
                 type="text"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="مثال: قصي نبيل نبراوي"
+                placeholder={pickText(lang, 'مثال: قصي نبيل نبراوي', 'e.g., Qusay Nabil Nabrawi')}
                 maxLength={80}
                 className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404] transition-colors"
                 required
@@ -185,12 +200,12 @@ export const OnboardingView: React.FC = () => {
                   className="text-sm font-semibold text-zinc-200 flex items-center gap-1.5"
                 >
                   <Mail className="w-4 h-4 text-[#630404]" />
-                  <span>البريد الإلكتروني</span>
+                  <span>{pickText(lang, 'البريد الإلكتروني', 'Email Address')}</span>
                   <span className="text-[#8A0B0B]">*</span>
                 </label>
                 {authEmailReadOnly && (
                   <span className="text-[11px] font-semibold text-emerald-400">
-                    متزامن مع مزوّد الدخول
+                    {pickText(lang, 'متزامن مع مزوّد الدخول', 'Synced with sign-in provider')}
                   </span>
                 )}
               </div>
@@ -202,7 +217,9 @@ export const OnboardingView: React.FC = () => {
                 readOnly={authEmailReadOnly}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="name@sagb.agency"
-                className={`w-full px-4 py-2.5 rounded-lg border text-sm text-right font-mono transition-colors ${
+                className={`w-full px-4 py-2.5 rounded-lg border text-sm ${
+                  isEn ? 'text-left' : 'text-right'
+                } font-mono transition-colors ${
                   authEmailReadOnly
                     ? 'bg-[#0B0B0E] border-white/[0.06] text-zinc-300 cursor-not-allowed'
                     : 'bg-[#0F0F13] border-white/[0.1] text-white placeholder:text-zinc-500 focus:border-[#630404]'
@@ -218,22 +235,22 @@ export const OnboardingView: React.FC = () => {
                 className="text-sm font-semibold text-zinc-200 flex items-center gap-1.5 mb-1.5"
               >
                 <Phone className="w-4 h-4 text-[#630404]" />
-                <span>رقم الهاتف للتواصل</span>
+                <span>{pickText(lang, 'رقم الهاتف للتواصل', 'Contact Phone Number')}</span>
                 <span className="text-[#8A0B0B]">*</span>
               </label>
               <div className="grid grid-cols-12 gap-2.5">
                 <div className="col-span-5 sm:col-span-4">
                   <select
-                    aria-label="رمز الدولة"
+                    aria-label={pickText(lang, 'رمز الدولة', 'Country code')}
                     value={phoneCountryCode}
                     onChange={(e) => setPhoneCountryCode(e.target.value)}
                     className="w-full h-full px-3 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#630404] transition-colors"
                     required
                   >
-                    <option value="">اختر رمز الدولة</option>
+                    <option value="">{pickText(lang, 'اختر رمز الدولة', 'Select code')}</option>
                     {COUNTRY_DIAL_OPTIONS.map((c) => (
                       <option key={c.code} value={c.dialCode}>
-                        {c.labelAr}
+                        {isEn ? c.labelEn : c.labelAr}
                       </option>
                     ))}
                   </select>
@@ -248,13 +265,19 @@ export const OnboardingView: React.FC = () => {
                     onChange={(e) => setPhoneLocal(e.target.value)}
                     placeholder="50 123 4567"
                     maxLength={18}
-                    className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#630404] transition-colors"
+                    className={`w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white ${
+                      isEn ? 'text-left' : 'text-right'
+                    } font-mono placeholder:text-zinc-500 focus:border-[#630404] transition-colors`}
                     required
                   />
                 </div>
               </div>
               <p className="text-[11px] text-zinc-500 mt-1.5">
-                يُحفظ رقم الهاتف بشكل خاص ومشفّر ضمن صلاحياتك وصلاحيات الإدارة فقط.
+                {pickText(
+                  lang,
+                  'يُحفظ رقم الهاتف بشكل خاص ومشفّر ضمن صلاحياتك وصلاحيات الإدارة فقط.',
+                  'Your phone number is kept private and visible only to you and admins.'
+                )}
               </p>
             </div>
 
@@ -263,11 +286,11 @@ export const OnboardingView: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-sm font-semibold text-zinc-200 flex items-center gap-1.5">
                   <Building2 className="w-4 h-4 text-[#630404]" />
-                  <span>القسم المطلوب (طلب انضمام / تفضيل)</span>
+                  <span>{pickText(lang, 'القسم المطلوب (طلب انضمام / تفضيل)', 'Preferred Department')}</span>
                   <span className="text-[#8A0B0B]">*</span>
                 </span>
                 <span className="text-[11px] text-amber-400/90">
-                  الصلاحية الفعلية تُعتمد من الأدمن
+                  {pickText(lang, 'الصلاحية الفعلية تُعتمد من الأدمن', 'Final access approved by Admin')}
                 </span>
               </div>
 
@@ -284,14 +307,18 @@ export const OnboardingView: React.FC = () => {
                           setSecondaryDepartmentId('');
                         }
                       }}
-                      className={`p-3.5 rounded-xl border text-right transition-all cursor-pointer flex flex-col gap-1 ${
+                      className={`p-3.5 rounded-xl border ${
+                        isEn ? 'text-left' : 'text-right'
+                      } transition-all cursor-pointer flex flex-col gap-1 ${
                         selected
                           ? 'bg-[#630404]/15 border-[#630404] shadow-[0_0_20px_rgba(99, 4, 4,0.18)]'
                           : 'bg-[#0F0F13] border-white/[0.08] hover:border-white/[0.22]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-bold text-white">{dept.labelAr}</span>
+                        <span className="text-sm font-bold text-white">
+                          {isEn ? dept.labelEn : dept.labelAr}
+                        </span>
                         <span
                           className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
                             selected
@@ -303,7 +330,7 @@ export const OnboardingView: React.FC = () => {
                         </span>
                       </div>
                       <span className="text-[11px] text-[#A1A1AA] leading-snug">
-                        {dept.descAr}
+                        {isEn ? dept.descEn : dept.descAr}
                       </span>
                     </button>
                   );
@@ -316,7 +343,7 @@ export const OnboardingView: React.FC = () => {
                   htmlFor="onb-secondary-dept"
                   className="block text-xs font-medium text-zinc-400 mb-1.5"
                 >
-                  تفضيل قسم ثانوي (اختياري)
+                  {pickText(lang, 'تفضيل قسم ثانوي (اختياري)', 'Secondary Department Preference (optional)')}
                 </label>
                 <select
                   id="onb-secondary-dept"
@@ -324,10 +351,10 @@ export const OnboardingView: React.FC = () => {
                   onChange={(e) => setSecondaryDepartmentId(e.target.value as DepartmentSlug | '')}
                   className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.08] text-sm text-zinc-200 focus:border-[#630404]"
                 >
-                  <option value="">بدون تفضيل ثانوي</option>
+                  <option value="">{pickText(lang, 'بدون تفضيل ثانوي', 'No secondary preference')}</option>
                   {DEPARTMENT_OPTIONS.filter((d) => d.id !== requestedDepartmentId).map((d) => (
                     <option key={d.id} value={d.id}>
-                      {d.labelAr}
+                      {isEn ? d.labelEn : d.labelAr}
                     </option>
                   ))}
                 </select>
@@ -349,7 +376,11 @@ export const OnboardingView: React.FC = () => {
               className="sagb-btn-red sagb-btn-sheen sagb-cta-glow w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
-              <span>{submitting ? 'جارٍ حفظ البيانات...' : 'إرسال طلب الانضمام للاعتماد'}</span>
+              <span>
+                {submitting
+                  ? pickText(lang, 'جارٍ حفظ البيانات...', 'Saving details...')
+                  : pickText(lang, 'إرسال طلب الانضمام للاعتماد', 'Submit Join Request')}
+              </span>
             </button>
           </form>
         </div>

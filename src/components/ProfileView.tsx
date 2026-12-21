@@ -7,11 +7,23 @@ import {
   profileEditSchema,
   splitStoredPhone,
 } from '../lib/onboarding';
-import { calculateTier, formatArabicDate, isAdminUser, roleLabelArabic } from '../lib/rbac';
+import {
+  departmentCopy,
+  formatPortalDate,
+  pickText,
+  pointsCategoryLabel,
+  roleLabel,
+  taskStatusLabel,
+  tierLabel,
+  useLang,
+} from '../lib/i18n';
+import { calculateTier, isAdminUser } from '../lib/rbac';
 import { Avatar } from './Avatar';
 
 export const ProfileView: React.FC = () => {
   const { currentUser, departments, tasks, pointsLedger, updateMyProfile } = usePortal();
+  const lang = useLang();
+  const isEn = lang === 'en';
 
   const initialPhone = useMemo(
     () => splitStoredPhone(currentUser?.phone || '', currentUser?.phoneCountryCode || ''),
@@ -111,7 +123,7 @@ export const ProfileView: React.FC = () => {
             />
             <div className="min-w-0 flex-1">
               <div className="text-xs font-semibold text-[#8A0B0B] mb-1">
-                {roleLabelArabic(currentUser.role)} · {tier.label}
+                {roleLabel(currentUser.role, lang)} · {tierLabel(tier.id, lang, tier.label)}
               </div>
               <h2 className="text-2xl sm:text-3xl font-extrabold text-white mb-1 truncate">
                 {currentUser.displayName}
@@ -122,19 +134,21 @@ export const ProfileView: React.FC = () => {
                 <div className="flex items-center gap-1.5 min-w-0">
                   <Mail className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                   <span dir="ltr" className="font-mono truncate">
-                    {currentUser.email || 'غير مسجّل'}
+                    {currentUser.email || pickText(lang, 'غير مسجّل', 'Not set')}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 min-w-0">
                   <Phone className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                   <span dir="ltr" className="font-mono truncate">
-                    {currentUser.phone || 'لم تتم إضافة رقم هاتف'}
+                    {currentUser.phone || pickText(lang, 'لم تتم إضافة رقم هاتف', 'No phone added')}
                   </span>
                 </div>
                 {currentUser.emergencyPhone && (
                   <div className="flex items-center gap-1.5 min-w-0 sm:col-span-2">
                     <Phone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    <span className="text-zinc-400">طوارئ احتياطي:</span>
+                    <span className="text-zinc-400">
+                      {pickText(lang, 'طوارئ احتياطي:', 'Backup emergency:')}
+                    </span>
                     <span dir="ltr" className="font-mono truncate text-zinc-200">
                       {currentUser.emergencyPhone}
                     </span>
@@ -143,17 +157,28 @@ export const ProfileView: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-zinc-300">
-                <span>الأقسام المتاحة:</span>
+                <span>{pickText(lang, 'الأقسام المتاحة:', 'Accessible Departments:')}</span>
                 {myDepartments.length > 0 ? (
                   <span className="text-white font-semibold">
-                    {myDepartments.map((d) => d.name).join(' · ')}
+                    {myDepartments
+                      .map((d) => departmentCopy(d.slug, lang, d.name, d.description).name)
+                      .join(' · ')}
                   </span>
                 ) : (
-                  <span className="text-zinc-500">لم يتم تعيين أقسام بعد</span>
+                  <span className="text-zinc-500">
+                    {pickText(lang, 'لم يتم تعيين أقسام بعد', 'No departments assigned yet')}
+                  </span>
                 )}
                 {currentUser.requestedDepartmentId && (
                   <span className="text-zinc-400">
-                    (القسم المطلوب عند التسجيل: {departmentLabelArabic(currentUser.requestedDepartmentId)})
+                    ({pickText(lang, 'القسم المطلوب عند التسجيل:', 'Requested at signup:')}{' '}
+                    {departmentCopy(
+                      currentUser.requestedDepartmentId,
+                      lang,
+                      departmentLabelArabic(currentUser.requestedDepartmentId),
+                      ''
+                    ).name}
+                    )
                   </span>
                 )}
               </div>
@@ -167,8 +192,8 @@ export const ProfileView: React.FC = () => {
                   <Pencil className="w-3.5 h-3.5" />
                   <span>
                     {isAdmin
-                      ? 'تعديل ملفي الشخصي والمسمى الوظيفي'
-                      : 'تعديل البيانات الشخصية'}
+                      ? pickText(lang, 'تعديل ملفي الشخصي والمسمى الوظيفي', 'Edit Profile & Title')
+                      : pickText(lang, 'تعديل البيانات الشخصية', 'Edit Personal Info')}
                   </span>
                 </button>
               )}
@@ -177,7 +202,9 @@ export const ProfileView: React.FC = () => {
 
           <div className="lg:w-80 shrink-0 space-y-2.5 bg-[#0F0F13] border border-white/[0.08] rounded-xl p-5">
             <div className="flex items-end justify-between">
-              <span className="text-xs text-[#A1A1AA]">إجمالي النقاط</span>
+              <span className="text-xs text-[#A1A1AA]">
+                {pickText(lang, 'إجمالي النقاط', 'Total Points')}
+              </span>
               <span className="font-mono text-3xl font-extrabold tabular-nums text-white">
                 {currentUser.points}
               </span>
@@ -189,9 +216,11 @@ export const ProfileView: React.FC = () => {
               />
             </div>
             <div className="flex items-center justify-between text-xs text-zinc-400">
-              <span className={tier.colorClass}>{tier.label}</span>
+              <span className={tier.colorClass}>{tierLabel(tier.id, lang, tier.label)}</span>
               <span className="font-mono tabular-nums">
-                {tier.nextPoints ? `${tier.progressPercent}% / ${tier.nextPoints}` : 'أعلى مستوى'}
+                {tier.nextPoints
+                  ? `${tier.progressPercent}% / ${tier.nextPoints}`
+                  : pickText(lang, 'أعلى مستوى', 'Max Tier')}
               </span>
             </div>
           </div>
@@ -205,7 +234,11 @@ export const ProfileView: React.FC = () => {
           >
             <div className="flex items-center justify-between gap-3">
               <h3 className="text-sm font-bold text-white">
-                تعديل البيانات الشخصية (يُسجّل في سجل التدقيق)
+                {pickText(
+                  lang,
+                  'تعديل البيانات الشخصية (يُسجّل في سجل التدقيق)',
+                  'Edit Personal Details (logged in audit trail)'
+                )}
               </h3>
               <button
                 type="button"
@@ -213,14 +246,14 @@ export const ProfileView: React.FC = () => {
                 className="text-xs text-zinc-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
-                <span>إلغاء</span>
+                <span>{pickText(lang, 'إلغاء', 'Cancel')}</span>
               </button>
             </div>
 
             <div className="grid md:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="prof-fullname" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  الاسم الثلاثي الكامل
+                  {pickText(lang, 'الاسم الثلاثي الكامل', 'Full Name')}
                 </label>
                 <input
                   id="prof-fullname"
@@ -235,7 +268,7 @@ export const ProfileView: React.FC = () => {
 
               <div>
                 <label htmlFor="prof-job-title" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  المسمى الوظيفي
+                  {pickText(lang, 'المسمى الوظيفي', 'Job Title')}
                 </label>
                 {isAdmin ? (
                   <input
@@ -244,33 +277,36 @@ export const ProfileView: React.FC = () => {
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     maxLength={80}
-                    placeholder="مثال: المدير العام / سوبر أدمن"
+                    placeholder={pickText(lang, 'مثال: المدير العام / سوبر أدمن', 'e.g., Managing Director / Super Admin')}
                     className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-[#630404]/45 text-sm text-white focus:border-[#630404]"
                     required
                   />
                 ) : (
                   <div className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A]/60 border border-white/[0.06] text-sm text-zinc-400">
-                    {currentUser.title} <span className="text-[11px] text-zinc-500">(تعديل المسمى من صلاحيات الإدارة)</span>
+                    {currentUser.title}{' '}
+                    <span className="text-[11px] text-zinc-500">
+                      {pickText(lang, '(تعديل المسمى من صلاحيات الإدارة)', '(Edited by Admin only)')}
+                    </span>
                   </div>
                 )}
               </div>
 
               <div>
                 <label htmlFor="prof-phone" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  رقم الهاتف
+                  {pickText(lang, 'رقم الهاتف', 'Phone Number')}
                 </label>
                 <div className="grid grid-cols-12 gap-2">
                   <select
-                    aria-label="رمز الدولة"
+                    aria-label={pickText(lang, 'رمز الدولة', 'Country code')}
                     value={phoneCountryCode}
                     onChange={(e) => setPhoneCountryCode(e.target.value)}
                     className="col-span-5 px-2.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white focus:border-[#630404]"
                     required
                   >
-                    <option value="">رمز الدولة</option>
+                    <option value="">{pickText(lang, 'رمز الدولة', 'Country code')}</option>
                     {COUNTRY_DIAL_OPTIONS.map((c) => (
                       <option key={c.code} value={c.dialCode}>
-                        {c.labelAr}
+                        {isEn ? c.labelEn : c.labelAr}
                       </option>
                     ))}
                   </select>
@@ -281,7 +317,9 @@ export const ProfileView: React.FC = () => {
                     value={phoneLocal}
                     onChange={(e) => setPhoneLocal(e.target.value)}
                     placeholder="50 123 4567"
-                    className="col-span-7 px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white text-right font-mono focus:border-[#630404]"
+                    className={`col-span-7 px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white ${
+                      isEn ? 'text-left' : 'text-right'
+                    } font-mono focus:border-[#630404]`}
                     required
                   />
                 </div>
@@ -289,18 +327,18 @@ export const ProfileView: React.FC = () => {
 
               <div>
                 <label htmlFor="prof-em-phone" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  رقم هاتف الطوارئ الاحتياطي (اختياري)
+                  {pickText(lang, 'رقم هاتف الطوارئ الاحتياطي (اختياري)', 'Backup Emergency Phone (optional)')}
                 </label>
                 <div className="grid grid-cols-12 gap-2">
                   <select
-                    aria-label="رمز دولة هاتف الطوارئ"
+                    aria-label={pickText(lang, 'رمز دولة هاتف الطوارئ', 'Emergency phone country code')}
                     value={emergencyPhoneCountryCode}
                     onChange={(e) => setEmergencyPhoneCountryCode(e.target.value)}
                     className="col-span-5 px-2.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white focus:border-[#630404]"
                   >
                     {COUNTRY_DIAL_OPTIONS.map((c) => (
                       <option key={c.code} value={c.dialCode}>
-                        {c.labelAr}
+                        {isEn ? c.labelEn : c.labelAr}
                       </option>
                     ))}
                   </select>
@@ -311,14 +349,16 @@ export const ProfileView: React.FC = () => {
                     value={emergencyPhoneLocal}
                     onChange={(e) => setEmergencyPhoneLocal(e.target.value)}
                     placeholder="50 987 6543"
-                    className="col-span-7 px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white text-right font-mono focus:border-[#630404]"
+                    className={`col-span-7 px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white ${
+                      isEn ? 'text-left' : 'text-right'
+                    } font-mono focus:border-[#630404]`}
                   />
                 </div>
               </div>
 
               <div className="md:col-span-2">
                 <label htmlFor="prof-photo" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  رابط الصورة الشخصية (اختياري)
+                  {pickText(lang, 'رابط الصورة الشخصية (اختياري)', 'Profile Photo URL (optional)')}
                 </label>
                 <input
                   id="prof-photo"
@@ -328,7 +368,9 @@ export const ProfileView: React.FC = () => {
                   onChange={(e) => setPhotoURL(e.target.value)}
                   maxLength={500}
                   placeholder="https://example.com/avatar.jpg"
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white text-right font-mono focus:border-[#630404]"
+                  className={`w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white ${
+                    isEn ? 'text-left' : 'text-right'
+                  } font-mono focus:border-[#630404]`}
                 />
               </div>
             </div>
@@ -346,7 +388,11 @@ export const ProfileView: React.FC = () => {
                 className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center gap-2 px-5 py-2 rounded-lg disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>{saving ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}</span>
+                <span>
+                  {saving
+                    ? pickText(lang, 'جارٍ الحفظ...', 'Saving...')
+                    : pickText(lang, 'حفظ التعديلات', 'Save Changes')}
+                </span>
               </button>
             </div>
           </form>
@@ -358,12 +404,16 @@ export const ProfileView: React.FC = () => {
         <section className="lg:col-span-7 sagb-panel rounded-xl p-6">
           <h3 className="text-base font-bold text-white mb-4 flex items-center gap-2">
             <Award className="w-4 h-4 text-[#8A0B0B]" />
-            <span>سجل النقاط الشخصي</span>
+            <span>{pickText(lang, 'سجل النقاط الشخصي', 'Personal Points History')}</span>
           </h3>
           <div className="divide-y divide-white/[0.06]">
             {myHistory.length === 0 ? (
               <div className="py-10 text-center text-sm text-[#A1A1AA]">
-                لم يتم تسجيل نقاط على حسابك حتى الآن.
+                {pickText(
+                  lang,
+                  'لم يتم تسجيل نقاط على حسابك حتى الآن.',
+                  'No points have been recorded on your account yet.'
+                )}
               </div>
             ) : (
               myHistory.map((item) => (
@@ -371,8 +421,10 @@ export const ProfileView: React.FC = () => {
                   <div>
                     <div className="text-sm font-bold text-white">{item.reason}</div>
                     <div className="text-xs text-[#A1A1AA] mt-0.5">
-                      {item.category} · {item.actorName} ·{' '}
-                      <span className="tabular-nums">{formatArabicDate(item.createdAt)}</span>
+                      {pointsCategoryLabel(item.category, lang)} · {item.actorName} ·{' '}
+                      <span className="tabular-nums">
+                        {formatPortalDate(item.createdAt, lang)}
+                      </span>
                     </div>
                   </div>
                   <span
@@ -393,24 +445,25 @@ export const ProfileView: React.FC = () => {
           <section className="sagb-panel rounded-xl p-6">
             <h3 className="text-base font-bold text-white mb-4 flex items-center gap-2">
               <Clock className="w-4 h-4 text-[#8A0B0B]" />
-              <span>مهامي الحالية</span>
+              <span>{pickText(lang, 'مهامي الحالية', 'My Current Tasks')}</span>
             </h3>
             <div className="divide-y divide-white/[0.06]">
               {myTasks.length === 0 ? (
                 <div className="py-6 text-center text-sm text-[#A1A1AA]">
-                  لا توجد مهام مسندة إليك حالياً.
+                  {pickText(
+                    lang,
+                    'لا توجد مهام مسندة إليك حالياً.',
+                    'No tasks are currently assigned to you.'
+                  )}
                 </div>
               ) : (
                 myTasks.map((t) => (
                   <div key={t.id} className="py-3">
                     <div className="text-sm font-semibold text-white">{t.title}</div>
                     <div className="text-xs text-[#A1A1AA] mt-1">
-                      {t.status === 'done'
-                        ? 'مكتملة'
-                        : t.status === 'in_progress'
-                        ? 'قيد التنفيذ'
-                        : 'للتنفيذ'}{' '}
-                      · موعد التسليم: <span className="font-mono tabular-nums">{t.dueDate}</span>
+                      {taskStatusLabel(t.status, lang)} ·{' '}
+                      {isEn ? 'Due:' : 'موعد التسليم:'}{' '}
+                      <span className="font-mono tabular-nums">{t.dueDate}</span>
                     </div>
                   </div>
                 ))
@@ -421,7 +474,7 @@ export const ProfileView: React.FC = () => {
           <section className="sagb-panel rounded-xl p-6">
             <h3 className="text-base font-bold text-white mb-4 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#8A0B0B]" />
-              <span>الإنجازات والأوسمة</span>
+              <span>{pickText(lang, 'الإنجازات والأوسمة', 'Achievements & Badges')}</span>
             </h3>
             <ul className="space-y-2.5">
               {currentUser.achievements.map((ach) => (

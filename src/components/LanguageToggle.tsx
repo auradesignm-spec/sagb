@@ -51,83 +51,107 @@ export const LanguageToggle: React.FC<LanguageToggleProps> = ({
 
   const isEn = lang === 'en';
 
-  const handleToggle = () => {
-    const next = nextLangMode(lang);
+  const selectLang = (next: LangMode) => {
+    if (next === lang) return;
     applyLang(next);
     setLang(next);
     window.dispatchEvent(new CustomEvent<LangMode>(LANG_SYNC_EVENT, { detail: next }));
   };
 
+  const handleToggle = () => {
+    selectLang(nextLangMode(lang));
+  };
+
   if (variant === 'compact') {
     return (
-      <motion.button
-        type="button"
+      <div
         dir="ltr"
-        role="switch"
-        whileHover={{ scale: 1.04 }}
-        whileTap={{ scale: 0.94 }}
-        aria-checked={isEn}
-        aria-label={isEn ? 'Switch language to Arabic' : 'تبديل اللغة إلى الإنجليزية'}
-        title={isEn ? 'English — Click for Arabic' : 'العربية — اضغط للإنجليزية'}
-        onClick={handleToggle}
-        className={`relative inline-flex items-center w-[66px] h-8 p-1 rounded-full border-2 transition-colors duration-200 cursor-pointer shrink-0 select-none focus:outline-none focus-visible:border-[#630404] bg-[var(--surface)] border-[var(--text)] ${className}`}
+        role="radiogroup"
+        aria-label={isEn ? 'Interface language' : 'لغة الواجهة'}
+        className={`sagb-seg-track relative inline-grid grid-cols-2 items-center h-9 min-w-[114px] p-[3px] rounded-full shrink-0 select-none ${className}`}
       >
-        <span
-          className="absolute inset-0 flex items-center justify-between px-2.5 text-[10px] font-extrabold pointer-events-none"
-          aria-hidden="true"
-        >
-          <span className={isEn ? 'text-[var(--text)] opacity-90' : 'opacity-0'}>ع</span>
-          <span className={isEn ? 'opacity-0' : 'text-[var(--text)] opacity-90'}>EN</span>
-        </span>
         <motion.span
-          layout
-          transition={{ type: 'spring', stiffness: 540, damping: 32 }}
-          className={`relative z-10 h-5 px-2 rounded-full bg-[#630404] text-white text-[10px] font-extrabold shadow-md flex items-center justify-center leading-none ${
-            isEn ? 'ml-auto' : 'mr-auto'
+          aria-hidden="true"
+          initial={false}
+          animate={{ x: isEn ? '0%' : '100%' }}
+          transition={{ type: 'spring', stiffness: 520, damping: 36 }}
+          className="sagb-seg-thumb pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] w-[calc(50%-3px)] rounded-full"
+        />
+        <button
+          type="button"
+          role="radio"
+          aria-checked={isEn}
+          onClick={() => selectLang('en')}
+          className={`relative z-10 h-full px-3 rounded-full text-[11px] font-extrabold tracking-wide leading-none flex items-center justify-center whitespace-nowrap transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[#6E0C12] ${
+            isEn ? 'sagb-seg-btn-active' : 'sagb-seg-btn-inactive'
           }`}
-          style={{ color: '#ffffff' }}
         >
-          {isEn ? 'EN' : 'ع'}
-        </motion.span>
-      </motion.button>
+          EN
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={!isEn}
+          onClick={() => selectLang('ar')}
+          className={`relative z-10 h-full px-3 rounded-full text-[12px] font-bold leading-none flex items-center justify-center whitespace-nowrap transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[#6E0C12] ${
+            !isEn ? 'sagb-seg-btn-active' : 'sagb-seg-btn-inactive'
+          }`}
+        >
+          عربي
+        </button>
+      </div>
     );
   }
 
   return (
-    <motion.button
-      type="button"
-      role="switch"
-      whileTap={{ scale: 0.98 }}
-      aria-checked={isEn}
-      aria-label={isEn ? 'Switch language to Arabic' : 'تبديل اللغة إلى الإنجليزية'}
+    <div
       onClick={handleToggle}
-      className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border transition-colors duration-200 cursor-pointer select-none focus:outline-none focus-visible:border-[#630404] bg-[var(--surface)] border-[var(--border)] hover:border-[#630404] text-[var(--text)] ${className}`}
+      role="group"
+      aria-label={isEn ? 'Interface language' : 'لغة الواجهة'}
+      className={`sagb-ctrl-row w-full min-h-[44px] flex items-center justify-between gap-2.5 px-3 py-1.5 rounded-xl cursor-pointer select-none ${className}`}
     >
-      <span className="flex items-center gap-2.5 text-sm font-bold whitespace-nowrap">
-        <Languages className="w-4 h-4 text-[#630404] shrink-0" />
+      <span className="flex items-center gap-2 text-[13px] font-bold whitespace-nowrap">
+        <Languages className="w-4 h-4 text-[#6E0C12] shrink-0" />
         <span>{isEn ? 'Language' : 'اللغة'}</span>
       </span>
 
-      <span
+      <div
         dir="ltr"
-        aria-hidden="true"
-        className="relative inline-flex items-center w-[62px] h-7 p-0.5 rounded-full border-2 border-[#630404] bg-[#630404]/10 shrink-0"
+        role="radiogroup"
+        aria-label={isEn ? 'Select language' : 'اختر اللغة'}
+        onClick={(e) => e.stopPropagation()}
+        className="sagb-seg-track-sidebar relative inline-grid grid-cols-2 items-center h-8 min-w-[100px] p-[3px] rounded-full shrink-0"
       >
-        <span className="absolute inset-0 flex items-center justify-between px-2 text-[10px] font-extrabold text-[var(--text)] opacity-70 pointer-events-none">
-          <span className={isEn ? 'opacity-100' : 'opacity-0'}>ع</span>
-          <span className={!isEn ? 'opacity-100' : 'opacity-0'}>EN</span>
-        </span>
         <motion.span
-          layout
-          transition={{ type: 'spring', stiffness: 560, damping: 34 }}
-          className={`relative z-10 h-5 px-2 rounded-full bg-[#630404] text-[10px] font-extrabold shadow-sm flex items-center justify-center leading-none ${
-            isEn ? 'ml-auto' : 'mr-auto'
+          aria-hidden="true"
+          initial={false}
+          animate={{ x: isEn ? '0%' : '100%' }}
+          transition={{ type: 'spring', stiffness: 520, damping: 36 }}
+          className="sagb-seg-thumb pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] w-[calc(50%-3px)] rounded-full"
+        />
+        <button
+          type="button"
+          role="radio"
+          aria-checked={isEn}
+          onClick={() => selectLang('en')}
+          className={`relative z-10 h-full px-2.5 rounded-full text-[11px] font-extrabold tracking-wide leading-none flex items-center justify-center whitespace-nowrap transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[#6E0C12] ${
+            isEn ? 'sagb-seg-btn-active' : 'sagb-seg-btn-inactive'
           }`}
-          style={{ color: '#ffffff' }}
         >
-          {isEn ? 'EN' : 'ع'}
-        </motion.span>
-      </span>
-    </motion.button>
+          EN
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={!isEn}
+          onClick={() => selectLang('ar')}
+          className={`relative z-10 h-full px-2.5 rounded-full text-[11.5px] font-bold leading-none flex items-center justify-center whitespace-nowrap transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[#6E0C12] ${
+            !isEn ? 'sagb-seg-btn-active' : 'sagb-seg-btn-inactive'
+          }`}
+        >
+          عربي
+        </button>
+      </div>
+    </div>
   );
 };

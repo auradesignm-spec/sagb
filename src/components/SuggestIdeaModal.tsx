@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Lightbulb, Send, X } from 'lucide-react';
 import { IDEA_CATEGORIES } from '../config/ideaFormFields';
-import { pickText, useLang } from '../lib/i18n';
+import { ideaCategoryLabel, pickText, useLang } from '../lib/i18n';
 import { suggestIdeaSchema } from '../lib/validation';
 import type { IdeaCategoryId } from '../types/sagb';
 
@@ -163,7 +163,8 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                   htmlFor="suggest-idea-title"
                   className="block text-sm font-extrabold text-[var(--text)] mb-1.5"
                 >
-                  عنوان الفكرة <span className="text-[#630404]">*</span>
+                  {pickText(lang, 'عنوان الفكرة', 'Idea Title')}{' '}
+                  <span className="text-[#630404]">*</span>
                 </label>
                 <input
                   ref={titleInputRef}
@@ -177,7 +178,11 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                     }
                   }}
                   maxLength={140}
-                  placeholder="مثال: حملة تفاعلية قصيرة لإطلاق الموسم الجديد"
+                  placeholder={pickText(
+                    lang,
+                    'مثال: حملة تفاعلية قصيرة لإطلاق الموسم الجديد',
+                    'e.g. Short interactive campaign for the new season launch'
+                  )}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] text-sm font-semibold focus:border-[#630404] focus:outline-none transition-colors"
                 />
                 <div className="mt-1 flex items-center justify-between gap-2">
@@ -187,7 +192,11 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                     </p>
                   ) : (
                     <span className="text-[11px] text-[var(--text)] opacity-65">
-                      عنوان واضح ومباشر يعبّر عن جوهر الفكرة.
+                      {pickText(
+                        lang,
+                        'عنوان واضح ومباشر يعبّر عن جوهر الفكرة.',
+                        'A clear, concise title that captures the core idea.'
+                      )}
                     </span>
                   )}
                   <span className="text-[11px] text-[var(--text)] opacity-65 tabular-nums">
@@ -202,7 +211,8 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                   htmlFor="suggest-idea-description"
                   className="block text-sm font-extrabold text-[var(--text)] mb-1.5"
                 >
-                  شرح الفكرة <span className="text-[#630404]">*</span>
+                  {pickText(lang, 'شرح الفكرة', 'Idea Description')}{' '}
+                  <span className="text-[#630404]">*</span>
                 </label>
                 <textarea
                   id="suggest-idea-description"
@@ -215,7 +225,11 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                     }
                   }}
                   maxLength={2500}
-                  placeholder="اشرح تفاصيل الفكرة، طريقة تنفيذها، والقيمة المتوقعة للجمهور أو العميل..."
+                  placeholder={pickText(
+                    lang,
+                    'اشرح تفاصيل الفكرة، طريقة تنفيذها، والقيمة المتوقعة للجمهور أو العميل...',
+                    'Describe the idea details, execution plan, and expected value for the audience or client...'
+                  )}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] text-sm focus:border-[#630404] focus:outline-none resize-y transition-colors leading-relaxed"
                 />
                 <div className="mt-1 flex items-center justify-between gap-2">
@@ -225,7 +239,11 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                     </p>
                   ) : (
                     <span className="text-[11px] text-[var(--text)] opacity-65">
-                      10 أحرف على الأقل لضمان وضوح الفكرة عند التقييم.
+                      {pickText(
+                        lang,
+                        '10 أحرف على الأقل لضمان وضوح الفكرة عند التقييم.',
+                        'At least 10 characters so reviewers can evaluate it clearly.'
+                      )}
                     </span>
                   )}
                   <span className="text-[11px] text-[var(--text)] opacity-65 tabular-nums">
@@ -237,7 +255,8 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
               {/* Idea Category — 4 Exact Radio Options */}
               <fieldset>
                 <legend className="block text-sm font-extrabold text-[var(--text)] mb-2">
-                  نوع الفكرة <span className="text-[#630404]">*</span>
+                  {pickText(lang, 'نوع الفكرة', 'Idea Category')}{' '}
+                  <span className="text-[#630404]">*</span>
                 </legend>
                 <div className="grid sm:grid-cols-2 gap-2.5">
                   {IDEA_CATEGORIES.map((cat) => {
@@ -282,7 +301,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                           )}
                         </span>
                         <span className="text-sm font-bold leading-none text-[var(--text)]">
-                          {cat.label}
+                          {ideaCategoryLabel(cat.id, lang, cat.label)}
                         </span>
                       </motion.label>
                     );

@@ -1056,6 +1056,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               headDepartmentIds: ['management'],
               writeDepartmentIds: ['management', 'planning', 'ideas'],
             };
+          } else if (isBootstrapAdmin) {
+            try {
+              const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+              if (!adminSnap.exists()) {
+                await setDoc(doc(db, 'admins', user.uid), {
+                  uid: user.uid,
+                  grantedBy: user.uid,
+                  createdAt: serverTimestamp(),
+                });
+              }
+            } catch (adminErr) {
+              console.warn('[bootstrap-admin] Could not sync /admins marker:', adminErr);
+            }
           }
         }
 
@@ -3320,7 +3333,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         status: 'new',
         authorId: currentUser.uid,
         authorName: currentUser.displayName,
-        authorPhotoURL: currentUser.photoURL || '',
+        authorPhotoURL: (currentUser.photoURL || '').slice(0, 500),
         feedback: '',
         ratingSum: 0,
         ratingCount: 0,
@@ -3341,9 +3354,16 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt: serverTimestamp(),
         });
         trackWrite(1);
-      } catch {
+      } catch (err) {
+        console.error('[submitIdea] Firestore write failed:', err);
         setIdeas((prev) => prev.filter((i) => i.id !== newIdea.id));
-        showToast('تعذّر نشر الفكرة. تحقق من صلاحية الوصول وحاول مجدداً.', 'error');
+        const isEn = typeof document !== 'undefined' && document.documentElement.getAttribute('data-lang') === 'en';
+        showToast(
+          isEn
+            ? 'Could not publish the idea. Check your access permissions and try again.'
+            : 'تعذّر نشر الفكرة. تحقق من صلاحية الوصول وحاول مجدداً.',
+          'error'
+        );
         return false;
       } finally {
         inFlightMutationsRef.current.delete(lockKey);

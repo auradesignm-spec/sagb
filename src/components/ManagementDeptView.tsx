@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import { Lock, Megaphone, ScrollText, Send, ShieldCheck, Users } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
-import { pickText, useLang } from '../lib/i18n';
+import {
+  formatPortalDateTime,
+  pickText,
+  roleLabel,
+  useLang,
+} from '../lib/i18n';
 import {
   canAccessDepartment,
-  formatArabicDateTime,
   isAdminUser,
   isDepartmentHead,
-  roleLabelArabic,
 } from '../lib/rbac';
 import { createAnnouncementSchema } from '../lib/validation';
 import { Avatar } from './Avatar';
@@ -121,7 +124,11 @@ export const ManagementDeptView: React.FC = () => {
             <div className="divide-y divide-white/[0.06]">
               {announcements.length === 0 ? (
                 <div className="py-6 text-center text-sm text-[#A1A1AA]">
-                  لا توجد تعميمات رسمية منشورة بعد.
+                  {pickText(
+                    lang,
+                    'لا توجد تعميمات رسمية منشورة بعد.',
+                    'No official announcements published yet.'
+                  )}
                 </div>
               ) : (
                 announcements.map((ann) => (
@@ -129,11 +136,13 @@ export const ManagementDeptView: React.FC = () => {
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <h4 className="text-sm font-bold text-white">{ann.title}</h4>
                       <span className="text-xs text-zinc-500 tabular-nums shrink-0">
-                        {formatArabicDateTime(ann.createdAt)}
+                        {formatPortalDateTime(ann.createdAt, lang)}
                       </span>
                     </div>
                     <p className="text-sm text-[#A1A1AA] leading-relaxed mb-1.5">{ann.body}</p>
-                    <div className="text-xs text-zinc-500">بقلم {ann.authorName}</div>
+                    <div className="text-xs text-zinc-500">
+                      {pickText(lang, 'بقلم', 'By')} {ann.authorName}
+                    </div>
                   </article>
                 ))
               )}
@@ -158,7 +167,7 @@ export const ManagementDeptView: React.FC = () => {
                   </div>
                 </div>
                 <span className="text-xs font-semibold text-zinc-300 shrink-0">
-                  {roleLabelArabic(m.role)}
+                  {roleLabel(m.role, lang)}
                 </span>
               </div>
             ))}
@@ -181,7 +190,11 @@ export const ManagementDeptView: React.FC = () => {
           <div className="divide-y divide-white/[0.06]">
             {auditLogs.length === 0 ? (
               <div className="px-6 py-8 text-center text-sm text-[#A1A1AA]">
-                سيتم تسجيل جميع الإجراءات الإدارية هنا تلقائياً.
+                {pickText(
+                  lang,
+                  'سيتم تسجيل جميع الإجراءات الإدارية هنا تلقائياً.',
+                  'All administrative actions will be logged here automatically.'
+                )}
               </div>
             ) : (
               auditLogs.map((log) => (
@@ -195,7 +208,7 @@ export const ManagementDeptView: React.FC = () => {
                     <span className="text-xs text-zinc-500">({log.targetName})</span>
                   </div>
                   <span className="text-xs text-zinc-500 font-mono tabular-nums shrink-0">
-                    {formatArabicDateTime(log.createdAt)}
+                    {formatPortalDateTime(log.createdAt, lang)}
                   </span>
                 </div>
               ))

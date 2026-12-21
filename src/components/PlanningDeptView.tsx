@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowLeft, ArrowRight, Lock, Plus, ShieldCheck } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
-import { pickText, useLang } from '../lib/i18n';
+import { pickText, priorityLabel, useLang } from '../lib/i18n';
 import { canAccessDepartment, isAdminUser, isDepartmentHead } from '../lib/rbac';
 import { createTaskSchema } from '../lib/validation';
 import type { TaskPriority, TaskStatus } from '../types/sagb';
@@ -130,21 +130,21 @@ export const PlanningDeptView: React.FC = () => {
           <div className="grid sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="task-title" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                عنوان المهمة
+                {pickText(lang, 'عنوان المهمة', 'Task Title')}
               </label>
               <input
                 id="task-title"
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="مثال: تجهيز خطة محتوى يناير"
+                placeholder={pickText(lang, 'مثال: تجهيز خطة محتوى يناير', 'e.g. Prepare January content plan')}
                 className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#630404]"
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label htmlFor="task-assignee" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  المكلف
+                  {pickText(lang, 'المكلف', 'Assignee')}
                 </label>
                 <select
                   id="task-assignee"
@@ -161,7 +161,7 @@ export const PlanningDeptView: React.FC = () => {
               </div>
               <div>
                 <label htmlFor="task-priority" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  الأولوية
+                  {pickText(lang, 'الأولوية', 'Priority')}
                 </label>
                 <select
                   id="task-priority"
@@ -169,9 +169,9 @@ export const PlanningDeptView: React.FC = () => {
                   onChange={(e) => setPriority(e.target.value as TaskPriority)}
                   className="w-full px-3 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white"
                 >
-                  <option value="high">عالية</option>
-                  <option value="medium">متوسطة</option>
-                  <option value="low">منخفضة</option>
+                  <option value="high">{priorityLabel('high', lang)}</option>
+                  <option value="medium">{priorityLabel('medium', lang)}</option>
+                  <option value="low">{priorityLabel('low', lang)}</option>
                 </select>
               </div>
             </div>
@@ -180,20 +180,20 @@ export const PlanningDeptView: React.FC = () => {
           <div className="grid sm:grid-cols-3 gap-4">
             <div className="sm:col-span-2">
               <label htmlFor="task-desc" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                التفاصيل
+                {pickText(lang, 'التفاصيل', 'Details')}
               </label>
               <input
                 id="task-desc"
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="ملاحظات تنفيذية مختصرة..."
+                placeholder={pickText(lang, 'ملاحظات تنفيذية مختصرة...', 'Brief execution notes...')}
                 className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#630404]"
               />
             </div>
             <div>
               <label htmlFor="task-due" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                تاريخ التسليم
+                {pickText(lang, 'تاريخ التسليم', 'Due Date')}
               </label>
               <input
                 id="task-due"
@@ -255,7 +255,7 @@ export const PlanningDeptView: React.FC = () => {
                       >
                         <div className="flex items-center justify-between gap-2 text-xs">
                           <span className={`font-semibold ${prio.className}`}>
-                            {pickText(lang, 'أولوية', 'Priority')} {prio.label}
+                            {pickText(lang, 'أولوية', 'Priority')} {priorityLabel(task.priority, lang)}
                           </span>
                           <span className="font-mono text-zinc-500 tabular-nums">{task.dueDate}</span>
                         </div>

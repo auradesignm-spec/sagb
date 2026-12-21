@@ -23,12 +23,17 @@ import {
 } from '../config/ideaFormFields';
 import { usePortal } from '../context/PortalContext';
 import { useDebouncedValue } from '../hooks/useQuotaGuards';
-import { pickText, useLang } from '../lib/i18n';
+import {
+  formatPortalDate,
+  formatPortalDateTime,
+  ideaCategoryLabel,
+  ideaStatusLabel,
+  pickText,
+  useLang,
+} from '../lib/i18n';
 import {
   canAccessDepartment,
   canExportIdeasPdf,
-  formatArabicDate,
-  formatArabicDateTime,
   isAdminUser,
   isDepartmentHead,
 } from '../lib/rbac';
@@ -46,6 +51,7 @@ const IdeaReviewInline: React.FC<{
   idea: IdeaSubmission;
   onSave: (status: IdeaStatus, feedback: string) => Promise<boolean>;
 }> = ({ idea, onSave }) => {
+  const lang = useLang();
   const [status, setStatus] = useState<IdeaStatus>(idea.status);
   const [feedback, setFeedback] = useState(idea.feedback);
   const [saving, setSaving] = useState(false);
@@ -63,25 +69,33 @@ const IdeaReviewInline: React.FC<{
     <div className="pt-3 mt-3 border-t border-white/[0.08] space-y-3">
       <div className="grid sm:grid-cols-3 gap-3">
         <div>
-          <label className="block text-xs text-zinc-400 mb-1">تحديث الحالة</label>
+          <label className="block text-xs text-zinc-400 mb-1">
+            {pickText(lang, 'تحديث الحالة', 'Update Status')}
+          </label>
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value as IdeaStatus)}
             className="w-full px-3 py-2 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white focus:border-[#630404]"
           >
-            <option value="new">جديدة</option>
-            <option value="reviewing">قيد المراجعة</option>
-            <option value="approved">معتمدة</option>
-            <option value="rejected">مرفوضة</option>
+            <option value="new">{ideaStatusLabel('new', lang)}</option>
+            <option value="reviewing">{ideaStatusLabel('reviewing', lang)}</option>
+            <option value="approved">{ideaStatusLabel('approved', lang)}</option>
+            <option value="rejected">{ideaStatusLabel('rejected', lang)}</option>
           </select>
         </div>
         <div className="sm:col-span-2">
-          <label className="block text-xs text-zinc-400 mb-1">ملاحظات المراجعة للعضو</label>
+          <label className="block text-xs text-zinc-400 mb-1">
+            {pickText(lang, 'ملاحظات المراجعة للعضو', 'Reviewer Feedback')}
+          </label>
           <input
             type="text"
             value={feedback}
             onChange={(e) => setFeedback(e.target.value)}
-            placeholder="أضف توجيهات أو سبب الاعتماد / الرفض..."
+            placeholder={pickText(
+              lang,
+              'أضف توجيهات أو سبب الاعتماد / الرفض...',
+              'Add notes or approval/rejection reason...'
+            )}
             className="w-full px-3 py-2 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404]"
           />
         </div>
@@ -92,7 +106,9 @@ const IdeaReviewInline: React.FC<{
         onClick={() => void handleSave()}
         className="px-4 py-1.5 rounded-lg bg-white/[0.08] hover:bg-[#630404] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
       >
-        {saving ? 'جارٍ الحفظ...' : 'حفظ المراجعة'}
+        {saving
+          ? pickText(lang, 'جارٍ الحفظ...', 'Saving...')
+          : pickText(lang, 'حفظ المراجعة', 'Save Review')}
       </button>
     </div>
   );
@@ -104,6 +120,7 @@ const IdeaRatingBar: React.FC<{
   disabled?: boolean;
   onRate: (score: number) => Promise<void>;
 }> = ({ idea, myScore, disabled, onRate }) => {
+  const lang = useLang();
   const [hoveredScore, setHoveredScore] = useState<number | null>(null);
   const count = idea.ratingCount ?? 0;
   const avg = idea.ratingAvg ?? 0;
@@ -113,13 +130,17 @@ const IdeaRatingBar: React.FC<{
     <div className="mt-4 pt-4 border-t border-white/[0.08] space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2">
-          <span className="font-bold text-zinc-200">تقييم الفكرة (من 10):</span>
+          <span className="font-bold text-zinc-200">
+            {pickText(lang, 'تقييم الفكرة (من 10):', 'Rate this idea (out of 10):')}
+          </span>
           {myScore ? (
             <span className="font-bold text-[#B52A2A] tabular-nums">
-              تقييمك: {myScore} / 10
+              {pickText(lang, `تقييمك: ${myScore} / 10`, `Your rating: ${myScore} / 10`)}
             </span>
           ) : (
-            <span className="text-zinc-500">اختر رقماً لإضافة تقييمك</span>
+            <span className="text-zinc-500">
+              {pickText(lang, 'اختر رقماً لإضافة تقييمك', 'Pick a score to vote')}
+            </span>
           )}
         </div>
 
@@ -131,7 +152,7 @@ const IdeaRatingBar: React.FC<{
           </span>
           <span className="inline-flex items-center gap-1 text-[#A1A1AA]">
             <Users className="w-3.5 h-3.5 text-zinc-500" />
-            <span>{count} مصوّت</span>
+            <span>{pickText(lang, `${count} مصوّت`, `${count} votes`)}</span>
           </span>
         </div>
       </div>
@@ -139,7 +160,11 @@ const IdeaRatingBar: React.FC<{
       {/* Interactive 1–10 Rating Bar */}
       <div
         role="group"
-        aria-label={`شريط تقييم فكرة ${idea.title} من 1 إلى 10`}
+        aria-label={pickText(
+          lang,
+          `شريط تقييم فكرة ${idea.title} من 1 إلى 10`,
+          `Rating bar for ${idea.title} from 1 to 10`
+        )}
         onMouseLeave={() => setHoveredScore(null)}
         className="grid grid-cols-5 sm:grid-cols-10 gap-1.5"
       >
@@ -152,7 +177,7 @@ const IdeaRatingBar: React.FC<{
               type="button"
               disabled={disabled}
               aria-pressed={isSelected}
-              aria-label={`تقييم ${score} من 10`}
+              aria-label={pickText(lang, `تقييم ${score} من 10`, `Rate ${score} out of 10`)}
               onMouseEnter={() => setHoveredScore(score)}
               onClick={() => void onRate(score)}
               className={`sagb-act-pop h-9 rounded-lg text-xs font-extrabold tabular-nums border cursor-pointer disabled:opacity-50 disabled:cursor-wait ${
@@ -286,7 +311,11 @@ export const IdeasDeptView: React.FC = () => {
     if (visibleIdeas.length === 0) return;
     if (visibleIdeas.length > MAX_PDF_EXPORT_ITEMS) {
       showToast(
-        `لحماية جودة الطباعة سيتم تصدير أول ${MAX_PDF_EXPORT_ITEMS} فكرة فقط من أصل ${visibleIdeas.length}.`,
+        pickText(
+          lang,
+          `لحماية جودة الطباعة سيتم تصدير أول ${MAX_PDF_EXPORT_ITEMS} فكرة فقط من أصل ${visibleIdeas.length}.`,
+          `To preserve print quality, only the first ${MAX_PDF_EXPORT_ITEMS} of ${visibleIdeas.length} ideas will be exported.`
+        ),
         'info'
       );
     }
@@ -450,7 +479,7 @@ export const IdeasDeptView: React.FC = () => {
                     : 'bg-[#0F0F13] text-[#A1A1AA] border-white/[0.08] hover:text-white'
                 }`}
               >
-                الكل
+                {pickText(lang, 'الكل', 'All')}
               </button>
               {IDEA_CATEGORIES.map((cat) => {
                 const active = categoryFilter === cat.id;
@@ -465,7 +494,7 @@ export const IdeasDeptView: React.FC = () => {
                         : 'bg-[#0F0F13] text-[#A1A1AA] border-white/[0.08] hover:text-white'
                     }`}
                   >
-                    {cat.label}
+                    {ideaCategoryLabel(cat.id, lang, cat.label)}
                   </button>
                 );
               })}
@@ -496,11 +525,11 @@ export const IdeasDeptView: React.FC = () => {
             <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-[#0F0F13] border border-white/[0.08]">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-300">
                 <Calendar className="w-3.5 h-3.5 text-[#B52A2A]" />
-                <span>تصفية حسب تاريخ الحفظ:</span>
+                <span>{pickText(lang, 'تصفية حسب تاريخ الحفظ:', 'Filter by saved date:')}</span>
               </span>
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <label className="inline-flex items-center gap-1.5 text-zinc-400">
-                  <span>من</span>
+                  <span>{pickText(lang, 'من', 'From')}</span>
                   <input
                     type="date"
                     value={fromDate}
@@ -509,7 +538,7 @@ export const IdeasDeptView: React.FC = () => {
                   />
                 </label>
                 <label className="inline-flex items-center gap-1.5 text-zinc-400">
-                  <span>إلى</span>
+                  <span>{pickText(lang, 'إلى', 'To')}</span>
                   <input
                     type="date"
                     value={toDate}
@@ -526,13 +555,17 @@ export const IdeasDeptView: React.FC = () => {
                     }}
                     className="text-xs font-semibold text-[#B52A2A] hover:underline cursor-pointer"
                   >
-                    مسح التاريخ
+                    {pickText(lang, 'مسح التاريخ', 'Clear dates')}
                   </button>
                 )}
               </div>
               {canExport && (
-                <span className="mr-auto text-[11px] text-zinc-500">
-                  الحد الأقصى للتصدير: {MAX_PDF_EXPORT_ITEMS} فكرة
+                <span className={`${isEn ? 'ml-auto' : 'mr-auto'} text-[11px] text-zinc-500`}>
+                  {pickText(
+                    lang,
+                    `الحد الأقصى للتصدير: ${MAX_PDF_EXPORT_ITEMS} فكرة`,
+                    `Export cap: ${MAX_PDF_EXPORT_ITEMS} ideas`
+                  )}
                 </span>
               )}
             </div>
@@ -543,20 +576,30 @@ export const IdeasDeptView: React.FC = () => {
         {activeTab === 'featured' && featuredLoading && !featuredLoaded ? (
           <div className="sagb-panel rounded-xl p-12 text-center">
             <Loader2 className="w-7 h-7 mx-auto mb-3 text-[#630404] animate-spin" />
-            <p className="text-sm text-[#A1A1AA]">جارٍ تحميل أبرز الأفكار...</p>
+            <p className="text-sm text-[#A1A1AA]">
+              {pickText(lang, 'جارٍ تحميل أبرز الأفكار...', 'Loading featured ideas...')}
+            </p>
           </div>
         ) : visibleIdeas.length === 0 ? (
           <div className="sagb-panel rounded-xl p-12 text-center">
             <Lightbulb className="w-8 h-8 mx-auto mb-3 text-zinc-600" />
             <p className="text-base font-bold text-white mb-1">
               {activeTab === 'featured'
-                ? 'لا توجد أفكار محفوظة ضمن أبرز الأفكار حالياً'
-                : 'لا توجد أفكار مطابقة حالياً'}
+                ? pickText(lang, 'لا توجد أفكار محفوظة ضمن أبرز الأفكار حالياً', 'No featured ideas saved yet')
+                : pickText(lang, 'لا توجد أفكار مطابقة حالياً', 'No matching ideas found')}
             </p>
             <p className="text-sm text-[#A1A1AA] mb-5">
               {activeTab === 'featured'
-                ? 'يمكن لمدير قسم الأفكار أو الأدمن حفظ الأفكار المميزة من تبويب «جميع الأفكار».'
-                : 'كن أول من يشارك فكرة جديدة أو عدّل معايير البحث والتصفية.'}
+                ? pickText(
+                    lang,
+                    'يمكن لمدير قسم الأفكار أو الأدمن حفظ الأفكار المميزة من تبويب «جميع الأفكار».',
+                    'The Ideas head or an admin can bookmark standout ideas from the All Ideas tab.'
+                  )
+                : pickText(
+                    lang,
+                    'كن أول من يشارك فكرة جديدة أو عدّل معايير البحث والتصفية.',
+                    'Be the first to share a new idea or adjust your filters.'
+                  )}
             </p>
             {activeTab === 'feed' && (
               <button
@@ -596,22 +639,23 @@ export const IdeasDeptView: React.FC = () => {
                           <span
                             className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${catMeta.bgClass} ${catMeta.borderClass} ${catMeta.textClass}`}
                           >
-                            {catMeta.label}
+                            {ideaCategoryLabel(idea.category, lang, catMeta.label)}
                           </span>
                           {isFeatured && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-bold whitespace-nowrap">
                               <Star className="w-3 h-3 fill-amber-300" />
-                              <span>فكرة بارزة</span>
+                              <span>{pickText(lang, 'فكرة بارزة', 'Featured')}</span>
                             </span>
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#A1A1AA] mt-0.5 tabular-nums">
-                          <span>{formatArabicDateTime(idea.createdAt)}</span>
+                          <span>{formatPortalDateTime(idea.createdAt, lang)}</span>
                           {isFeatured && idea.featuredAt && (
                             <>
                               <span aria-hidden="true">·</span>
                               <span className="text-amber-300/90">
-                                حُفظت في: {formatArabicDate(idea.featuredAt)}
+                                {pickText(lang, 'حُفظت في:', 'Saved on:')}{' '}
+                                {formatPortalDate(idea.featuredAt, lang)}
                               </span>
                             </>
                           )}
@@ -623,7 +667,7 @@ export const IdeasDeptView: React.FC = () => {
                       <span
                         className={`px-2.5 py-1 rounded-md border text-[11px] font-bold whitespace-nowrap ${statusMeta.borderClass} ${statusMeta.textClass}`}
                       >
-                        {statusMeta.label}
+                        {ideaStatusLabel(idea.status, lang)}
                       </span>
 
                       {isHead && (
@@ -640,12 +684,12 @@ export const IdeasDeptView: React.FC = () => {
                           {isFeatured ? (
                             <>
                               <BookmarkCheck className="w-3.5 h-3.5" />
-                              <span>إزالة من أبرز الأفكار</span>
+                              <span>{pickText(lang, 'إزالة من أبرز الأفكار', 'Remove Featured')}</span>
                             </>
                           ) : (
                             <>
                               <BookmarkPlus className="w-3.5 h-3.5" />
-                              <span>حفظ ضمن أبرز الأفكار</span>
+                              <span>{pickText(lang, 'حفظ ضمن أبرز الأفكار', 'Save to Featured')}</span>
                             </>
                           )}
                         </button>
@@ -661,14 +705,17 @@ export const IdeasDeptView: React.FC = () => {
                     </p>
                     {idea.goal && (
                       <p className="text-xs text-[#A1A1AA] pt-1">
-                        <span className="font-bold text-zinc-300">ملاحظات إضافية: </span>
+                        <span className="font-bold text-zinc-300">
+                          {pickText(lang, 'ملاحظات إضافية: ', 'Extra notes: ')}
+                        </span>
                         {idea.goal}
                       </p>
                     )}
                     {idea.feedback && (
                       <div className="mt-2 p-3 rounded-lg bg-[#0F0F13] border border-white/[0.08] text-xs text-zinc-300">
                         <span className="font-bold text-white">
-                          ملاحظات الإدارة{idea.reviewedBy ? ` (${idea.reviewedBy})` : ''}:{' '}
+                          {pickText(lang, 'ملاحظات الإدارة', 'Review notes')}
+                          {idea.reviewedBy ? ` (${idea.reviewedBy})` : ''}:{' '}
                         </span>
                         {idea.feedback}
                       </div>
@@ -698,7 +745,11 @@ export const IdeasDeptView: React.FC = () => {
                         ) : (
                           <ChevronDown className="w-3.5 h-3.5" />
                         )}
-                        <span>{reviewExpanded ? 'إخفاء مراجعة الحالة' : 'مراجعة حالة الفكرة'}</span>
+                        <span>
+                          {reviewExpanded
+                            ? pickText(lang, 'إخفاء مراجعة الحالة', 'Hide status review')
+                            : pickText(lang, 'مراجعة حالة الفكرة', 'Review idea status')}
+                        </span>
                       </button>
                       {reviewExpanded && (
                         <IdeaReviewInline
@@ -724,7 +775,11 @@ export const IdeasDeptView: React.FC = () => {
               className="sagb-btn-white sagb-btn-sheen inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer disabled:opacity-50"
             >
               {ideasLoadingMore && <Loader2 className="w-4 h-4 animate-spin text-[#630404]" />}
-              <span>{ideasLoadingMore ? 'جارٍ التحميل...' : 'تحميل المزيد من الأفكار'}</span>
+              <span>
+                {ideasLoadingMore
+                  ? pickText(lang, 'جارٍ التحميل...', 'Loading...')
+                  : pickText(lang, 'تحميل المزيد من الأفكار', 'Load More Ideas')}
+              </span>
             </button>
           </div>
         )}
@@ -741,7 +796,7 @@ export const IdeasDeptView: React.FC = () => {
           mode={activeTab === 'featured' ? 'featured' : 'all'}
           ideas={ideasForPdf}
           totalAvailable={visibleIdeas.length}
-          exportedBy={currentUser?.displayName || 'الإدارة'}
+          exportedBy={currentUser?.displayName || pickText(lang, 'الإدارة', 'Management')}
           onClose={() => setPdfOpen(false)}
         />
       )}

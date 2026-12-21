@@ -9,6 +9,7 @@ import {
   UserCog,
   X,
 } from 'lucide-react';
+import { pickText, roleLabel, useLang } from '../lib/i18n';
 import {
   adminEditMemberSchema,
   COUNTRY_DIAL_OPTIONS,
@@ -32,6 +33,8 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
   onClose,
 }) => {
   const { currentUser, loadMemberPrivateInfo, adminUpdateMemberProfile } = usePortal();
+  const lang = useLang();
+  const isEn = lang === 'en';
 
   const [displayName, setDisplayName] = useState('');
   const [title, setTitle] = useState('');
@@ -180,7 +183,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
 
   return (
     <div
-      dir="rtl"
+      dir={isEn ? 'ltr' : 'rtl'}
       role="dialog"
       aria-modal="true"
       aria-labelledby="admin-edit-member-title"
@@ -206,19 +209,27 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
               >
                 <UserCog className="w-4.5 h-4.5 text-[#8A0B0B] shrink-0" />
                 <span className="truncate">
-                  {isSelf ? 'تعديل ملفي الشخصي ومسمّاي الوظيفي' : `تعديل ملف: ${member.displayName}`}
+                  {isSelf
+                    ? pickText(lang, 'تعديل ملفي الشخصي ومسمّاي الوظيفي', 'Edit My Profile & Title')
+                    : pickText(lang, `تعديل ملف: ${member.displayName}`, `Edit Member: ${member.displayName}`)}
                 </span>
               </h2>
               <p className="text-xs text-[#A1A1AA] mt-0.5 flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>صلاحية سوبر أدمن — يُسجّل كل تعديل في سجل التدقيق</span>
+                <span>
+                  {pickText(
+                    lang,
+                    'صلاحية سوبر أدمن — يُسجّل كل تعديل في سجل التدقيق',
+                    'Admin only — every change is recorded in the audit log'
+                  )}
+                </span>
               </p>
             </div>
           </div>
           <button
             type="button"
             disabled={saving}
-            aria-label="إغلاق نافذة التعديل"
+            aria-label={pickText(lang, 'إغلاق نافذة التعديل', 'Close edit dialog')}
             onClick={onClose}
             className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer disabled:opacity-40"
           >
@@ -230,7 +241,13 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
           {loadingPrivate && (
             <div className="flex items-center gap-2 text-xs text-zinc-400 bg-[#0F0F13] border border-white/[0.08] rounded-lg px-3.5 py-2">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[#630404]" />
-              <span>جارٍ جلب بيانات التواصل الحالية من الملف الخاص...</span>
+              <span>
+                {pickText(
+                  lang,
+                  'جارٍ جلب بيانات التواصل الحالية من الملف الخاص...',
+                  'Loading current contact details...'
+                )}
+              </span>
             </div>
           )}
 
@@ -241,7 +258,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 htmlFor="admin-edit-name"
                 className="block text-xs font-bold text-zinc-200 mb-1.5"
               >
-                الاسم الكامل <span className="text-[#8A0B0B]">*</span>
+                {pickText(lang, 'الاسم الكامل', 'Full Name')} <span className="text-[#8A0B0B]">*</span>
               </label>
               <input
                 id="admin-edit-name"
@@ -249,7 +266,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 maxLength={80}
-                placeholder="مثال: قصي نادر النبراوي"
+                placeholder={pickText(lang, 'مثال: قصي نادر النبراوي', 'e.g., Qusay Nader Al-Nabrawi')}
                 className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404]"
               />
               {fieldErrors.displayName && (
@@ -263,7 +280,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 className="flex items-center gap-1.5 text-xs font-bold text-white mb-1.5"
               >
                 <Briefcase className="w-3.5 h-3.5 text-[#B52A2A]" />
-                <span>المسمى الوظيفي</span>
+                <span>{pickText(lang, 'المسمى الوظيفي', 'Job Title')}</span>
                 <span className="text-[#8A0B0B]">*</span>
               </label>
               <input
@@ -273,7 +290,11 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 maxLength={80}
-                placeholder="مثال: المدير العام / مدير قسم الأفكار"
+                placeholder={pickText(
+                  lang,
+                  'مثال: المدير العام / مدير قسم الأفكار',
+                  'e.g., Managing Director / Ideas Head'
+                )}
                 className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-[#630404]/45 text-sm text-white placeholder:text-zinc-500 focus:border-[#630404]"
               />
               {fieldErrors.title && (
@@ -290,7 +311,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 className="flex items-center gap-1.5 text-xs font-bold text-zinc-200 mb-1.5"
               >
                 <Mail className="w-3.5 h-3.5 text-zinc-400" />
-                <span>البريد الإلكتروني (في الملف الداخلي)</span>
+                <span>{pickText(lang, 'البريد الإلكتروني (في الملف الداخلي)', 'Email Address (internal record)')}</span>
               </label>
               <input
                 id="admin-edit-email"
@@ -300,7 +321,9 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 onChange={(e) => setEmail(e.target.value)}
                 maxLength={160}
                 placeholder="name@sagb.agency"
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#630404]"
+                className={`w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white ${
+                  isEn ? 'text-left' : 'text-right'
+                } font-mono placeholder:text-zinc-500 focus:border-[#630404]`}
               />
               {fieldErrors.email && (
                 <p className="text-xs text-red-400 mt-1">{fieldErrors.email}</p>
@@ -312,7 +335,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 htmlFor="admin-edit-photo"
                 className="block text-xs font-bold text-zinc-200 mb-1.5"
               >
-                رابط الصورة الشخصية (اختياري)
+                {pickText(lang, 'رابط الصورة الشخصية (اختياري)', 'Avatar URL (optional)')}
               </label>
               <input
                 id="admin-edit-photo"
@@ -322,7 +345,9 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 onChange={(e) => setPhotoURL(e.target.value)}
                 maxLength={500}
                 placeholder="https://example.com/avatar.jpg"
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#630404]"
+                className={`w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white ${
+                  isEn ? 'text-left' : 'text-right'
+                } font-mono placeholder:text-zinc-500 focus:border-[#630404]`}
               />
               {fieldErrors.photoURL && (
                 <p className="text-xs text-red-400 mt-1">{fieldErrors.photoURL}</p>
@@ -338,18 +363,18 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 className="flex items-center gap-1.5 text-xs font-bold text-zinc-200 mb-1.5"
               >
                 <Phone className="w-3.5 h-3.5 text-zinc-400" />
-                <span>رقم الهاتف</span>
+                <span>{pickText(lang, 'رقم الهاتف', 'Phone Number')}</span>
               </label>
               <div className="grid grid-cols-12 gap-2">
                 <select
-                  aria-label="رمز دولة الهاتف الأساسي"
+                  aria-label={pickText(lang, 'رمز دولة الهاتف الأساسي', 'Primary phone country code')}
                   value={phoneCountryCode}
                   onChange={(e) => setPhoneCountryCode(e.target.value)}
                   className="col-span-5 px-2 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-xs text-white focus:border-[#630404]"
                 >
                   {COUNTRY_DIAL_OPTIONS.map((c) => (
                     <option key={c.code} value={c.dialCode}>
-                      {c.labelAr}
+                      {isEn ? c.labelEn : c.labelAr}
                     </option>
                   ))}
                 </select>
@@ -360,7 +385,9 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                   value={phoneLocal}
                   onChange={(e) => setPhoneLocal(e.target.value)}
                   placeholder="50 123 4567"
-                  className="col-span-7 px-3 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#630404]"
+                  className={`col-span-7 px-3 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white ${
+                    isEn ? 'text-left' : 'text-right'
+                  } font-mono placeholder:text-zinc-500 focus:border-[#630404]`}
                 />
               </div>
               {(fieldErrors.phoneCountryCode || fieldErrors.phoneLocal) && (
@@ -376,18 +403,18 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 className="flex items-center gap-1.5 text-xs font-bold text-zinc-200 mb-1.5"
               >
                 <Phone className="w-3.5 h-3.5 text-amber-400" />
-                <span>رقم هاتف الطوارئ الاحتياطي (اختياري)</span>
+                <span>{pickText(lang, 'رقم هاتف الطوارئ الاحتياطي (اختياري)', 'Emergency Phone (optional)')}</span>
               </label>
               <div className="grid grid-cols-12 gap-2">
                 <select
-                  aria-label="رمز دولة هاتف الطوارئ"
+                  aria-label={pickText(lang, 'رمز دولة هاتف الطوارئ', 'Emergency phone country code')}
                   value={emergencyPhoneCountryCode}
                   onChange={(e) => setEmergencyPhoneCountryCode(e.target.value)}
                   className="col-span-5 px-2 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-xs text-white focus:border-[#630404]"
                 >
                   {COUNTRY_DIAL_OPTIONS.map((c) => (
                     <option key={c.code} value={c.dialCode}>
-                      {c.labelAr}
+                      {isEn ? c.labelEn : c.labelAr}
                     </option>
                   ))}
                 </select>
@@ -398,7 +425,9 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                   value={emergencyPhoneLocal}
                   onChange={(e) => setEmergencyPhoneLocal(e.target.value)}
                   placeholder="50 987 6543"
-                  className="col-span-7 px-3 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#630404]"
+                  className={`col-span-7 px-3 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white ${
+                    isEn ? 'text-left' : 'text-right'
+                  } font-mono placeholder:text-zinc-500 focus:border-[#630404]`}
                 />
               </div>
               {(fieldErrors.emergencyPhoneCountryCode || fieldErrors.emergencyPhoneLocal) && (
@@ -416,7 +445,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 htmlFor="admin-edit-role"
                 className="block text-xs font-bold text-zinc-200 mb-1.5"
               >
-                الدور في البوابة
+                {pickText(lang, 'الدور في البوابة', 'Portal Role')}
               </label>
               <select
                 id="admin-edit-role"
@@ -425,13 +454,17 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 onChange={(e) => setRole(e.target.value as UserRole)}
                 className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white focus:border-[#630404] disabled:opacity-55 disabled:cursor-not-allowed"
               >
-                <option value="member">عضو</option>
-                <option value="head">مدير قسم</option>
-                <option value="admin">أدمن / سوبر أدمن</option>
+                <option value="member">{roleLabel('member', lang)}</option>
+                <option value="head">{roleLabel('head', lang)}</option>
+                <option value="admin">{pickText(lang, 'أدمن / سوبر أدمن', 'Admin / Super Admin')}</option>
               </select>
               {isSelf && (
                 <p className="text-[11px] text-zinc-500 mt-1">
-                  تم قفل دور حسابك لحمايتك من إزالة صلاحية الأدمن عن نفسه بالخطأ.
+                  {pickText(
+                    lang,
+                    'تم قفل دور حسابك لحمايتك من إزالة صلاحية الأدمن عن نفسه بالخطأ.',
+                    'Your own role is locked to prevent accidentally removing admin access.'
+                  )}
                 </p>
               )}
             </div>
@@ -441,7 +474,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 htmlFor="admin-edit-status"
                 className="block text-xs font-bold text-zinc-200 mb-1.5"
               >
-                حالة الاعتماد
+                {pickText(lang, 'حالة الاعتماد', 'Approval Status')}
               </label>
               <select
                 id="admin-edit-status"
@@ -450,9 +483,9 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 onChange={(e) => setApprovalStatus(e.target.value as ApprovalStatus)}
                 className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white focus:border-[#630404] disabled:opacity-55 disabled:cursor-not-allowed"
               >
-                <option value="approved">معتمد</option>
-                <option value="pending">بانتظار الاعتماد</option>
-                <option value="rejected">مرفوض</option>
+                <option value="approved">{pickText(lang, 'معتمد', 'Approved')}</option>
+                <option value="pending">{pickText(lang, 'بانتظار الاعتماد', 'Pending')}</option>
+                <option value="rejected">{pickText(lang, 'مرفوض', 'Rejected')}</option>
               </select>
             </div>
           </div>
@@ -474,7 +507,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
               onClick={onClose}
               className="px-4 py-2.5 rounded-lg text-sm font-semibold text-zinc-400 hover:text-white transition-colors cursor-pointer disabled:opacity-40"
             >
-              إلغاء
+              {pickText(lang, 'إلغاء', 'Cancel')}
             </button>
             <button
               type="submit"
@@ -482,7 +515,11 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
               className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center gap-2 px-6 py-2.5 rounded-lg disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-extrabold cursor-pointer"
             >
               <Save className="w-4 h-4" />
-              <span>{saving ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}</span>
+              <span>
+                {saving
+                  ? pickText(lang, 'جارٍ الحفظ...', 'Saving...')
+                  : pickText(lang, 'حفظ التعديلات', 'Save Changes')}
+              </span>
             </button>
           </div>
         </form>

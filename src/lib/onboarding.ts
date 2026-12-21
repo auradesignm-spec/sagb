@@ -5,34 +5,59 @@ export interface CountryDialOption {
   code: string;
   dialCode: string;
   labelAr: string;
+  labelEn: string;
 }
 
 export const COUNTRY_DIAL_OPTIONS: CountryDialOption[] = [
-  { code: 'SA', dialCode: '+966', labelAr: 'السعودية (+966)' },
-  { code: 'AE', dialCode: '+971', labelAr: 'الإمارات (+971)' },
-  { code: 'JO', dialCode: '+962', labelAr: 'الأردن (+962)' },
-  { code: 'EG', dialCode: '+20', labelAr: 'مصر (+20)' },
-  { code: 'KW', dialCode: '+965', labelAr: 'الكويت (+965)' },
-  { code: 'QA', dialCode: '+974', labelAr: 'قطر (+974)' },
-  { code: 'BH', dialCode: '+973', labelAr: 'البحرين (+973)' },
-  { code: 'OM', dialCode: '+968', labelAr: 'عُمان (+968)' },
-  { code: 'IQ', dialCode: '+964', labelAr: 'العراق (+964)' },
-  { code: 'PS', dialCode: '+970', labelAr: 'فلسطين (+970)' },
-  { code: 'LB', dialCode: '+961', labelAr: 'لبنان (+961)' },
-  { code: 'MA', dialCode: '+212', labelAr: 'المغرب (+212)' },
-  { code: 'TN', dialCode: '+216', labelAr: 'تونس (+216)' },
-  { code: 'DZ', dialCode: '+213', labelAr: 'الجزائر (+213)' },
-  { code: 'TR', dialCode: '+90', labelAr: 'تركيا (+90)' },
-  { code: 'GB', dialCode: '+44', labelAr: 'المملكة المتحدة (+44)' },
-  { code: 'US', dialCode: '+1', labelAr: 'الولايات المتحدة / كندا (+1)' },
-  { code: 'DE', dialCode: '+49', labelAr: 'ألمانيا (+49)' },
-  { code: 'FR', dialCode: '+33', labelAr: 'فرنسا (+33)' },
+  { code: 'SA', dialCode: '+966', labelAr: 'السعودية (+966)', labelEn: 'Saudi Arabia (+966)' },
+  { code: 'AE', dialCode: '+971', labelAr: 'الإمارات (+971)', labelEn: 'UAE (+971)' },
+  { code: 'JO', dialCode: '+962', labelAr: 'الأردن (+962)', labelEn: 'Jordan (+962)' },
+  { code: 'EG', dialCode: '+20', labelAr: 'مصر (+20)', labelEn: 'Egypt (+20)' },
+  { code: 'KW', dialCode: '+965', labelAr: 'الكويت (+965)', labelEn: 'Kuwait (+965)' },
+  { code: 'QA', dialCode: '+974', labelAr: 'قطر (+974)', labelEn: 'Qatar (+974)' },
+  { code: 'BH', dialCode: '+973', labelAr: 'البحرين (+973)', labelEn: 'Bahrain (+973)' },
+  { code: 'OM', dialCode: '+968', labelAr: 'عُمان (+968)', labelEn: 'Oman (+968)' },
+  { code: 'IQ', dialCode: '+964', labelAr: 'العراق (+964)', labelEn: 'Iraq (+964)' },
+  { code: 'PS', dialCode: '+970', labelAr: 'فلسطين (+970)', labelEn: 'Palestine (+970)' },
+  { code: 'LB', dialCode: '+961', labelAr: 'لبنان (+961)', labelEn: 'Lebanon (+961)' },
+  { code: 'MA', dialCode: '+212', labelAr: 'المغرب (+212)', labelEn: 'Morocco (+212)' },
+  { code: 'TN', dialCode: '+216', labelAr: 'تونس (+216)', labelEn: 'Tunisia (+216)' },
+  { code: 'DZ', dialCode: '+213', labelAr: 'الجزائر (+213)', labelEn: 'Algeria (+213)' },
+  { code: 'TR', dialCode: '+90', labelAr: 'تركيا (+90)', labelEn: 'Turkey (+90)' },
+  { code: 'GB', dialCode: '+44', labelAr: 'المملكة المتحدة (+44)', labelEn: 'United Kingdom (+44)' },
+  { code: 'US', dialCode: '+1', labelAr: 'الولايات المتحدة / كندا (+1)', labelEn: 'US / Canada (+1)' },
+  { code: 'DE', dialCode: '+49', labelAr: 'ألمانيا (+49)', labelEn: 'Germany (+49)' },
+  { code: 'FR', dialCode: '+33', labelAr: 'فرنسا (+33)', labelEn: 'France (+33)' },
 ];
 
-export const DEPARTMENT_OPTIONS: { id: DepartmentSlug; labelAr: string; descAr: string }[] = [
-  { id: 'management', labelAr: 'قسم الإدارة', descAr: 'التنسيق التشغيلي والإعلانات والتدقيق' },
-  { id: 'planning', labelAr: 'قسم التخطيط', descAr: 'إدارة المهام والخطط والمواعيد' },
-  { id: 'ideas', labelAr: 'قسم الأفكار', descAr: 'طرح الأفكار الإبداعية ومراجعتها' },
+export const DEPARTMENT_OPTIONS: {
+  id: DepartmentSlug;
+  labelAr: string;
+  labelEn: string;
+  descAr: string;
+  descEn: string;
+}[] = [
+  {
+    id: 'management',
+    labelAr: 'قسم الإدارة',
+    labelEn: 'Management',
+    descAr: 'التنسيق التشغيلي والإعلانات والتدقيق',
+    descEn: 'Operations, announcements & audit log',
+  },
+  {
+    id: 'planning',
+    labelAr: 'قسم التخطيط',
+    labelEn: 'Planning',
+    descAr: 'إدارة المهام والخطط والمواعيد',
+    descEn: 'Tasks, roadmaps & deadlines',
+  },
+  {
+    id: 'ideas',
+    labelAr: 'قسم الأفكار',
+    labelEn: 'Ideas',
+    descAr: 'طرح الأفكار الإبداعية ومراجعتها',
+    descEn: 'Submit, rate & review creative ideas',
+  },
 ];
 
 const UNSAFE_MARKUP_RE = /<|>|script\s*:|javascript\s*:|on\w+\s*=/i;

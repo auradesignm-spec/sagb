@@ -23,11 +23,15 @@ import { usePortal } from '../context/PortalContext';
 import { notificationTypeLabel } from '../lib/notifications';
 import {
   canAccessDepartment,
-  formatArabicDateTime,
   isAdminUser,
-  roleLabelArabic,
 } from '../lib/rbac';
-import { pickText, useLang, type LangMode } from '../lib/i18n';
+import {
+  formatPortalDateTime,
+  pickText,
+  roleLabel,
+  useLang,
+  type LangMode,
+} from '../lib/i18n';
 import type { AppRoute, DepartmentSlug } from '../types/sagb';
 import { Avatar } from './Avatar';
 import { BrandEditModal } from './BrandEditModal';
@@ -141,8 +145,8 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
             <button
               type="button"
               onClick={() => openBrandEditor('logo')}
-              title="تغيير صورة الشعار"
-              aria-label="تغيير صورة الشعار"
+              title={pickText(lang, 'تغيير صورة الشعار', 'Change logo image')}
+              aria-label={pickText(lang, 'تغيير صورة الشعار', 'Change logo image')}
               className="relative group rounded-lg shrink-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#630404]/60"
             >
               <BrandLogo
@@ -162,8 +166,8 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
             <button
               type="button"
               onClick={() => openBrandEditor('name')}
-              title="تعديل اسم الموقع"
-              aria-label="تعديل اسم الموقع"
+              title={pickText(lang, 'تعديل اسم الموقع', 'Edit site name')}
+              aria-label={pickText(lang, 'تعديل اسم الموقع', 'Edit site name')}
               className="group inline-flex items-center gap-1.5 min-w-0 px-2 py-1 rounded-lg border border-transparent hover:border-[#630404]/40 hover:bg-white/[0.05] transition-all duration-150 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#630404]/60"
             >
               <span className="text-lg font-extrabold tracking-wide whitespace-nowrap truncate text-white">
@@ -191,7 +195,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
         )}
         <button
           type="button"
-          aria-label="إغلاق القائمة"
+          aria-label={pickText(lang, 'إغلاق القائمة', 'Close menu')}
           onClick={() => setMobileOpen(false)}
           className="lg:hidden p-1.5 text-[#A1A1AA] hover:text-white cursor-pointer shrink-0"
         >
@@ -200,7 +204,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
       </div>
 
       {/* Navigation */}
-      <nav aria-label="التنقل الرئيسي" className="flex-1 overflow-y-auto px-3 py-5 space-y-6">
+      <nav aria-label={pickText(lang, 'التنقل الرئيسي', 'Main navigation')} className="flex-1 overflow-y-auto px-3 py-5 space-y-6">
         <div className="space-y-1">
           <div className="px-3 mb-2 text-xs font-semibold text-zinc-500">
             {pickText(lang, 'عام', 'General')}
@@ -325,7 +329,12 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                   />
                   <span className={active && allowed ? 'text-white' : ''}>{item.label}</span>
                 </span>
-                {!allowed && <Lock className="relative z-10 w-3.5 h-3.5 text-zinc-500 shrink-0" aria-label="قسم مقفل" />}
+                {!allowed && (
+                  <Lock
+                    className="relative z-10 w-3.5 h-3.5 text-zinc-500 shrink-0"
+                    aria-label={pickText(lang, 'قسم مقفل', 'Locked department')}
+                  />
+                )}
               </motion.button>
             );
           })}
@@ -351,7 +360,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                   {currentUser.displayName}
                 </div>
                 <div className="text-xs text-[#A1A1AA] truncate">
-                  {roleLabelArabic(currentUser.role)} ·{' '}
+                  {roleLabel(currentUser.role, lang)} ·{' '}
                   <span className="font-mono tabular-nums text-zinc-300">{currentUser.points}</span>
                 </div>
               </div>
@@ -376,7 +385,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
   return (
     <div dir={isEn ? 'ltr' : 'rtl'} className="min-h-screen bg-[#070709] text-white flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[260px] shrink-0 sticky top-0 h-screen no-print">
+      <aside className="hidden lg:block w-[260px] shrink-0 sticky top-0 z-30 h-screen no-print">
         {renderSidebarContent()}
       </aside>
 
@@ -411,7 +420,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              aria-label="فتح القائمة"
+              aria-label={pickText(lang, 'فتح القائمة', 'Open menu')}
               onClick={() => setMobileOpen(true)}
               className="lg:hidden p-2 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.06] cursor-pointer shrink-0"
             >
@@ -429,7 +438,11 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               type="button"
               whileHover={{ scale: 1.06, y: -1 }}
               whileTap={{ scale: 0.94 }}
-              aria-label={`الإشعارات (${unreadCount} غير مقروءة)`}
+              aria-label={pickText(
+                lang,
+                `الإشعارات (${unreadCount} غير مقروءة)`,
+                `Notifications (${unreadCount} unread)`
+              )}
               onClick={() => setNotifOpen((prev) => !prev)}
               className="sagb-btn-white sagb-bell-hover relative p-2.5 rounded-xl cursor-pointer"
             >
@@ -494,9 +507,9 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                           >
                             <div className="flex items-center justify-between gap-2 text-xs text-[#A1A1AA] mb-1">
                               <span className={!n.read ? 'text-[#8A0B0B] font-semibold' : ''}>
-                                {notificationTypeLabel(n.type)}
+                                {notificationTypeLabel(n.type, lang)}
                               </span>
-                              <span className="tabular-nums">{formatArabicDateTime(n.createdAt)}</span>
+                              <span className="tabular-nums">{formatPortalDateTime(n.createdAt, lang)}</span>
                             </div>
                             <div className="text-sm font-bold text-white mb-0.5">{n.title}</div>
                             <p className="text-xs text-[#A1A1AA] leading-relaxed">{n.message}</p>
@@ -549,7 +562,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               <span>{toast.text}</span>
               <button
                 type="button"
-                aria-label="إغلاق التنبيه"
+                aria-label={pickText(lang, 'إغلاق التنبيه', 'Dismiss alert')}
                 onClick={clearToast}
                 className="text-current opacity-70 hover:opacity-100 cursor-pointer"
               >

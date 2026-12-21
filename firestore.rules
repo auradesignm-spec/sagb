@@ -37,7 +37,7 @@ service cloud.firestore {
     function isAdmin() {
       return isSignedIn() && (
         (request.auth.token.email_verified == true &&
-          request.auth.token.email in ['auradesignm@gmail.com', 'qusainab2016@gmail.com']) ||
+          request.auth.token.email in ['auradesignm@gmail.com', 'qusainab2016@gmail.com', 'qusayalnabrawi@gmail.com']) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -52,16 +52,23 @@ service cloud.firestore {
 
     function hasDeptAccess(deptId) {
       return isAdmin() || (
-        isApprovedMember() &&
-        exists(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid))
+        isApprovedMember() && (
+          exists(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid)) ||
+          deptId in get(/databases/$(database)/documents/members/$(request.auth.uid)).data.departmentIds ||
+          deptId in get(/databases/$(database)/documents/members/$(request.auth.uid)).data.headDepartmentIds
+        )
       );
     }
 
     function isDeptHead(deptId) {
       return isAdmin() || (
-        isApprovedMember() &&
-        exists(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid)).data.isHead == true
+        isApprovedMember() && (
+          (
+            exists(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid)).data.isHead == true
+          ) ||
+          deptId in get(/databases/$(database)/documents/members/$(request.auth.uid)).data.headDepartmentIds
+        )
       );
     }
 

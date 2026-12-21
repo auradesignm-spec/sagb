@@ -55,7 +55,31 @@ export function buildNotificationItems(payload: NotificationEventPayload): Notif
   }));
 }
 
-export function notificationTypeLabel(type: NotificationType): string {
+export function notificationTypeLabel(type: NotificationType, lang: 'ar' | 'en' = 'ar'): string {
+  if (lang === 'en') {
+    switch (type) {
+      case 'ON_ROLE_CHANGED':
+        return 'Role Change';
+      case 'ON_DEPARTMENT_ACCESS_GRANTED':
+        return 'Department Access';
+      case 'ON_POINTS_AWARDED':
+        return 'Points Update';
+      case 'ON_IDEA_SUBMITTED':
+        return 'New Idea';
+      case 'ON_IDEA_STATUS_UPDATED':
+        return 'Idea Update';
+      case 'ON_JOIN_REQUEST':
+        return 'Join Request';
+      case 'ON_JOIN_APPROVED':
+        return 'Account Approved';
+      case 'ON_USER_ONBOARDED':
+        return 'New Pending Signup';
+      case 'ON_CHAT_MENTION':
+        return 'Chat Mention';
+      case 'ON_CHAT_ANNOUNCEMENT':
+        return 'Announcement';
+    }
+  }
   switch (type) {
     case 'ON_ROLE_CHANGED':
       return 'تغيير صلاحية';

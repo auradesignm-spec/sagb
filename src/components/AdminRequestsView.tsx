@@ -1,14 +1,17 @@
 import React, { useState } from 'react';
 import { Check, Crown, Lock, UserCheck, X } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
+import { departmentCopy, formatPortalDateTime, pickText, useLang } from '../lib/i18n';
 import { departmentLabelArabic } from '../lib/onboarding';
-import { formatArabicDateTime, isAdminUser } from '../lib/rbac';
+import { isAdminUser } from '../lib/rbac';
 import { approveJoinRequestSchema } from '../lib/validation';
 import type { ApprovalStatus, DepartmentSlug, JoinRequest, UserRole } from '../types/sagb';
 import { Avatar } from './Avatar';
 
 const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
   const { departments, approveJoinRequest, rejectJoinRequest } = usePortal();
+  const lang = useLang();
+  const isEn = lang === 'en';
 
   const [title, setTitle] = useState(req.title);
   const [role, setRole] = useState<UserRole>('member');
@@ -101,20 +104,35 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
                   </span>
                 </>
               )}{' '}
-              · <span className="tabular-nums">{formatArabicDateTime(req.createdAt)}</span>
+              · <span className="tabular-nums">{formatPortalDateTime(req.createdAt, lang)}</span>
             </div>
             {req.requestedDepartmentId && (
               <div className="text-xs font-semibold text-amber-300 mt-1">
-                القسم المطلوب: {departmentLabelArabic(req.requestedDepartmentId)}
+                {pickText(lang, 'القسم المطلوب:', 'Requested Dept:')}{' '}
+                {departmentCopy(
+                  req.requestedDepartmentId,
+                  lang,
+                  departmentLabelArabic(req.requestedDepartmentId),
+                  ''
+                ).name}
                 {req.secondaryDepartmentId
-                  ? ` · تفضيل ثانوي: ${departmentLabelArabic(req.secondaryDepartmentId)}`
+                  ? ` · ${pickText(lang, 'تفضيل ثانوي:', 'Secondary:')} ${
+                      departmentCopy(
+                        req.secondaryDepartmentId,
+                        lang,
+                        departmentLabelArabic(req.secondaryDepartmentId),
+                        ''
+                      ).name
+                    }`
                   : ''}
               </div>
             )}
           </div>
         </div>
         <span className="text-xs font-bold text-amber-400 shrink-0">
-          {req.onboardingCompleted ? 'مكتمل التسجيل · بانتظار الاعتماد' : 'بانتظار استكمال التسجيل'}
+          {req.onboardingCompleted
+            ? pickText(lang, 'مكتمل التسجيل · بانتظار الاعتماد', 'Completed · Pending Review')
+            : pickText(lang, 'بانتظار استكمال التسجيل', 'Awaiting Onboarding')}
         </span>
       </div>
 
@@ -130,7 +148,7 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
           <div className="grid sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                الرتبة / المسمى الوظيفي
+                {pickText(lang, 'الرتبة / المسمى الوظيفي', 'Job Title')}
               </label>
               <input
                 type="text"
@@ -141,7 +159,7 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
             </div>
             <div>
               <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                الصلاحية (الدور)
+                {pickText(lang, 'الصلاحية (الدور)', 'Role / Permission')}
               </label>
               <select
                 value={role}
@@ -154,14 +172,14 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
                 }}
                 className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#630404]"
               >
-                <option value="member">عضو</option>
-                <option value="head">مدير قسم</option>
-                <option value="admin">أدمن (كامل الصلاحيات)</option>
+                <option value="member">{pickText(lang, 'عضو', 'Member')}</option>
+                <option value="head">{pickText(lang, 'مدير قسم', 'Department Head')}</option>
+                <option value="admin">{pickText(lang, 'أدمن (كامل الصلاحيات)', 'Admin (Full Access)')}</option>
               </select>
             </div>
             <div>
               <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                النقاط الابتدائية
+                {pickText(lang, 'النقاط الابتدائية', 'Starting Points')}
               </label>
               <input
                 type="number"
@@ -176,7 +194,9 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
 
           {role !== 'admin' && (
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-zinc-300">الأقسام المصرح بدخولها</div>
+              <div className="text-xs font-semibold text-zinc-300">
+                {pickText(lang, 'الأقسام المصرح بدخولها', 'Authorized Departments')}
+              </div>
               <div className="grid sm:grid-cols-3 gap-2.5">
                 {departments.map((dept) => {
                   const checked = selectedDepts.includes(dept.id);
@@ -193,9 +213,11 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
                       <button
                         type="button"
                         onClick={() => toggleDept(dept.id)}
-                        className="w-full flex items-center justify-between text-right text-sm font-bold text-white cursor-pointer"
+                        className={`w-full flex items-center justify-between ${
+                          isEn ? 'text-left' : 'text-right'
+                        } text-sm font-bold text-white cursor-pointer`}
                       >
-                        <span>{dept.name}</span>
+                        <span>{departmentCopy(dept.slug, lang, dept.name, dept.description).name}</span>
                         <span
                           className={`w-4 h-4 rounded border flex items-center justify-center ${
                             checked
@@ -217,7 +239,11 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
                           }`}
                         >
                           <Crown className="w-3 h-3" />
-                          <span>{isHead ? 'مدير هذا القسم' : 'تعيين كمدير للقسم'}</span>
+                          <span>
+                            {isHead
+                              ? pickText(lang, 'مدير هذا القسم', 'Head of this Dept')
+                              : pickText(lang, 'تعيين كمدير للقسم', 'Assign as Dept Head')}
+                          </span>
                         </button>
                       )}
                     </div>
@@ -229,13 +255,21 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
 
           <div>
             <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
-              ملاحظة ترحيبية أو سبب الرفض (اختياري)
+              {pickText(
+                lang,
+                'ملاحظة ترحيبية أو سبب الرفض (اختياري)',
+                'Welcome note or rejection reason (optional)'
+              )}
             </label>
             <input
               type="text"
               value={adminNote}
               onChange={(e) => setAdminNote(e.target.value)}
-              placeholder="تظهر للمتقدم ضمن إشعار الاعتماد أو الرفض..."
+              placeholder={pickText(
+                lang,
+                'تظهر للمتقدم ضمن إشعار الاعتماد أو الرفض...',
+                'Shown to the applicant in the approval/rejection notification...'
+              )}
               className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404]"
             />
           </div>
@@ -254,7 +288,7 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
               className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
             >
               <UserCheck className="w-4 h-4" />
-              <span>اعتماد وتفعيل الحساب</span>
+              <span>{pickText(lang, 'اعتماد وتفعيل الحساب', 'Approve & Activate')}</span>
             </button>
             <button
               type="button"
@@ -263,7 +297,7 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
               className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-white/[0.06] hover:bg-red-500/20 text-zinc-300 hover:text-red-300 text-sm font-semibold cursor-pointer transition-colors"
             >
               <X className="w-4 h-4" />
-              <span>رفض الطلب</span>
+              <span>{pickText(lang, 'رفض الطلب', 'Reject Request')}</span>
             </button>
           </div>
         </div>
@@ -288,14 +322,21 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
 export const AdminRequestsView: React.FC = () => {
   const { currentUser, joinRequests } = usePortal();
   const [tab, setTab] = useState<ApprovalStatus>('pending');
+  const lang = useLang();
 
   if (!isAdminUser(currentUser)) {
     return (
       <div className="sagb-panel rounded-xl p-12 text-center max-w-lg mx-auto my-8">
         <Lock className="w-8 h-8 mx-auto mb-3 text-zinc-500" />
-        <h2 className="text-lg font-bold text-white mb-2">صفحة مخصصة للأدمن فقط</h2>
+        <h2 className="text-lg font-bold text-white mb-2">
+          {pickText(lang, 'صفحة مخصصة للأدمن فقط', 'Admin Access Only')}
+        </h2>
         <p className="text-sm text-[#A1A1AA]">
-          لا يملك حسابك صلاحية مراجعة أو اعتماد طلبات الانضمام.
+          {pickText(
+            lang,
+            'لا يملك حسابك صلاحية مراجعة أو اعتماد طلبات الانضمام.',
+            'Your account does not have permission to review or approve join requests.'
+          )}
         </p>
       </div>
     );
@@ -308,19 +349,23 @@ export const AdminRequestsView: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h2 className="text-2xl sm:text-3xl font-extrabold text-white mb-1">
-            طلبات الانضمام
+            {pickText(lang, 'طلبات الانضمام', 'Join Requests')}
           </h2>
           <p className="text-sm text-[#A1A1AA]">
-            أي مستخدم يسجل دخوله للمرة الأولى يصل طلبه هنا فوراً لتحديد رتبته وأقسامه وصلاحياته ونقاطه.
+            {pickText(
+              lang,
+              'أي مستخدم يسجل دخوله للمرة الأولى يصل طلبه هنا فوراً لتحديد رتبته وأقسامه وصلاحياته ونقاطه.',
+              'New signups appear here so admins can assign roles, departments, permissions, and starting points.'
+            )}
           </p>
         </div>
 
         <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0F0F13] border border-white/[0.08] self-start">
           {(
             [
-              { id: 'pending', label: 'قيد الانتظار' },
-              { id: 'approved', label: 'المعتمدة' },
-              { id: 'rejected', label: 'المرفوضة' },
+              { id: 'pending', label: pickText(lang, 'قيد الانتظار', 'Pending') },
+              { id: 'approved', label: pickText(lang, 'المعتمدة', 'Approved') },
+              { id: 'rejected', label: pickText(lang, 'المرفوضة', 'Rejected') },
             ] as const
           ).map((item) => {
             const count = joinRequests.filter((r) => r.status === item.id).length;
@@ -346,11 +391,15 @@ export const AdminRequestsView: React.FC = () => {
         <div className="sagb-panel rounded-xl p-12 text-center">
           <p className="text-base font-bold text-white mb-1">
             {tab === 'pending'
-              ? 'لا توجد طلبات انضمام جديدة حالياً'
-              : 'لا توجد سجلات ضمن هذه الحالة'}
+              ? pickText(lang, 'لا توجد طلبات انضمام جديدة حالياً', 'No pending join requests')
+              : pickText(lang, 'لا توجد سجلات ضمن هذه الحالة', 'No records in this status')}
           </p>
           <p className="text-sm text-[#A1A1AA]">
-            ستظهر هنا طلبات الأعضاء الجدد تلقائياً فور تسجيل دخولهم عبر البوابة.
+            {pickText(
+              lang,
+              'ستظهر هنا طلبات الأعضاء الجدد تلقائياً فور تسجيل دخولهم عبر البوابة.',
+              'New member requests will appear here automatically after they sign up.'
+            )}
           </p>
         </div>
       ) : (

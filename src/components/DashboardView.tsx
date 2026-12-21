@@ -1,30 +1,33 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import {
-  ArrowLeft,
   Building2,
   CalendarClock,
   Lightbulb,
-  Lock,
   Plus,
   Shield,
   Trophy,
   UserPlus,
 } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
-import { pickText, useLang } from '../lib/i18n';
+import {
+  formatPortalDate,
+  pickText,
+  pointsCategoryLabel,
+  roleLabel,
+  tierLabel,
+  useLang,
+} from '../lib/i18n';
 import {
   calculateTier,
   canAccessDepartment,
   formatApprovedIdeasCount,
-  formatArabicDate,
-  formatMembersCount,
   isAdminUser,
   isDepartmentHead,
-  roleLabelArabic,
 } from '../lib/rbac';
 import type { AppRoute, DepartmentSlug } from '../types/sagb';
 import { Avatar } from './Avatar';
+import { DepartmentCard } from './DepartmentCard';
 
 const DEPT_ICONS: Record<DepartmentSlug, React.FC<{ className?: string }>> = {
   management: Building2,
@@ -95,7 +98,7 @@ export const DashboardView: React.FC = () => {
     {
       label: pickText(lang, 'نقاطي ورتبتي', 'My Points & Tier'),
       value: currentUser.points,
-      hint: myTier.label,
+      hint: tierLabel(myTier.id, lang, myTier.label),
       hintClass: myTier.colorClass,
       accent: false,
     },
@@ -113,7 +116,7 @@ export const DashboardView: React.FC = () => {
         <div>
           <p className="text-sm text-[var(--text)] opacity-70 mb-1">
             {pickText(lang, 'مرحباً', 'Welcome')} {currentUser.displayName} ·{' '}
-            {roleLabelArabic(currentUser.role)}
+            {roleLabel(currentUser.role, lang)}
           </p>
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--text)]">
             {pickText(lang, 'ملخص قيادة وكالة ساجب', 'SAGB Leadership Overview')}
@@ -147,14 +150,16 @@ export const DashboardView: React.FC = () => {
             </div>
             <div>
               <h3 className="text-sm font-extrabold text-[var(--text)]">
-                لديك{' '}
-                {pendingRequestsCount === 1
-                  ? 'طلب انضمام واحد'
-                  : `${pendingRequestsCount} طلبات انضمام`}{' '}
-                بانتظار المراجعة
+                {isEn
+                  ? `You have ${pendingRequestsCount} pending join request${pendingRequestsCount === 1 ? '' : 's'}`
+                  : `لديك ${pendingRequestsCount === 1 ? 'طلب انضمام واحد' : `${pendingRequestsCount} طلبات انضمام`} بانتظار المراجعة`}
               </h3>
               <p className="text-xs text-[var(--text)] opacity-75 mt-0.5">
-                حدّد الرتبة والأقسام المصرح بها والنقاط الابتدائية لتفعيل حساب العضو الجديد.
+                {pickText(
+                  lang,
+                  'حدّد الرتبة والأقسام المصرح بها والنقاط الابتدائية لتفعيل حساب العضو الجديد.',
+                  'Assign role, authorized departments, and starting points to activate new members.'
+                )}
               </p>
             </div>
           </div>
@@ -165,7 +170,7 @@ export const DashboardView: React.FC = () => {
             onClick={() => setActiveRoute('admin-requests')}
             className="sagb-btn-red sagb-btn-sheen px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap self-start sm:self-auto"
           >
-            مراجعة الطلبات
+            {pickText(lang, 'مراجعة الطلبات', 'Review Requests')}
           </motion.button>
         </motion.section>
       )}
@@ -231,63 +236,19 @@ export const DashboardView: React.FC = () => {
               .join(isEn ? ', ' : '، ');
 
             return (
-              <motion.button
+              <DepartmentCard
                 key={dept.id}
-                type="button"
-                custom={idx + 2}
-                variants={cardVariants}
-                initial="hidden"
-                animate="show"
-                whileTap={allowed ? { scale: 0.98 } : undefined}
-                disabled={!allowed}
-                onClick={() => allowed && setActiveRoute(`dept-${dept.slug}` as AppRoute)}
-                className={`group ${isEn ? 'text-left' : 'text-right'} sagb-panel rounded-xl p-6 flex flex-col justify-between min-h-[190px] ${
-                  allowed ? 'sagb-panel-hover cursor-pointer' : 'opacity-50 cursor-not-allowed'
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-4">
-                    <div
-                      className={`w-11 h-11 rounded-xl flex items-center justify-center transition-transform duration-200 ${
-                        allowed
-                          ? 'bg-[#630404] text-white shadow-lg shadow-[#630404]/30 group-hover:scale-110 group-hover:-rotate-3'
-                          : 'border border-[var(--border)] text-[var(--text)] opacity-60'
-                      }`}
-                    >
-                      <Icon className="w-5 h-5" />
-                    </div>
-                    {allowed ? (
-                      <div className="flex items-center gap-2">
-                        {isDeptHead && (
-                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-[#630404]/15 text-[#630404] border border-[#630404]/35">
-                            {isAdmin
-                              ? pickText(lang, 'أدمن', 'Admin')
-                              : pickText(lang, 'صلاحية كاملة', 'Full Access')}
-                          </span>
-                        )}
-                        <ArrowLeft className="w-4 h-4 text-[#630404] sagb-dir-arrow transition-transform duration-200 group-hover:-translate-x-1.5" />
-                      </div>
-                    ) : (
-                      <Lock className="w-4 h-4 text-[var(--text)] opacity-50" />
-                    )}
-                  </div>
-                  <h4 className="text-lg font-extrabold text-[var(--text)] mb-1.5">{dept.name}</h4>
-                  <p className="text-sm text-[var(--text)] opacity-75 leading-relaxed">
-                    {dept.description}
-                  </p>
-                </div>
-                <div className="pt-4 mt-4 border-t border-[var(--border-subtle)] flex flex-wrap items-center gap-2 text-xs text-[var(--text)] opacity-65">
-                  <span className="tabular-nums">
-                    {isEn ? `${deptMembersCount} members` : formatMembersCount(deptMembersCount)}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="truncate">
-                    {headNames
-                      ? `${pickText(lang, 'المدير:', 'Head:')} ${headNames}`
-                      : pickText(lang, 'دون مدير معين', 'No head assigned')}
-                  </span>
-                </div>
-              </motion.button>
+                dept={dept}
+                index={idx}
+                icon={Icon}
+                allowed={allowed}
+                isDeptHead={isDeptHead}
+                isAdmin={isAdmin}
+                deptMembersCount={deptMembersCount}
+                headNames={headNames}
+                lang={lang}
+                onSelect={() => allowed && setActiveRoute(`dept-${dept.slug}` as AppRoute)}
+              />
             );
           })}
         </div>
@@ -329,11 +290,12 @@ export const DashboardView: React.FC = () => {
                       {isAudit ? entry.summary : `${entry.targetUserName} — ${entry.reason}`}
                     </div>
                     <div className="text-xs text-[var(--text)] opacity-65 mt-0.5">
-                      بواسطة {entry.actorName} · {isAudit ? entry.targetName : entry.category}
+                      {pickText(lang, 'بواسطة', 'By')} {entry.actorName} ·{' '}
+                      {isAudit ? entry.targetName : pointsCategoryLabel(entry.category, lang)}
                     </div>
                   </div>
                   <span className="text-xs text-[var(--text)] opacity-60 whitespace-nowrap shrink-0 tabular-nums">
-                    {formatArabicDate(entry.createdAt)}
+                    {formatPortalDate(entry.createdAt, lang)}
                   </span>
                 </div>
               );
@@ -341,8 +303,16 @@ export const DashboardView: React.FC = () => {
             {(isAdmin ? auditLogs : pointsLedger).length === 0 && (
               <div className="py-8 text-center text-sm text-[var(--text)] opacity-65">
                 {isAdmin
-                  ? 'ستظهر هنا آخر الإجراءات الإدارية وسجل التدقيق تلقائياً.'
-                  : 'ستظهر هنا حركة النقاط والإنجازات الخاصة بك.'}
+                  ? pickText(
+                      lang,
+                      'ستظهر هنا آخر الإجراءات الإدارية وسجل التدقيق تلقائياً.',
+                      'Recent admin actions and audit logs will appear here automatically.'
+                    )
+                  : pickText(
+                      lang,
+                      'ستظهر هنا حركة النقاط والإنجازات الخاصة بك.',
+                      'Your points activity and achievements will appear here.'
+                    )}
               </div>
             )}
           </div>

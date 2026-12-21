@@ -3,11 +3,17 @@ import { Award, Minus, Plus, Trophy } from 'lucide-react';
 import { POINTS_CATEGORIES } from '../config/ideaFormFields';
 import { usePortal } from '../context/PortalContext';
 import {
+  formatPortalDateTime,
+  pickText,
+  pointsCategoryLabel,
+  roleLabel,
+  tierLabel,
+  useLang,
+} from '../lib/i18n';
+import {
   calculateTier,
   canAwardPoints,
-  formatArabicDateTime,
   formatMembersCount,
-  roleLabelArabic,
 } from '../lib/rbac';
 import { awardPointsSchema } from '../lib/validation';
 import { Avatar } from './Avatar';
@@ -15,6 +21,8 @@ import { Avatar } from './Avatar';
 export const PointsLeaderboardView: React.FC = () => {
   const { currentUser, members, pointsLedger, awardPoints } = usePortal();
   const isAdmin = canAwardPoints(currentUser);
+  const lang = useLang();
+  const isEn = lang === 'en';
 
   const [targetUserId, setTargetUserId] = useState(members[0]?.uid || '');
   const [mode, setMode] = useState<'add' | 'deduct'>('add');
@@ -61,10 +69,14 @@ export const PointsLeaderboardView: React.FC = () => {
     <div className="space-y-6">
       <div>
         <h2 className="text-2xl sm:text-3xl font-extrabold text-white mb-1">
-          نظام النقاط ولوحة الصدارة
+          {pickText(lang, 'نظام النقاط ولوحة الصدارة', 'Points & Leaderboard')}
         </h2>
         <p className="text-sm text-[#A1A1AA]">
-          ترتيب أعضاء وكالة ساجب وسجل النقاط الرسمي غير القابل للتعديل. منح أو خصم النقاط مخصص للأدمن فقط.
+          {pickText(
+            lang,
+            'ترتيب أعضاء وكالة ساجب وسجل النقاط الرسمي غير القابل للتعديل. منح أو خصم النقاط مخصص للأدمن فقط.',
+            'Member rankings and the immutable official points ledger. Only admins can award or deduct points.'
+          )}
         </p>
       </div>
 
@@ -74,18 +86,26 @@ export const PointsLeaderboardView: React.FC = () => {
           <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between">
             <h3 className="text-base font-bold text-white flex items-center gap-2">
               <Trophy className="w-4 h-4 text-[#8A0B0B]" />
-              <span>الترتيب العام</span>
+              <span>{pickText(lang, 'الترتيب العام', 'Overall Ranking')}</span>
             </h3>
-            <span className="text-xs text-[#A1A1AA] tabular-nums">{formatMembersCount(leaderboard.length)}</span>
+            <span className="text-xs text-[#A1A1AA] tabular-nums">
+              {isEn ? `${leaderboard.length} members` : formatMembersCount(leaderboard.length)}
+            </span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-white/[0.06] text-xs text-zinc-400">
-                  <th className="py-3 px-5 text-right font-semibold">#</th>
-                  <th className="py-3 px-4 text-right font-semibold">العضو</th>
-                  <th className="py-3 px-4 text-right font-semibold hidden sm:table-cell">الرتبة</th>
-                  <th className="py-3 px-5 text-left font-semibold">النقاط</th>
+                  <th className={`py-3 px-5 font-semibold ${isEn ? 'text-left' : 'text-right'}`}>#</th>
+                  <th className={`py-3 px-4 font-semibold ${isEn ? 'text-left' : 'text-right'}`}>
+                    {pickText(lang, 'العضو', 'Member')}
+                  </th>
+                  <th className={`py-3 px-4 font-semibold hidden sm:table-cell ${isEn ? 'text-left' : 'text-right'}`}>
+                    {pickText(lang, 'الرتبة', 'Tier')}
+                  </th>
+                  <th className={`py-3 px-5 font-semibold ${isEn ? 'text-right' : 'text-left'}`}>
+                    {pickText(lang, 'النقاط', 'Points')}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.06]">
@@ -105,15 +125,15 @@ export const PointsLeaderboardView: React.FC = () => {
                           <div className="min-w-0">
                             <div className="font-bold text-white truncate">{member.displayName}</div>
                             <div className="text-xs text-[#A1A1AA] truncate">
-                              {member.title} · {roleLabelArabic(member.role)}
+                              {member.title} · {roleLabel(member.role, lang)}
                             </div>
                           </div>
                         </div>
                       </td>
                       <td className={`py-3.5 px-4 text-xs font-semibold hidden sm:table-cell ${tier.colorClass}`}>
-                        {tier.label}
+                        {tierLabel(tier.id, lang, tier.label)}
                       </td>
-                      <td className="py-3.5 px-5 text-left font-mono font-bold text-white tabular-nums">
+                      <td className={`py-3.5 px-5 font-mono font-bold text-white tabular-nums ${isEn ? 'text-right' : 'text-left'}`}>
                         {member.points}
                       </td>
                     </tr>
@@ -129,7 +149,7 @@ export const PointsLeaderboardView: React.FC = () => {
           <section className="lg:col-span-5 sagb-panel rounded-xl p-6">
             <h3 className="text-base font-bold text-white mb-4 flex items-center gap-2">
               <Award className="w-4 h-4 text-[#8A0B0B]" />
-              <span>تعديل رصيد النقاط</span>
+              <span>{pickText(lang, 'تعديل رصيد النقاط', 'Adjust Points')}</span>
             </h3>
 
             <form onSubmit={handleAwardSubmit} className="space-y-4">
@@ -144,7 +164,7 @@ export const PointsLeaderboardView: React.FC = () => {
                   }`}
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>منح نقاط</span>
+                  <span>{pickText(lang, 'منح نقاط', 'Award Points')}</span>
                 </button>
                 <button
                   type="button"
@@ -156,13 +176,13 @@ export const PointsLeaderboardView: React.FC = () => {
                   }`}
                 >
                   <Minus className="w-3.5 h-3.5" />
-                  <span>خصم نقاط</span>
+                  <span>{pickText(lang, 'خصم نقاط', 'Deduct Points')}</span>
                 </button>
               </div>
 
               <div>
                 <label htmlFor="pts-member" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  العضو المستهدف
+                  {pickText(lang, 'العضو المستهدف', 'Target Member')}
                 </label>
                 <select
                   id="pts-member"
@@ -172,7 +192,7 @@ export const PointsLeaderboardView: React.FC = () => {
                 >
                   {members.map((m) => (
                     <option key={m.uid} value={m.uid}>
-                      {m.displayName} ({m.points} نقطة)
+                      {m.displayName} ({m.points} {pickText(lang, 'نقطة', 'pts')})
                     </option>
                   ))}
                 </select>
@@ -181,7 +201,7 @@ export const PointsLeaderboardView: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="pts-amount" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                    عدد النقاط
+                    {pickText(lang, 'عدد النقاط', 'Points Amount')}
                   </label>
                   <input
                     id="pts-amount"
@@ -195,7 +215,7 @@ export const PointsLeaderboardView: React.FC = () => {
                 </div>
                 <div>
                   <label htmlFor="pts-cat" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                    التصنيف
+                    {pickText(lang, 'التصنيف', 'Category')}
                   </label>
                   <select
                     id="pts-cat"
@@ -205,7 +225,7 @@ export const PointsLeaderboardView: React.FC = () => {
                   >
                     {POINTS_CATEGORIES.map((c) => (
                       <option key={c} value={c}>
-                        {c}
+                        {pointsCategoryLabel(c, lang)}
                       </option>
                     ))}
                   </select>
@@ -214,14 +234,18 @@ export const PointsLeaderboardView: React.FC = () => {
 
               <div>
                 <label htmlFor="pts-reason" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  السبب والملاحظة (إلزامي)
+                  {pickText(lang, 'السبب والملاحظة (إلزامي)', 'Reason / Note (Required)')}
                 </label>
                 <textarea
                   id="pts-reason"
                   rows={3}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
-                  placeholder="اكتب السبب الواضح الذي سيظهر في سجل العضو..."
+                  placeholder={pickText(
+                    lang,
+                    'اكتب السبب الواضح الذي سيظهر في سجل العضو...',
+                    'Write a clear reason shown in the member log...'
+                  )}
                   className="w-full px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404] resize-none"
                 />
               </div>
@@ -238,10 +262,10 @@ export const PointsLeaderboardView: React.FC = () => {
                 className="sagb-btn-red sagb-btn-sheen sagb-cta-glow w-full py-2.5 px-5 rounded-lg disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-sm cursor-pointer"
               >
                 {submitting
-                  ? 'جارٍ اعتماد الحركة...'
+                  ? pickText(lang, 'جارٍ اعتماد الحركة...', 'Submitting...')
                   : mode === 'add'
-                  ? 'اعتماد ومنح النقاط'
-                  : 'اعتماد وخصم النقاط'}
+                  ? pickText(lang, 'اعتماد ومنح النقاط', 'Confirm & Award Points')
+                  : pickText(lang, 'اعتماد وخصم النقاط', 'Confirm & Deduct Points')}
               </button>
             </form>
           </section>
@@ -251,12 +275,18 @@ export const PointsLeaderboardView: React.FC = () => {
       {/* Immutable Ledger */}
       <section className="sagb-panel rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between">
-          <h3 className="text-base font-bold text-white">السجل الرسمي للنقاط</h3>
-          <span className="text-xs text-[#A1A1AA]">غير قابل للتعديل أو الحذف</span>
+          <h3 className="text-base font-bold text-white">
+            {pickText(lang, 'السجل الرسمي للنقاط', 'Official Points Ledger')}
+          </h3>
+          <span className="text-xs text-[#A1A1AA]">
+            {pickText(lang, 'غير قابل للتعديل أو الحذف', 'Immutable record')}
+          </span>
         </div>
         <div className="divide-y divide-white/[0.06]">
           {pointsLedger.length === 0 ? (
-            <div className="p-8 text-center text-sm text-[#A1A1AA]">لا توجد حركات نقاط مسجلة حتى الآن.</div>
+            <div className="p-8 text-center text-sm text-[#A1A1AA]">
+              {pickText(lang, 'لا توجد حركات نقاط مسجلة حتى الآن.', 'No points entries yet.')}
+            </div>
           ) : (
             pointsLedger.map((entry) => (
               <div
@@ -268,8 +298,9 @@ export const PointsLeaderboardView: React.FC = () => {
                     {entry.targetUserName} — <span className="font-normal text-zinc-300">{entry.reason}</span>
                   </div>
                   <div className="text-xs text-[#A1A1AA] mt-0.5">
-                    {entry.category} · بواسطة {entry.actorName} ·{' '}
-                    <span className="tabular-nums">{formatArabicDateTime(entry.createdAt)}</span>
+                    {pointsCategoryLabel(entry.category, lang)} · {pickText(lang, 'بواسطة', 'By')}{' '}
+                    {entry.actorName} ·{' '}
+                    <span className="tabular-nums">{formatPortalDateTime(entry.createdAt, lang)}</span>
                   </div>
                 </div>
                 <span

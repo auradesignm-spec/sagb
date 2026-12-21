@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { Moon, Sun } from 'lucide-react';
 import { applyTheme, nextThemeMode, readStoredTheme, type ThemeMode } from '../lib/theme';
+import { pickText, useLang } from '../lib/i18n';
 
 interface ThemeToggleProps {
   variant?: 'sidebar' | 'compact';
@@ -14,6 +15,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
   variant = 'sidebar',
   className = '',
 }) => {
+  const lang = useLang();
   const [mode, setMode] = useState<ThemeMode>(() => {
     if (typeof document !== 'undefined' && document.documentElement.classList.contains('light')) {
       return 'light';
@@ -59,40 +61,52 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
         dir="ltr"
         role="switch"
         aria-checked={isLight}
-        aria-label={isLight ? 'التبديل إلى الوضع الليلي' : 'التبديل إلى الوضع النهاري'}
-        title={isLight ? 'الوضع النهاري — اضغط لليلي' : 'الوضع الليلي — اضغط للنهاري'}
-        onClick={handleToggle}
-        className={`relative inline-flex items-center w-14 h-8 p-1 rounded-full border-2 transition-colors duration-200 cursor-pointer shrink-0 select-none focus:outline-none focus-visible:outline-none focus-visible:border-[#630404] ${
+        aria-label={
           isLight
-            ? 'justify-end bg-[#FFFFFF] border-[#0A0A0A]'
-            : 'justify-start bg-[#000000] border-white'
+            ? pickText(lang, 'التبديل إلى الوضع الليلي', 'Switch to Dark Mode')
+            : pickText(lang, 'التبديل إلى الوضع النهاري', 'Switch to Light Mode')
+        }
+        title={
+          isLight
+            ? pickText(lang, 'الوضع النهاري — اضغط لليلي', 'Light Mode — Click for Dark')
+            : pickText(lang, 'الوضع الليلي — اضغط للنهاري', 'Dark Mode — Click for Light')
+        }
+        onClick={handleToggle}
+        className={`relative inline-flex items-center w-[60px] h-9 p-[3px] rounded-full transition-colors duration-200 cursor-pointer shrink-0 select-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[#6E0C12] ${
+          isLight ? 'sagb-ios-track-light' : 'sagb-ios-track-dark'
         } ${className}`}
       >
-        <span
-          className="absolute inset-0 flex items-center justify-between px-2 pointer-events-none"
-          aria-hidden="true"
-        >
-          <Moon
-            className={`w-3.5 h-3.5 transition-opacity duration-150 ${
-              isLight ? 'opacity-100 text-[#0A0A0A]' : 'opacity-0'
-            }`}
-          />
-          <Sun
-            className={`w-3.5 h-3.5 transition-opacity duration-150 ${
-              isLight ? 'opacity-0' : 'opacity-100 text-white'
-            }`}
-          />
-        </span>
         <motion.span
-          layout
-          transition={{ type: 'spring', stiffness: 520, damping: 32 }}
-          className="relative z-10 w-5 h-5 rounded-full bg-[#630404] text-white shadow-md flex items-center justify-center"
+          initial={false}
+          animate={{ x: isLight ? 24 : 0 }}
+          transition={{ type: 'spring', stiffness: 520, damping: 34 }}
+          className="sagb-ios-thumb relative z-10 w-7 h-7 rounded-full flex items-center justify-center"
         >
-          {isLight ? (
-            <Sun className="w-3 h-3 text-white" />
-          ) : (
-            <Moon className="w-3 h-3 text-white" />
-          )}
+          <AnimatePresence mode="wait" initial={false}>
+            {isLight ? (
+              <motion.span
+                key="sun"
+                initial={{ opacity: 0, rotate: -45, scale: 0.7 }}
+                animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                exit={{ opacity: 0, rotate: 45, scale: 0.7 }}
+                transition={{ duration: 0.16 }}
+                className="flex items-center justify-center"
+              >
+                <Sun className="w-3.5 h-3.5 text-[#5A0A0E]" style={{ color: '#5a0a0e' }} />
+              </motion.span>
+            ) : (
+              <motion.span
+                key="moon"
+                initial={{ opacity: 0, rotate: 45, scale: 0.7 }}
+                animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                exit={{ opacity: 0, rotate: -45, scale: 0.7 }}
+                transition={{ duration: 0.16 }}
+                className="flex items-center justify-center"
+              >
+                <Moon className="w-3.5 h-3.5 text-[#0A0A0D]" style={{ color: '#0a0a0d' }} />
+              </motion.span>
+            )}
+          </AnimatePresence>
         </motion.span>
       </button>
     );
@@ -103,37 +117,46 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
       type="button"
       role="switch"
       aria-checked={isLight}
-      aria-label={isLight ? 'التبديل إلى الوضع الليلي' : 'التبديل إلى الوضع النهاري'}
-      onClick={handleToggle}
-      className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border transition-colors duration-200 cursor-pointer select-none focus:outline-none focus-visible:outline-none focus-visible:border-[#630404] ${
+      aria-label={
         isLight
-          ? 'bg-[#FFFFFF] border-[#0A0A0A]/20 hover:border-[#630404] text-[#0A0A0A]'
-          : 'bg-[#000000] border-white/20 hover:border-[#630404] text-white'
-      } ${className}`}
+          ? pickText(lang, 'التبديل إلى الوضع الليلي', 'Switch to Dark Mode')
+          : pickText(lang, 'التبديل إلى الوضع النهاري', 'Switch to Light Mode')
+      }
+      onClick={handleToggle}
+      className={`sagb-ctrl-row w-full min-h-[44px] flex items-center justify-between gap-2.5 px-3 py-1.5 rounded-xl cursor-pointer select-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[#6E0C12] ${className}`}
     >
-      <span className="flex items-center gap-2.5 text-sm font-bold whitespace-nowrap">
+      <span className="flex items-center gap-2 text-[13px] font-bold whitespace-nowrap">
         {isLight ? (
-          <Sun className="w-4 h-4 text-[#630404] shrink-0" />
+          <Sun className="w-4 h-4 text-[#6E0C12] shrink-0" />
         ) : (
-          <Moon className="w-4 h-4 text-[#8A0B0B] shrink-0" />
+          <Moon className="w-4 h-4 text-[#A1A1AA] shrink-0" />
         )}
-        <span>{isLight ? 'الوضع النهاري' : 'الوضع الليلي'}</span>
+        <span>
+          {isLight
+            ? pickText(lang, 'الوضع النهاري', 'Light Mode')
+            : pickText(lang, 'الوضع الليلي', 'Dark Mode')}
+        </span>
       </span>
 
       <span
         dir="ltr"
         aria-hidden="true"
-        className={`relative inline-flex items-center w-12 h-7 p-0.5 rounded-full border-2 transition-colors duration-200 shrink-0 ${
-          isLight
-            ? 'justify-end bg-[#630404] border-[#630404]'
-            : 'justify-start bg-[#000000] border-white/80'
+        className={`relative inline-flex items-center w-[48px] h-[28px] p-[3px] rounded-full transition-colors duration-200 shrink-0 ${
+          isLight ? 'sagb-ios-track-light' : 'sagb-ios-track-dark'
         }`}
       >
         <motion.span
-          layout
-          transition={{ type: 'spring', stiffness: 560, damping: 34 }}
-          className="w-5 h-5 rounded-full shadow-sm theme-keep-white bg-[#FFFFFF]"
-        />
+          initial={false}
+          animate={{ x: isLight ? 20 : 0 }}
+          transition={{ type: 'spring', stiffness: 540, damping: 34 }}
+          className="sagb-ios-thumb w-5 h-5 rounded-full flex items-center justify-center"
+        >
+          {isLight ? (
+            <Sun className="w-3 h-3" style={{ color: '#5a0a0e' }} />
+          ) : (
+            <Moon className="w-3 h-3" style={{ color: '#0a0a0d' }} />
+          )}
+        </motion.span>
       </span>
     </button>
   );

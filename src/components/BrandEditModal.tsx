@@ -9,6 +9,7 @@ import {
   siteBrandingSchema,
   validateLogoBuffer,
 } from '../lib/branding';
+import { pickText, useLang } from '../lib/i18n';
 import { BrandLogo } from './BrandLogo';
 
 interface BrandEditModalProps {
@@ -51,6 +52,8 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
     showToast,
   } = usePortal();
 
+  const lang = useLang();
+  const isEn = lang === 'en';
   const isAdminSession = currentUser?.role === 'admin';
 
   const [siteName, setSiteName] = useState(branding.siteName);
@@ -282,10 +285,10 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
     <AnimatePresence>
       {open && (
         <div
-          dir="rtl"
+          dir={isEn ? 'ltr' : 'rtl'}
           role="dialog"
           aria-modal="true"
-          aria-label="تعديل الشعار وعنوان الصفحة"
+          aria-label={pickText(lang, 'تعديل الشعار وعنوان الصفحة', 'Edit Logo & Page Title')}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
         >
           <motion.div
@@ -313,16 +316,22 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-base font-extrabold text-[var(--text)] leading-tight">
-                    {context === 'auth' ? 'تعديل شعار وعنوان صفحة الدخول' : 'تعديل هوية الموقع'}
+                    {context === 'auth'
+                      ? pickText(lang, 'تعديل شعار وعنوان صفحة الدخول', 'Edit Login Logo & Title')
+                      : pickText(lang, 'تعديل هوية الموقع', 'Edit Site Branding')}
                   </h2>
                   <p className="text-xs text-[var(--text)] opacity-70 truncate">
-                    صلاحية سوبر أدمن فقط — يتحدّث الاسم والشعار في كامل البوابة
+                    {pickText(
+                      lang,
+                      'صلاحية سوبر أدمن فقط — يتحدّث الاسم والشعار في كامل البوابة',
+                      'Admin only — updates logo & name across the portal'
+                    )}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                aria-label="إغلاق"
+                aria-label={pickText(lang, 'إغلاق', 'Close')}
                 disabled={saving || uploading}
                 onClick={onClose}
                 className="p-2 rounded-xl text-[var(--text)] opacity-70 hover:opacity-100 hover:bg-[var(--hover-bg)] transition-all cursor-pointer disabled:opacity-40"
@@ -359,10 +368,10 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     type="button"
                     onClick={handleResetDefault}
                     className="sagb-btn-white inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer shrink-0"
-                    title="استعادة الشعار النصي الافتراضي"
+                    title={pickText(lang, 'استعادة الشعار النصي الافتراضي', 'Restore default monogram')}
                   >
                     <RotateCcw className="w-3.5 h-3.5 text-[#630404]" />
-                    <span>افتراضي</span>
+                    <span>{pickText(lang, 'افتراضي', 'Default')}</span>
                   </button>
                 )}
               </motion.div>
@@ -374,7 +383,8 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     htmlFor="brand-site-name"
                     className="block text-xs font-bold text-[var(--text)]"
                   >
-                    اسم العلامة / الموقع <span className="text-[#630404]">*</span>
+                    {pickText(lang, 'اسم العلامة / الموقع', 'Brand / Site Name')}{' '}
+                    <span className="text-[#630404]">*</span>
                   </label>
                   <input
                     id="brand-site-name"
@@ -389,7 +399,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                         setLogoMark(deriveLogoMark(next));
                       }
                     }}
-                    placeholder="مثال: ساجب"
+                    placeholder={pickText(lang, 'مثال: ساجب', 'e.g., SAGB')}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] focus:border-[#630404] focus:outline-none text-sm font-semibold transition-colors"
                   />
                 </div>
@@ -398,7 +408,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     htmlFor="brand-logo-mark"
                     className="block text-xs font-bold text-[var(--text)]"
                   >
-                    حرف الشعار
+                    {pickText(lang, 'حرف الشعار', 'Monogram')}
                   </label>
                   <input
                     id="brand-logo-mark"
@@ -416,7 +426,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
               <div className="space-y-3 pt-1 border-t border-[var(--border-subtle)]">
                 <div className="flex items-center justify-between gap-2 pt-2">
                   <span className="text-xs font-extrabold text-[var(--text)]">
-                    نصوص صفحة تسجيل الدخول
+                    {pickText(lang, 'نصوص صفحة تسجيل الدخول', 'Login Page Copy')}
                   </span>
                   <button
                     type="button"
@@ -424,7 +434,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     className="inline-flex items-center gap-1 text-[11px] font-bold text-[#630404] hover:underline cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    <span>استعادة النصوص الافتراضية</span>
+                    <span>{pickText(lang, 'استعادة النصوص الافتراضية', 'Reset default copy')}</span>
                   </button>
                 </div>
 
@@ -433,7 +443,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     htmlFor="brand-auth-title"
                     className="block text-xs font-bold text-[var(--text)]"
                   >
-                    عنوان نموذج الدخول
+                    {pickText(lang, 'عنوان نموذج الدخول', 'Sign-in Form Heading')}
                   </label>
                   <input
                     id="brand-auth-title"
@@ -452,7 +462,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     htmlFor="brand-auth-subtitle"
                     className="block text-xs font-bold text-[var(--text)]"
                   >
-                    الوصف الفرعي أسفل العنوان
+                    {pickText(lang, 'الوصف الفرعي أسفل العنوان', 'Subtitle')}
                   </label>
                   <input
                     id="brand-auth-subtitle"
@@ -470,7 +480,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     htmlFor="brand-hero-title"
                     className="block text-xs font-bold text-[var(--text)]"
                   >
-                    العنوان الرئيسي للواجهة الجانبية
+                    {pickText(lang, 'العنوان الرئيسي للواجهة الجانبية', 'Side Hero Heading')}
                   </label>
                   <input
                     id="brand-hero-title"
@@ -487,14 +497,20 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
               {/* Logo Upload */}
               <div className="space-y-2.5 pt-1 border-t border-[var(--border-subtle)]">
                 <div className="flex items-center justify-between gap-2 pt-2">
-                  <span className="text-xs font-extrabold text-[var(--text)]">صورة الشعار</span>
+                  <span className="text-xs font-extrabold text-[var(--text)]">
+                    {pickText(lang, 'صورة الشعار', 'Logo Image')}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setShowUrlInput((prev) => !prev)}
                     className="inline-flex items-center gap-1 text-[11px] font-bold text-[#630404] hover:underline cursor-pointer"
                   >
                     <Link2 className="w-3.5 h-3.5" />
-                    <span>{showUrlInput ? 'إخفاء الرابط' : 'استخدام رابط صورة'}</span>
+                    <span>
+                      {showUrlInput
+                        ? pickText(lang, 'إخفاء الرابط', 'Hide URL')
+                        : pickText(lang, 'استخدام رابط صورة', 'Use image URL')}
+                    </span>
                   </button>
                 </div>
 
@@ -515,15 +531,23 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                   {uploading ? (
                     <>
                       <Upload className="w-4 h-4 animate-bounce text-[#630404]" />
-                      <span>جارٍ رفع الشعار...</span>
+                      <span>{pickText(lang, 'جارٍ رفع الشعار...', 'Uploading logo...')}</span>
                     </>
                   ) : (
                     <>
                       <ImagePlus className="w-4 h-4 text-[#630404]" />
                       <span>
                         {previewLogoUrl
-                          ? 'تغيير صورة الشعار (ثابتة أو متحركة)'
-                          : 'رفع صورة الشعار من جهازك (حتى 15MB)'}
+                          ? pickText(
+                              lang,
+                              'تغيير صورة الشعار (ثابتة أو متحركة)',
+                              'Replace logo image (static or animated)'
+                            )
+                          : pickText(
+                              lang,
+                              'رفع صورة الشعار من جهازك (حتى 15MB)',
+                              'Upload logo image (up to 15MB)'
+                            )}
                       </span>
                     </>
                   )}
@@ -546,7 +570,11 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                       className="w-full px-3.5 py-2 rounded-xl border border-[var(--border)] focus:border-[#630404] focus:outline-none text-xs font-mono transition-colors"
                     />
                     <p className="text-[11px] text-[var(--text)] opacity-70">
-                      يدعم روابط https:// المباشرة (GIF، WebP متحركة، PNG، SVG).
+                      {pickText(
+                        lang,
+                        'يدعم روابط https:// المباشرة (GIF، WebP متحركة، PNG، SVG).',
+                        'Supports direct https:// URLs (GIF, animated WebP, PNG, SVG).'
+                      )}
                     </p>
                   </div>
                 )}
@@ -574,7 +602,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                   onClick={onClose}
                   className="sagb-btn-white px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-50"
                 >
-                  إلغاء
+                  {pickText(lang, 'إلغاء', 'Cancel')}
                 </button>
                 <button
                   type="submit"
@@ -582,7 +610,11 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                   className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer disabled:opacity-60"
                 >
                   <Check className="w-4 h-4" />
-                  <span>{saving ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}</span>
+                  <span>
+                    {saving
+                      ? pickText(lang, 'جارٍ الحفظ...', 'Saving...')
+                      : pickText(lang, 'حفظ التعديلات', 'Save Changes')}
+                  </span>
                 </button>
               </div>
             </form>
