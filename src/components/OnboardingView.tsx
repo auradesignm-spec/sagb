@@ -92,7 +92,7 @@ export const OnboardingView: React.FC = () => {
         transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
         className="w-full max-w-2xl sagb-panel rounded-2xl overflow-hidden border border-white/[0.08]"
       >
-        <div className="h-1.5 w-full bg-gradient-to-l from-[#E50914] via-[#FF1E2D] to-transparent" />
+        <div className="h-1.5 w-full bg-gradient-to-l from-[#630404] via-[#8A0B0B] to-transparent" />
 
         <div className="p-6 sm:p-8 space-y-6">
           {/* Header */}
@@ -153,9 +153,9 @@ export const OnboardingView: React.FC = () => {
                   htmlFor="onb-fullname"
                   className="text-sm font-semibold text-zinc-200 flex items-center gap-1.5"
                 >
-                  <UserCheck className="w-4 h-4 text-[#E50914]" />
+                  <UserCheck className="w-4 h-4 text-[#630404]" />
                   <span>الاسم الثلاثي الكامل</span>
-                  <span className="text-[#FF1E2D]">*</span>
+                  <span className="text-[#8A0B0B]">*</span>
                 </label>
                 <span
                   className={`text-[11px] font-mono tabular-nums ${
@@ -172,7 +172,7 @@ export const OnboardingView: React.FC = () => {
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="مثال: قصي نبيل نبراوي"
                 maxLength={80}
-                className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914] transition-colors"
+                className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404] transition-colors"
                 required
               />
             </div>
@@ -184,9 +184,9 @@ export const OnboardingView: React.FC = () => {
                   htmlFor="onb-email"
                   className="text-sm font-semibold text-zinc-200 flex items-center gap-1.5"
                 >
-                  <Mail className="w-4 h-4 text-[#E50914]" />
+                  <Mail className="w-4 h-4 text-[#630404]" />
                   <span>البريد الإلكتروني</span>
-                  <span className="text-[#FF1E2D]">*</span>
+                  <span className="text-[#8A0B0B]">*</span>
                 </label>
                 {authEmailReadOnly && (
                   <span className="text-[11px] font-semibold text-emerald-400">
@@ -205,7 +205,7 @@ export const OnboardingView: React.FC = () => {
                 className={`w-full px-4 py-2.5 rounded-lg border text-sm text-right font-mono transition-colors ${
                   authEmailReadOnly
                     ? 'bg-[#0B0B0E] border-white/[0.06] text-zinc-300 cursor-not-allowed'
-                    : 'bg-[#0F0F13] border-white/[0.1] text-white placeholder:text-zinc-500 focus:border-[#E50914]'
+                    : 'bg-[#0F0F13] border-white/[0.1] text-white placeholder:text-zinc-500 focus:border-[#630404]'
                 }`}
                 required
               />
@@ -217,9 +217,9 @@ export const OnboardingView: React.FC = () => {
                 htmlFor="onb-phone"
                 className="text-sm font-semibold text-zinc-200 flex items-center gap-1.5 mb-1.5"
               >
-                <Phone className="w-4 h-4 text-[#E50914]" />
+                <Phone className="w-4 h-4 text-[#630404]" />
                 <span>رقم الهاتف للتواصل</span>
-                <span className="text-[#FF1E2D]">*</span>
+                <span className="text-[#8A0B0B]">*</span>
               </label>
               <div className="grid grid-cols-12 gap-2.5">
                 <div className="col-span-5 sm:col-span-4">
@@ -227,7 +227,7 @@ export const OnboardingView: React.FC = () => {
                     aria-label="رمز الدولة"
                     value={phoneCountryCode}
                     onChange={(e) => setPhoneCountryCode(e.target.value)}
-                    className="w-full h-full px-3 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#E50914] transition-colors"
+                    className="w-full h-full px-3 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#630404] transition-colors"
                     required
                   >
                     <option value="">اختر رمز الدولة</option>
@@ -248,7 +248,7 @@ export const OnboardingView: React.FC = () => {
                     onChange={(e) => setPhoneLocal(e.target.value)}
                     placeholder="50 123 4567"
                     maxLength={18}
-                    className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#E50914] transition-colors"
+                    className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#630404] transition-colors"
                     required
                   />
                 </div>
@@ -262,9 +262,9 @@ export const OnboardingView: React.FC = () => {
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-sm font-semibold text-zinc-200 flex items-center gap-1.5">
-                  <Building2 className="w-4 h-4 text-[#E50914]" />
+                  <Building2 className="w-4 h-4 text-[#630404]" />
                   <span>القسم المطلوب (طلب انضمام / تفضيل)</span>
-                  <span className="text-[#FF1E2D]">*</span>
+                  <span className="text-[#8A0B0B]">*</span>
                 </span>
                 <span className="text-[11px] text-amber-400/90">
                   الصلاحية الفعلية تُعتمد من الأدمن
@@ -286,7 +286,7 @@ export const OnboardingView: React.FC = () => {
                       }}
                       className={`p-3.5 rounded-xl border text-right transition-all cursor-pointer flex flex-col gap-1 ${
                         selected
-                          ? 'bg-[#E50914]/15 border-[#E50914] shadow-[0_0_20px_rgba(229,9,20,0.18)]'
+                          ? 'bg-[#630404]/15 border-[#630404] shadow-[0_0_20px_rgba(99, 4, 4,0.18)]'
                           : 'bg-[#0F0F13] border-white/[0.08] hover:border-white/[0.22]'
                       }`}
                     >
@@ -295,7 +295,7 @@ export const OnboardingView: React.FC = () => {
                         <span
                           className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
                             selected
-                              ? 'bg-[#E50914] border-[#E50914] text-white'
+                              ? 'bg-[#630404] border-[#630404] text-white'
                               : 'border-white/[0.25]'
                           }`}
                         >
@@ -322,7 +322,7 @@ export const OnboardingView: React.FC = () => {
                   id="onb-secondary-dept"
                   value={secondaryDepartmentId}
                   onChange={(e) => setSecondaryDepartmentId(e.target.value as DepartmentSlug | '')}
-                  className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.08] text-sm text-zinc-200 focus:border-[#E50914]"
+                  className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.08] text-sm text-zinc-200 focus:border-[#630404]"
                 >
                   <option value="">بدون تفضيل ثانوي</option>
                   {DEPARTMENT_OPTIONS.filter((d) => d.id !== requestedDepartmentId).map((d) => (
@@ -346,7 +346,7 @@ export const OnboardingView: React.FC = () => {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-60 text-white text-sm font-bold sagb-cta-glow cursor-pointer transition-colors"
+              className="sagb-btn-red sagb-btn-sheen sagb-cta-glow w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
               <span>{submitting ? 'جارٍ حفظ البيانات...' : 'إرسال طلب الانضمام للاعتماد'}</span>

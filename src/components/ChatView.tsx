@@ -146,7 +146,7 @@ function renderMessageText(text: string): React.ReactNode {
       return (
         <span
           key={idx}
-          className="inline-block px-1 rounded bg-[#E50914]/15 text-[#FF6B73] font-semibold"
+          className="inline-block px-1 rounded bg-[#630404]/15 text-[#C94444] font-semibold"
         >
           {part}
         </span>
@@ -159,7 +159,7 @@ function renderMessageText(text: string): React.ReactNode {
           href={part}
           target="_blank"
           rel="noopener noreferrer"
-          className="underline decoration-white/30 hover:decoration-[#FF1E2D] text-red-300 hover:text-red-200 break-all"
+          className="underline decoration-white/30 hover:decoration-[#8A0B0B] text-red-300 hover:text-red-200 break-all"
         >
           {part}
         </a>
@@ -214,7 +214,7 @@ const MediaBubble: React.FC<{ url: string; name?: string }> = ({ url, name }) =>
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="block rounded-lg overflow-hidden border border-white/[0.1] bg-[#0B0B0E] hover:border-[#E50914]/45 transition-colors"
+          className="block rounded-lg overflow-hidden border border-white/[0.1] bg-[#0B0B0E] hover:border-[#630404]/45 transition-colors"
         >
           <img
             src={url}
@@ -234,10 +234,10 @@ const MediaBubble: React.FC<{ url: string; name?: string }> = ({ url, name }) =>
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] hover:border-[#E50914]/45 transition-colors"
+          className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] hover:border-[#630404]/45 transition-colors"
         >
           <span className="flex items-center gap-2.5 min-w-0">
-            <Link2 className="w-4 h-4 text-[#FF1E2D] shrink-0" />
+            <Link2 className="w-4 h-4 text-[#8A0B0B] shrink-0" />
             <span className="text-sm text-zinc-200 truncate">{name || url}</span>
           </span>
           <ExternalLink className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
@@ -277,7 +277,7 @@ const MiniSeenAvatar: React.FC<{ reader: SeenReader }> = ({ reader }) => {
           className="w-full h-full object-cover object-top"
         />
       ) : (
-        <span className="bg-gradient-to-br from-[#E50914]/45 to-zinc-800 w-full h-full flex items-center justify-center">
+        <span className="bg-gradient-to-br from-[#630404]/45 to-zinc-800 w-full h-full flex items-center justify-center">
           {initials}
         </span>
       )}
@@ -1274,14 +1274,14 @@ export const ChatView: React.FC = () => {
                 !allowed
                   ? 'text-zinc-600 cursor-not-allowed opacity-70'
                   : active
-                  ? 'bg-[#E50914]/15 text-white border border-[#E50914]/40 cursor-pointer'
+                  ? 'bg-[#630404]/15 text-white border border-[#630404]/40 cursor-pointer'
                   : 'text-[#A1A1AA] hover:text-white hover:bg-white/[0.04] border border-transparent cursor-pointer'
               }`}
             >
               <span className="flex items-center gap-2.5 min-w-0">
                 <Icon
                   className={`w-4 h-4 shrink-0 ${
-                    !allowed ? 'text-zinc-600' : active ? 'text-[#FF1E2D]' : 'text-zinc-400'
+                    !allowed ? 'text-zinc-600' : active ? 'text-[#8A0B0B]' : 'text-zinc-400'
                   }`}
                 />
                 <span className="truncate">{ch.name}</span>
@@ -1292,7 +1292,7 @@ export const ChatView: React.FC = () => {
                   <Lock className="w-3.5 h-3.5 text-amber-400" aria-label="مقفلة" />
                 )}
                 {allowed && !ch.locked && ch.sendPermission === 'admins_only' && (
-                  <Megaphone className="w-3.5 h-3.5 text-[#FF1E2D]" aria-label="إعلانات فقط" />
+                  <Megaphone className="w-3.5 h-3.5 text-[#8A0B0B]" aria-label="إعلانات فقط" />
                 )}
               </span>
             </button>
@@ -1375,7 +1375,7 @@ export const ChatView: React.FC = () => {
               onClick={() => setControlsOpen(true)}
               className="sagb-btn-white sagb-btn-sheen inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer shrink-0 whitespace-nowrap"
             >
-              <Settings2 className="w-4 h-4 text-[#E50914]" />
+              <Settings2 className="w-4 h-4 text-[#630404]" />
               <span>إعدادات القناة</span>
             </button>
           )}
@@ -1389,7 +1389,7 @@ export const ChatView: React.FC = () => {
               onClick={() => scrollToMessage(pinnedMessages[pinnedMessages.length - 1].id)}
               className="flex items-center gap-2.5 min-w-0 text-right cursor-pointer flex-1"
             >
-              <Pin className="w-3.5 h-3.5 text-[#FF1E2D] shrink-0" />
+              <Pin className="w-3.5 h-3.5 text-[#8A0B0B] shrink-0" />
               <span className="text-xs font-bold text-zinc-300 shrink-0">مثبتة:</span>
               <span className="text-xs text-[#A1A1AA] truncate">
                 {pinnedMessages[pinnedMessages.length - 1].authorName}:{' '}
@@ -1423,7 +1423,7 @@ export const ChatView: React.FC = () => {
           ) : displayedMessages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center px-6">
               <div className="w-12 h-12 rounded-xl bg-[#0F0F13] border border-white/[0.08] flex items-center justify-center mb-3">
-                <MessageSquare className="w-5 h-5 text-[#FF1E2D]" />
+                <MessageSquare className="w-5 h-5 text-[#8A0B0B]" />
               </div>
               <p className="text-sm font-bold text-white">لا توجد رسائل في #{activeChannel.name} بعد</p>
               <p className="text-xs text-[#A1A1AA] mt-1 max-w-xs">
@@ -1476,7 +1476,7 @@ export const ChatView: React.FC = () => {
                         {msg.pending ? 'جارٍ الإرسال...' : formatArabicDateTime(msg.createdAt)}
                       </span>
                       {msg.pinned && !msg.deleted && (
-                        <Pin className="w-3 h-3 text-[#FF1E2D] inline" aria-label="مثبتة" />
+                        <Pin className="w-3 h-3 text-[#8A0B0B] inline" aria-label="مثبتة" />
                       )}
                     </div>
 
@@ -1486,7 +1486,7 @@ export const ChatView: React.FC = () => {
                         onClick={() => scrollToMessage(msg.replyTo!.id)}
                         className="mt-1 mb-1 flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 bg-[#0F0F13] border border-white/[0.06] rounded px-2.5 py-1 max-w-full cursor-pointer"
                       >
-                        <Reply className="w-3 h-3 text-[#FF1E2D] shrink-0" />
+                        <Reply className="w-3 h-3 text-[#8A0B0B] shrink-0" />
                         <span className="font-semibold shrink-0">{msg.replyTo.authorName}:</span>
                         <span className="truncate">{msg.replyTo.snippet}</span>
                       </button>
@@ -1520,8 +1520,8 @@ export const ChatView: React.FC = () => {
 
                         {msg.type === 'voice' && (
                           <div className="mt-2 inline-flex items-center gap-3 px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.08]">
-                            <span className="w-8 h-8 rounded-full bg-[#E50914]/15 flex items-center justify-center shrink-0">
-                              <Mic className="w-4 h-4 text-[#FF1E2D]" />
+                            <span className="w-8 h-8 rounded-full bg-[#630404]/15 flex items-center justify-center shrink-0">
+                              <Mic className="w-4 h-4 text-[#8A0B0B]" />
                             </span>
                             <div className="flex items-end gap-[3px] h-5" aria-hidden="true">
                               {VOICE_BARS.map((h, i) => (
@@ -1679,7 +1679,7 @@ export const ChatView: React.FC = () => {
                     className="w-full text-right px-3 py-2 text-xs text-zinc-200 hover:bg-white/[0.06] hover:text-white flex items-center justify-between gap-2 cursor-pointer"
                   >
                     <span className="truncate">{s.label}</span>
-                    <span className="font-mono text-[#FF6B73] shrink-0">@{s.token}</span>
+                    <span className="font-mono text-[#C94444] shrink-0">@{s.token}</span>
                   </button>
                 ))}
               </motion.div>
@@ -1740,14 +1740,14 @@ export const ChatView: React.FC = () => {
                     value={mediaUrl}
                     onChange={(e) => setMediaUrl(e.target.value)}
                     placeholder="https://example.com/design.png"
-                    className="px-3 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E50914]"
+                    className="px-3 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#630404]"
                   />
                   <input
                     type="text"
                     value={mediaName}
                     onChange={(e) => setMediaName(e.target.value)}
                     placeholder="اسم وصفي اختياري (مثال: بوستر الحملة)"
-                    className="px-3 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E50914]"
+                    className="px-3 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#630404]"
                   />
                 </div>
                 <div className="flex justify-end">
@@ -1761,7 +1761,7 @@ export const ChatView: React.FC = () => {
                         mediaName,
                       })
                     }
-                    className="px-3.5 py-1.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] text-xs font-bold text-white cursor-pointer"
+                    className="px-3.5 py-1.5 rounded-lg bg-[#630404] hover:bg-[#8A0B0B] text-xs font-bold text-white cursor-pointer"
                   >
                     إرسال الوسائط
                   </button>
@@ -1774,7 +1774,7 @@ export const ChatView: React.FC = () => {
           {replyTo && sendStatus.allowed && (
             <div className="mb-2 px-3 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.08] flex items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0">
-                <Reply className="w-3.5 h-3.5 text-[#FF1E2D] shrink-0" />
+                <Reply className="w-3.5 h-3.5 text-[#8A0B0B] shrink-0" />
                 <span className="font-bold text-zinc-200 shrink-0">رد على {replyTo.authorName}:</span>
                 <span className="text-zinc-400 truncate">{replyTo.snippet}</span>
               </div>
@@ -1795,7 +1795,7 @@ export const ChatView: React.FC = () => {
               <span>{sendStatus.reason}</span>
             </div>
           ) : (
-            <div className="flex items-end gap-2 bg-[#0F0F13] border border-white/[0.1] focus-within:border-[#E50914]/70 rounded-xl p-2 transition-colors">
+            <div className="flex items-end gap-2 bg-[#0F0F13] border border-white/[0.1] focus-within:border-[#630404]/70 rounded-xl p-2 transition-colors">
               <button
                 type="button"
                 title={
@@ -1811,7 +1811,7 @@ export const ChatView: React.FC = () => {
                 }}
                 className={`p-2 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
                   stickerOpen
-                    ? 'bg-[#E50914]/20 text-[#FF6B73]'
+                    ? 'bg-[#630404]/20 text-[#C94444]'
                     : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
                 }`}
               >
@@ -1850,7 +1850,7 @@ export const ChatView: React.FC = () => {
                 onClick={() => void handleToggleVoice()}
                 className={`p-2 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
                   voiceActive
-                    ? 'bg-[#E50914] text-white'
+                    ? 'bg-[#630404] text-white'
                     : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
                 }`}
               >
@@ -1860,7 +1860,7 @@ export const ChatView: React.FC = () => {
               {voiceActive ? (
                 <div className="flex-1 flex items-center justify-between px-3 py-2 text-sm text-white">
                   <span className="font-semibold">جارٍ تسجيل رسالة صوتية...</span>
-                  <span className="font-mono tabular-nums text-[#FF6B73]">
+                  <span className="font-mono tabular-nums text-[#C94444]">
                     {formatDuration(voiceSeconds)}
                   </span>
                 </div>
@@ -1893,7 +1893,7 @@ export const ChatView: React.FC = () => {
                     void sendMessage({ type: 'text', text: draft });
                   }
                 }}
-                className="p-2.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors cursor-pointer shrink-0"
+                className="p-2.5 rounded-lg bg-[#630404] hover:bg-[#8A0B0B] disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors cursor-pointer shrink-0"
               >
                 <Send className="w-4 h-4" />
               </button>
@@ -1993,7 +1993,7 @@ export const ChatView: React.FC = () => {
                           onClick={() => void updateChannelSettings({ sendPermission: opt.id })}
                           className={`text-right p-3 rounded-xl border transition-colors cursor-pointer ${
                             active
-                              ? 'bg-[#E50914]/15 border-[#E50914]/50 text-white'
+                              ? 'bg-[#630404]/15 border-[#630404]/50 text-white'
                               : 'bg-[#14141A] border-white/[0.08] text-zinc-300 hover:bg-white/[0.04]'
                           }`}
                         >
@@ -2034,7 +2034,7 @@ export const ChatView: React.FC = () => {
                             }
                             className={`w-11 h-6 rounded-full p-0.5 border transition-colors cursor-pointer shrink-0 ${
                               enabled
-                                ? 'bg-[#E50914] border-[#E50914]'
+                                ? 'bg-[#630404] border-[#630404]'
                                 : 'bg-[#0F0F13] border-white/[0.28]'
                             }`}
                           >
@@ -2042,7 +2042,7 @@ export const ChatView: React.FC = () => {
                               className={`block w-4.5 h-4.5 rounded-full transition-transform ${
                                 enabled
                                   ? '-translate-x-5 bg-white theme-keep-white'
-                                  : 'translate-x-0 bg-[#E50914]'
+                                  : 'translate-x-0 bg-[#630404]'
                               }`}
                             />
                           </button>
@@ -2073,7 +2073,7 @@ export const ChatView: React.FC = () => {
                             }
                             className={`py-2 px-2 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
                               active
-                                ? 'bg-[#E50914]/20 border-[#E50914]/60 text-white'
+                                ? 'bg-[#630404]/20 border-[#630404]/60 text-white'
                                 : 'bg-[#14141A] border-white/[0.08] text-zinc-400 hover:text-white'
                             }`}
                           >
@@ -2088,7 +2088,7 @@ export const ChatView: React.FC = () => {
                 {/* Mute Member Section */}
                 <div className="space-y-3 pt-2 border-t border-white/[0.08]">
                   <div className="flex items-center gap-2 text-xs font-bold text-zinc-300">
-                    <VolumeX className="w-4 h-4 text-[#FF1E2D]" />
+                    <VolumeX className="w-4 h-4 text-[#8A0B0B]" />
                     <span>كتم عضو داخل القناة</span>
                   </div>
 
@@ -2096,7 +2096,7 @@ export const ChatView: React.FC = () => {
                     <select
                       value={muteTargetUid}
                       onChange={(e) => setMuteTargetUid(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white focus:outline-none focus:border-[#E50914]"
+                      className="w-full px-3 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white focus:outline-none focus:border-[#630404]"
                     >
                       <option value="">اختر العضو...</option>
                       {muteCandidates.map((m) => (
@@ -2121,7 +2121,7 @@ export const ChatView: React.FC = () => {
                           onClick={() => setMuteDuration(dur.id)}
                           className={`py-2 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
                             muteDuration === dur.id
-                              ? 'bg-[#E50914]/20 border-[#E50914]/60 text-white'
+                              ? 'bg-[#630404]/20 border-[#630404]/60 text-white'
                               : 'bg-[#14141A] border-white/[0.08] text-zinc-400 hover:text-white'
                           }`}
                         >
@@ -2135,13 +2135,13 @@ export const ChatView: React.FC = () => {
                       value={muteReason}
                       onChange={(e) => setMuteReason(e.target.value)}
                       placeholder="سبب الكتم (اختياري)"
-                      className="w-full px-3 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E50914]"
+                      className="w-full px-3 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#630404]"
                     />
 
                     <button
                       type="submit"
                       disabled={!muteTargetUid}
-                      className="w-full py-2.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
+                      className="w-full py-2.5 rounded-lg bg-[#630404] hover:bg-[#8A0B0B] disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
                     >
                       تطبيق الكتم
                     </button>
@@ -2212,7 +2212,7 @@ export const ChatView: React.FC = () => {
             >
               <div className="px-4 py-3.5 border-b border-white/[0.08] flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Eye className="w-4 h-4 text-[#FF1E2D]" />
+                  <Eye className="w-4 h-4 text-[#8A0B0B]" />
                   <h3 className="text-sm font-bold text-white">
                     شوهدت بواسطة ({activeSeenReaders.length})
                   </h3>

@@ -136,7 +136,7 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#E50914]"
+                className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#630404]"
               />
             </div>
             <div>
@@ -152,7 +152,7 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
                     setHeadDepts([]);
                   }
                 }}
-                className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#E50914]"
+                className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#630404]"
               >
                 <option value="member">عضو</option>
                 <option value="head">مدير قسم</option>
@@ -169,7 +169,7 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
                 max={5000}
                 value={initialPoints}
                 onChange={(e) => setInitialPoints(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm font-mono tabular-nums text-white focus:border-[#E50914]"
+                className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm font-mono tabular-nums text-white focus:border-[#630404]"
               />
             </div>
           </div>
@@ -186,7 +186,7 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
                       key={dept.id}
                       className={`p-3 rounded-lg border transition-colors ${
                         checked
-                          ? 'bg-[#E50914]/10 border-[#E50914]/45'
+                          ? 'bg-[#630404]/10 border-[#630404]/45'
                           : 'bg-[#0F0F13] border-white/[0.08]'
                       }`}
                     >
@@ -199,7 +199,7 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
                         <span
                           className={`w-4 h-4 rounded border flex items-center justify-center ${
                             checked
-                              ? 'bg-[#E50914] border-[#E50914] text-white'
+                              ? 'bg-[#630404] border-[#630404] text-white'
                               : 'border-white/[0.25]'
                           }`}
                         >
@@ -236,7 +236,7 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
               value={adminNote}
               onChange={(e) => setAdminNote(e.target.value)}
               placeholder="تظهر للمتقدم ضمن إشعار الاعتماد أو الرفض..."
-              className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914]"
+              className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404]"
             />
           </div>
 
@@ -251,7 +251,7 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
               type="button"
               disabled={submitting}
               onClick={() => void handleApprove()}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-60 text-white text-sm font-bold sagb-cta-glow cursor-pointer transition-colors"
+              className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
             >
               <UserCheck className="w-4 h-4" />
               <span>اعتماد وتفعيل الحساب</span>

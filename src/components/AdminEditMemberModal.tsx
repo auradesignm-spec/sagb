@@ -193,7 +193,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-2xl rounded-2xl bg-[#14141A] border border-white/[0.1] shadow-2xl overflow-hidden my-auto"
       >
-        <div className="h-1 bg-[#E50914]" />
+        <div className="h-1 bg-[#630404]" />
 
         {/* Header */}
         <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3">
@@ -204,7 +204,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 id="admin-edit-member-title"
                 className="text-lg font-extrabold text-white flex items-center gap-2 leading-tight"
               >
-                <UserCog className="w-4.5 h-4.5 text-[#FF1E2D] shrink-0" />
+                <UserCog className="w-4.5 h-4.5 text-[#8A0B0B] shrink-0" />
                 <span className="truncate">
                   {isSelf ? 'تعديل ملفي الشخصي ومسمّاي الوظيفي' : `تعديل ملف: ${member.displayName}`}
                 </span>
@@ -229,7 +229,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
         <form onSubmit={(e) => void handleSubmit(e)} noValidate className="p-6 space-y-5">
           {loadingPrivate && (
             <div className="flex items-center gap-2 text-xs text-zinc-400 bg-[#0F0F13] border border-white/[0.08] rounded-lg px-3.5 py-2">
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E50914]" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#630404]" />
               <span>جارٍ جلب بيانات التواصل الحالية من الملف الخاص...</span>
             </div>
           )}
@@ -241,7 +241,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 htmlFor="admin-edit-name"
                 className="block text-xs font-bold text-zinc-200 mb-1.5"
               >
-                الاسم الكامل <span className="text-[#FF1E2D]">*</span>
+                الاسم الكامل <span className="text-[#8A0B0B]">*</span>
               </label>
               <input
                 id="admin-edit-name"
@@ -250,7 +250,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 onChange={(e) => setDisplayName(e.target.value)}
                 maxLength={80}
                 placeholder="مثال: قصي نادر النبراوي"
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914]"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404]"
               />
               {fieldErrors.displayName && (
                 <p className="text-xs text-red-400 mt-1">{fieldErrors.displayName}</p>
@@ -262,9 +262,9 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 htmlFor="admin-edit-job-title"
                 className="flex items-center gap-1.5 text-xs font-bold text-white mb-1.5"
               >
-                <Briefcase className="w-3.5 h-3.5 text-[#FF4D58]" />
+                <Briefcase className="w-3.5 h-3.5 text-[#B52A2A]" />
                 <span>المسمى الوظيفي</span>
-                <span className="text-[#FF1E2D]">*</span>
+                <span className="text-[#8A0B0B]">*</span>
               </label>
               <input
                 ref={titleInputRef}
@@ -274,7 +274,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 onChange={(e) => setTitle(e.target.value)}
                 maxLength={80}
                 placeholder="مثال: المدير العام / مدير قسم الأفكار"
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-[#E50914]/45 text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914]"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-[#630404]/45 text-sm text-white placeholder:text-zinc-500 focus:border-[#630404]"
               />
               {fieldErrors.title && (
                 <p className="text-xs text-red-400 mt-1">{fieldErrors.title}</p>
@@ -300,7 +300,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 onChange={(e) => setEmail(e.target.value)}
                 maxLength={160}
                 placeholder="name@sagb.agency"
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#E50914]"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#630404]"
               />
               {fieldErrors.email && (
                 <p className="text-xs text-red-400 mt-1">{fieldErrors.email}</p>
@@ -322,7 +322,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 onChange={(e) => setPhotoURL(e.target.value)}
                 maxLength={500}
                 placeholder="https://example.com/avatar.jpg"
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#E50914]"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#630404]"
               />
               {fieldErrors.photoURL && (
                 <p className="text-xs text-red-400 mt-1">{fieldErrors.photoURL}</p>
@@ -345,7 +345,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                   aria-label="رمز دولة الهاتف الأساسي"
                   value={phoneCountryCode}
                   onChange={(e) => setPhoneCountryCode(e.target.value)}
-                  className="col-span-5 px-2 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-xs text-white focus:border-[#E50914]"
+                  className="col-span-5 px-2 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-xs text-white focus:border-[#630404]"
                 >
                   {COUNTRY_DIAL_OPTIONS.map((c) => (
                     <option key={c.code} value={c.dialCode}>
@@ -360,7 +360,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                   value={phoneLocal}
                   onChange={(e) => setPhoneLocal(e.target.value)}
                   placeholder="50 123 4567"
-                  className="col-span-7 px-3 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#E50914]"
+                  className="col-span-7 px-3 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#630404]"
                 />
               </div>
               {(fieldErrors.phoneCountryCode || fieldErrors.phoneLocal) && (
@@ -383,7 +383,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                   aria-label="رمز دولة هاتف الطوارئ"
                   value={emergencyPhoneCountryCode}
                   onChange={(e) => setEmergencyPhoneCountryCode(e.target.value)}
-                  className="col-span-5 px-2 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-xs text-white focus:border-[#E50914]"
+                  className="col-span-5 px-2 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-xs text-white focus:border-[#630404]"
                 >
                   {COUNTRY_DIAL_OPTIONS.map((c) => (
                     <option key={c.code} value={c.dialCode}>
@@ -398,7 +398,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                   value={emergencyPhoneLocal}
                   onChange={(e) => setEmergencyPhoneLocal(e.target.value)}
                   placeholder="50 987 6543"
-                  className="col-span-7 px-3 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#E50914]"
+                  className="col-span-7 px-3 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#630404]"
                 />
               </div>
               {(fieldErrors.emergencyPhoneCountryCode || fieldErrors.emergencyPhoneLocal) && (
@@ -423,7 +423,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 value={role}
                 disabled={isSelf}
                 onChange={(e) => setRole(e.target.value as UserRole)}
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white focus:border-[#E50914] disabled:opacity-55 disabled:cursor-not-allowed"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white focus:border-[#630404] disabled:opacity-55 disabled:cursor-not-allowed"
               >
                 <option value="member">عضو</option>
                 <option value="head">مدير قسم</option>
@@ -448,7 +448,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 value={approvalStatus}
                 disabled={isSelf}
                 onChange={(e) => setApprovalStatus(e.target.value as ApprovalStatus)}
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white focus:border-[#E50914] disabled:opacity-55 disabled:cursor-not-allowed"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white focus:border-[#630404] disabled:opacity-55 disabled:cursor-not-allowed"
               >
                 <option value="approved">معتمد</option>
                 <option value="pending">بانتظار الاعتماد</option>
@@ -479,7 +479,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-extrabold sagb-cta-glow transition-colors cursor-pointer"
+              className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center gap-2 px-6 py-2.5 rounded-lg disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-extrabold cursor-pointer"
             >
               <Save className="w-4 h-4" />
               <span>{saving ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}</span>

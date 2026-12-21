@@ -7,6 +7,7 @@ import {
   canAwardPoints,
   canExportIdeasPdf,
   canPromoteToHead,
+  canWriteInDepartment,
   computeEffectiveRole,
   formatApprovedIdeasCount,
   formatArabicDate,
@@ -65,10 +66,28 @@ test('department access & admin point-awarding RBAC invariants', () => {
     departmentIds: ['ideas'],
     headDepartmentIds: ['ideas'],
   });
+  const headOnlyFlag = makeMember({
+    uid: 'h2',
+    role: 'head',
+    departmentIds: [],
+    headDepartmentIds: ['planning'],
+  });
 
   assert.equal(canAccessDepartment(admin, 'management'), true);
   assert.equal(canAccessDepartment(member, 'ideas'), true);
   assert.equal(canAccessDepartment(member, 'management'), false);
+
+  assert.equal(canAccessDepartment(head, 'ideas'), true);
+  assert.equal(canAccessDepartment(head, 'planning'), false);
+  assert.equal(canAccessDepartment(head, 'management'), false);
+  assert.equal(canWriteInDepartment(head, 'ideas'), true);
+  assert.equal(canWriteInDepartment(head, 'planning'), false);
+  assert.equal(canWriteInDepartment(head, 'management'), false);
+
+  assert.equal(canAccessDepartment(headOnlyFlag, 'planning'), true);
+  assert.equal(canWriteInDepartment(headOnlyFlag, 'planning'), true);
+  assert.equal(canAccessDepartment(headOnlyFlag, 'ideas'), false);
+  assert.equal(canWriteInDepartment(headOnlyFlag, 'ideas'), false);
 
   assert.equal(canAwardPoints(admin), true);
   assert.equal(canAwardPoints(head), false);

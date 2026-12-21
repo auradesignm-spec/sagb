@@ -7,13 +7,14 @@
   --color-obsidian: #070709;
   --color-carbon: #000000;
   --color-matte: #000000;
-  --color-crimson: #e50914;
-  --color-crimson-bright: #ff1e2d;
+  --color-crimson: #630404;
+  --color-crimson-bright: #8a0b0b;
   --color-ash: #a1a1aa;
 }
 
 /* =====================================================================
  * Strict Theme Polarity Tokens (Dark Mode Default)
+ * Exact Logo Red: #630404
  * ===================================================================== */
 :root,
 html.dark,
@@ -21,8 +22,9 @@ html[data-theme="dark"] {
   --bg: #070709;
   --surface: #000000;
   --text: #ffffff;
-  --accent: #e50914;
-  --accent-hover: #ff1e2d;
+  --accent: #630404;
+  --accent-hover: #8a0b0b;
+  --accent-text: #d94a4a;
   --btn-text: #ffffff;
   --border: rgba(255, 255, 255, 0.18);
   --border-subtle: rgba(255, 255, 255, 0.12);
@@ -36,8 +38,9 @@ html[data-theme="light"] {
   --bg: #ffffff;
   --surface: #ffffff;
   --text: #0a0a0a;
-  --accent: #e50914;
-  --accent-hover: #d90416;
+  --accent: #630404;
+  --accent-hover: #7d0808;
+  --accent-text: #630404;
   --btn-text: #ffffff;
   --border: rgba(10, 10, 10, 0.18);
   --border-subtle: rgba(10, 10, 10, 0.12);
@@ -83,23 +86,57 @@ html[data-theme="light"] {
 }
 
 .sagb-panel-hover {
+  position: relative;
+  overflow: hidden;
   transition: border-color 220ms cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1),
     transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.sagb-panel-hover::after {
+  content: "";
+  position: absolute;
+  inset-block: -30%;
+  left: -60%;
+  width: 36%;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  transform: translate3d(-120%, 0, 0) skewX(-28deg);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 70, 82, 0) 0%,
+    rgba(255, 70, 82, 0.14) 45%,
+    rgba(255, 255, 255, 0.22) 55%,
+    rgba(255, 255, 255, 0) 65%
+  );
+}
+
 .sagb-panel-hover:hover {
-  border-color: var(--accent);
-  box-shadow: 0 10px 30px -10px rgba(229, 9, 20, 0.3), 0 0 0 1px rgba(229, 9, 20, 0.25);
-  transform: translateY(-2px);
+  border-color: #8f1219;
+  box-shadow: 0 12px 32px -10px rgba(143, 18, 25, 0.52), 0 0 0 1px rgba(255, 70, 82, 0.32);
+  transform: translateY(-3px);
+}
+
+.sagb-panel-hover:hover::after {
+  animation: sagb-katana-overdrive 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .sagb-cta-glow {
-  box-shadow: 0 8px 24px -6px rgba(229, 9, 20, 0.45), 0 0 0 1px rgba(255, 30, 45, 0.2);
+  box-shadow: 0 2px 0 0 rgba(90, 10, 14, 0.28), 0 6px 12px -6px rgba(90, 10, 14, 0.45);
 }
 
-.sagb-cta-glow:hover {
-  box-shadow: 0 12px 32px -4px rgba(229, 9, 20, 0.65), 0 0 0 1px rgba(255, 30, 45, 0.45);
+.sagb-cta-glow:hover:not(:disabled) {
+  box-shadow: 0 3px 0 0 rgba(90, 10, 14, 0.34), 0 10px 18px -6px rgba(143, 18, 25, 0.56);
+}
+
+html.dark .sagb-cta-glow {
+  box-shadow: 0 0 0 1px rgba(255, 70, 82, 0.16), 0 6px 16px -6px rgba(0, 0, 0, 0.85);
+}
+
+html.dark .sagb-cta-glow:hover:not(:disabled) {
+  box-shadow: 0 0 0 1px rgba(255, 110, 120, 0.48), 0 8px 20px -6px rgba(90, 10, 14, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
 }
 
 /* Signature White Secondary Button (crisp high-contrast in BOTH dark & light mode) */
@@ -123,12 +160,12 @@ html.dark .sagb-btn-white {
 
 .sagb-btn-white:hover:not(:disabled) {
   transform: translateY(-2px);
-  border-color: #e50914;
-  box-shadow: 0 12px 30px -8px rgba(229, 9, 20, 0.32);
+  border-color: #630404;
+  box-shadow: 0 12px 30px -8px rgba(99, 4, 4, 0.42);
 }
 
 .sagb-btn-white:active:not(:disabled) {
-  transform: translateY(0) scale(0.985);
+  transform: translateY(0) scale(0.98);
 }
 
 html.light .sagb-btn-white,
@@ -138,22 +175,66 @@ html.dark .sagb-btn-white span {
   color: #0a0a0a !important;
 }
 
-/* Solid Crimson Button with light sweep sheen */
+/* Solid Brand Maroon Button (#5A0A0E / #6E0C12 base, #8F1219 hover/focus edge) */
 .sagb-btn-red {
-  background-color: #e50914 !important;
+  background: linear-gradient(135deg, #6e0c12 0%, #5a0a0e 100%) !important;
   color: #ffffff !important;
-  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
-    background-color 200ms ease;
+  border: 1px solid rgba(90, 10, 14, 0.35);
+  box-shadow: 0 2px 0 0 rgba(90, 10, 14, 0.28), 0 6px 12px -6px rgba(90, 10, 14, 0.42);
+  animation: sagb-anime-aura-light 2.9s ease-in-out infinite;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease,
+    background 200ms ease;
 }
 
-.sagb-btn-red:hover:not(:disabled) {
-  background-color: #ff1e2d !important;
-  transform: translateY(-2px);
+html.dark .sagb-btn-red {
+  border-color: rgba(255, 70, 82, 0.48);
+  animation: sagb-anime-aura-dark 2.9s ease-in-out infinite;
+}
+
+@keyframes sagb-anime-aura-dark {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgba(255, 70, 82, 0.16), 0 6px 16px -6px rgba(0, 0, 0, 0.85),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  50% {
+    box-shadow: 0 0 0 1px rgba(255, 85, 96, 0.55), 0 8px 24px -4px rgba(143, 18, 25, 0.68),
+      inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  }
+}
+
+@keyframes sagb-anime-aura-light {
+  0%,
+  100% {
+    box-shadow: 0 2px 0 0 rgba(90, 10, 14, 0.28), 0 6px 12px -6px rgba(90, 10, 14, 0.42);
+  }
+  50% {
+    box-shadow: 0 2px 0 0 rgba(143, 18, 25, 0.4), 0 9px 20px -4px rgba(143, 18, 25, 0.58);
+  }
+}
+
+.sagb-btn-red:hover:not(:disabled),
+.sagb-btn-red:focus-visible:not(:disabled) {
+  background: linear-gradient(135deg, #9a141c 0%, #6e0c12 100%) !important;
+  border-color: #b51923;
+  animation: none;
+  box-shadow: 0 4px 0 0 rgba(90, 10, 14, 0.36), 0 14px 26px -4px rgba(143, 18, 25, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  transform: translateY(-2.5px) scale(1.022);
+}
+
+html.dark .sagb-btn-red:hover:not(:disabled),
+html.dark .sagb-btn-red:focus-visible:not(:disabled) {
+  border-color: rgba(255, 130, 140, 0.95);
+  box-shadow: 0 0 0 1.5px rgba(255, 95, 106, 0.72), 0 0 24px -2px rgba(181, 25, 35, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.46);
 }
 
 .sagb-btn-red:active:not(:disabled) {
-  transform: translateY(0) scale(0.985);
+  transform: translateY(0) scale(0.96) !important;
+  box-shadow: 0 1px 0 0 rgba(90, 10, 14, 0.24), 0 3px 8px -4px rgba(90, 10, 14, 0.42);
 }
 
 .sagb-btn-red,
@@ -170,31 +251,288 @@ html.dark .sagb-btn-white span {
   color: #0a0a0a !important;
 }
 
-/* Shimmer / sheen sweep on hover for lively tactile buttons */
+/* Active sliding pill (SAFE: never overrides Tailwind's position: absolute) */
+.sagb-pill-red {
+  overflow: hidden;
+  background: linear-gradient(135deg, #6e0c12 0%, #5a0a0e 100%);
+  border: 1px solid rgba(90, 10, 14, 0.35);
+  box-shadow: 0 2px 0 0 rgba(90, 10, 14, 0.28), 0 6px 14px -4px rgba(90, 10, 14, 0.48);
+  animation: sagb-anime-aura-light 3s ease-in-out infinite;
+}
+
+html.dark .sagb-pill-red {
+  border-color: rgba(255, 70, 82, 0.5);
+  animation: sagb-anime-aura-dark 3s ease-in-out infinite;
+}
+
+.sagb-pill-red::after {
+  content: "";
+  position: absolute;
+  inset-block: -20%;
+  left: -55%;
+  width: 48%;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  will-change: transform, opacity;
+  transform: translate3d(-120%, 0, 0) skewX(-28deg);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 120, 130, 0) 0%,
+    rgba(255, 120, 130, 0.35) 36%,
+    rgba(255, 255, 255, 0.85) 56%,
+    rgba(255, 255, 255, 0.94) 60%,
+    rgba(255, 255, 255, 0) 68%
+  );
+  animation: sagb-katana-idle 3.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+button:hover:not(:disabled) > .sagb-pill-red::after,
+button:focus-visible:not(:disabled) > .sagb-pill-red::after {
+  animation: sagb-katana-overdrive 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* =====================================================================
+ * Always-On High-Contrast "Sword Slash" / Katana Glint (skewX(-28deg))
+ * Hover triggers a stronger, faster Overdrive Double Slash!
+ * ===================================================================== */
 .sagb-btn-sheen {
-  position: relative;
   overflow: hidden;
   isolation: isolate;
 }
 
+.sagb-btn-sheen:not(.absolute) {
+  position: relative;
+}
+
+.sagb-btn-sheen::before,
 .sagb-btn-sheen::after {
   content: "";
   position: absolute;
-  inset: 0;
-  transform: translateX(120%) skewX(-18deg);
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.34) 50%,
-    transparent 100%
-  );
-  transition: transform 650ms cubic-bezier(0.16, 1, 0.3, 1);
+  inset-block: -25%;
+  left: -55%;
+  width: 50%;
   pointer-events: none;
-  z-index: 1;
+  z-index: 2;
+  opacity: 0;
+  will-change: transform, opacity;
+  transform: translate3d(-120%, 0, 0) skewX(-28deg);
 }
 
-.sagb-btn-sheen:hover:not(:disabled)::after {
-  transform: translateX(-120%) skewX(-18deg);
+/* Leading razor white-hot blade edge + narrow crimson-tinted tail */
+.sagb-btn-sheen::after {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 120, 130, 0) 0%,
+    rgba(255, 120, 130, 0.38) 36%,
+    rgba(255, 255, 255, 0.88) 56%,
+    rgba(255, 255, 255, 0.96) 60%,
+    rgba(255, 255, 255, 0) 68%
+  );
+  animation: sagb-katana-idle 3.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Secondary trailing razor hairline glint */
+.sagb-btn-sheen::before {
+  width: 20%;
+  left: -64%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.62) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: sagb-katana-idle 3.4s cubic-bezier(0.22, 1, 0.36, 1) 60ms infinite;
+}
+
+/* Staggered high-visibility maroon-rimmed platinum glint on crisp WHITE buttons */
+.sagb-btn-white.sagb-btn-sheen::after {
+  background: linear-gradient(
+    90deg,
+    rgba(90, 10, 14, 0) 0%,
+    rgba(90, 10, 14, 0.24) 30%,
+    rgba(255, 255, 255, 0.98) 54%,
+    rgba(143, 18, 25, 0.28) 66%,
+    rgba(90, 10, 14, 0) 76%
+  );
+  animation: sagb-katana-idle 4.2s cubic-bezier(0.22, 1, 0.36, 1) -1.2s infinite;
+}
+
+.sagb-btn-white.sagb-btn-sheen::before {
+  background: linear-gradient(
+    90deg,
+    rgba(90, 10, 14, 0) 0%,
+    rgba(90, 10, 14, 0.22) 50%,
+    rgba(90, 10, 14, 0) 100%
+  );
+  animation: sagb-katana-idle 4.2s cubic-bezier(0.22, 1, 0.36, 1) -1.14s infinite;
+}
+
+/* Always-on rhythmic katana glint */
+@keyframes sagb-katana-idle {
+  0%,
+  72% {
+    opacity: 0;
+    transform: translate3d(-120%, 0, 0) skewX(-28deg);
+  }
+  78% {
+    opacity: 0.92;
+  }
+  96% {
+    opacity: 0.85;
+    transform: translate3d(420%, 0, 0) skewX(-28deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(420%, 0, 0) skewX(-28deg);
+  }
+}
+
+/* Stronger, faster Overdrive Double Slash on hover / focus-visible */
+@keyframes sagb-katana-overdrive {
+  0% {
+    opacity: 0.45;
+    transform: translate3d(-115%, 0, 0) skewX(-28deg) scaleX(1.3);
+  }
+  16% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(430%, 0, 0) skewX(-28deg) scaleX(1.3);
+  }
+}
+
+.sagb-btn-sheen:hover:not(:disabled)::after,
+.sagb-btn-sheen:focus-visible:not(:disabled)::after {
+  animation: sagb-katana-overdrive 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.sagb-btn-sheen:hover:not(:disabled)::before,
+.sagb-btn-sheen:focus-visible:not(:disabled)::before {
+  animation: sagb-katana-overdrive 320ms cubic-bezier(0.22, 1, 0.36, 1) 75ms forwards;
+}
+
+/* Instant glint reset on active press */
+.sagb-btn-sheen:active:not(:disabled)::before,
+.sagb-btn-sheen:active:not(:disabled)::after,
+button:active:not(:disabled) > .sagb-pill-red::after {
+  animation: none !important;
+  opacity: 0 !important;
+  transform: translate3d(-120%, 0, 0) skewX(-28deg);
+}
+
+/* Crisp directional arrow overdrive micro-shift (-6px in RTL, +6px in LTR) */
+.sagb-btn-sheen .sagb-dir-arrow {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sagb-btn-sheen:hover:not(:disabled) .sagb-dir-arrow,
+.sagb-btn-sheen:focus-visible:not(:disabled) .sagb-dir-arrow {
+  transform: translateX(-6px) scale(1.12);
+}
+html[dir="ltr"] .sagb-btn-sheen:hover:not(:disabled) .sagb-dir-arrow,
+html[dir="ltr"] .sagb-btn-sheen:focus-visible:not(:disabled) .sagb-dir-arrow {
+  transform: rotate(180deg) translateX(-6px) scale(1.12);
+}
+
+/* =====================================================================
+ * Global Anime Atmosphere: Sweeping Speed-Lines & Rising Crimson Embers
+ * ===================================================================== */
+.sagb-speed-line {
+  position: absolute;
+  height: 1.5px;
+  width: 55vw;
+  min-width: 320px;
+  opacity: 0;
+  transform: translate3d(-120%, 0, 0) rotate(-18deg);
+  background: linear-gradient(
+    90deg,
+    rgba(143, 18, 25, 0) 0%,
+    rgba(255, 70, 82, 0.42) 48%,
+    rgba(255, 255, 255, 0.72) 72%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  will-change: transform, opacity;
+}
+
+html.light .sagb-speed-line {
+  background: linear-gradient(
+    90deg,
+    rgba(90, 10, 14, 0) 0%,
+    rgba(90, 10, 14, 0.18) 50%,
+    rgba(143, 18, 25, 0.32) 72%,
+    rgba(90, 10, 14, 0) 100%
+  );
+}
+
+.sagb-speed-line-1 {
+  top: 18%;
+  left: -10%;
+  animation: sagb-speed-sweep 7.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.sagb-speed-line-2 {
+  top: 52%;
+  left: -15%;
+  animation: sagb-speed-sweep 9.2s cubic-bezier(0.22, 1, 0.36, 1) -3.4s infinite;
+}
+.sagb-speed-line-3 {
+  top: 82%;
+  left: -5%;
+  animation: sagb-speed-sweep 11s cubic-bezier(0.22, 1, 0.36, 1) -6.1s infinite;
+}
+
+@keyframes sagb-speed-sweep {
+  0%,
+  76% {
+    opacity: 0;
+    transform: translate3d(-120%, 0, 0) rotate(-18deg);
+  }
+  82% {
+    opacity: 0.75;
+  }
+  96% {
+    opacity: 0.35;
+    transform: translate3d(260%, 0, 0) rotate(-18deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(260%, 0, 0) rotate(-18deg);
+  }
+}
+
+.sagb-ember {
+  position: absolute;
+  bottom: -14px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(255, 190, 190, 0.95) 0%, rgba(143, 18, 25, 0.85) 55%, rgba(90, 10, 14, 0) 100%);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: sagb-ember-rise 10s linear infinite;
+}
+
+html.light .sagb-ember {
+  background: radial-gradient(circle, rgba(143, 18, 25, 0.48) 0%, rgba(90, 10, 14, 0.22) 60%, rgba(90, 10, 14, 0) 100%);
+}
+
+@keyframes sagb-ember-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.7);
+  }
+  12% {
+    opacity: 0.72;
+  }
+  60% {
+    opacity: 0.55;
+    transform: translate3d(28px, -55vh, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-22px, -108vh, 0) scale(0.4);
+  }
 }
 
 /* Living keyframes */
@@ -222,13 +560,13 @@ html.dark .sagb-btn-white span {
 
 @keyframes sagb-pulse-ring {
   0% {
-    box-shadow: 0 0 0 0 rgba(229, 9, 20, 0.7);
+    box-shadow: 0 0 0 0 rgba(138, 11, 11, 0.78);
   }
   70% {
-    box-shadow: 0 0 0 8px rgba(229, 9, 20, 0);
+    box-shadow: 0 0 0 8px rgba(99, 4, 4, 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(229, 9, 20, 0);
+    box-shadow: 0 0 0 0 rgba(99, 4, 4, 0);
   }
 }
 
@@ -284,6 +622,71 @@ html.dark .sagb-btn-white span {
   transform-origin: top center;
 }
 
+/* Function-specific button icon animations */
+button:not(:disabled):active {
+  transform: scale(0.975);
+}
+
+.sagb-act-add svg {
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.sagb-act-add:hover:not(:disabled) svg {
+  transform: rotate(90deg) scale(1.1);
+}
+
+.sagb-act-send svg {
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.sagb-act-send:hover:not(:disabled) svg {
+  transform: translate(-3px, -2px) rotate(-12deg) scale(1.08);
+}
+html[dir="ltr"] .sagb-act-send:hover:not(:disabled) svg {
+  transform: translate(3px, -2px) rotate(12deg) scale(1.08);
+}
+
+.sagb-act-download svg {
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.sagb-act-download:hover:not(:disabled) svg {
+  transform: translateY(2.5px) scale(1.08);
+}
+
+.sagb-act-logout svg {
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.sagb-act-logout:hover:not(:disabled) svg {
+  transform: translateX(-3px);
+}
+html[dir="ltr"] .sagb-act-logout:hover:not(:disabled) svg {
+  transform: translateX(3px);
+}
+
+.sagb-act-spin svg {
+  transition: transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.sagb-act-spin:hover:not(:disabled) svg {
+  transform: rotate(180deg);
+}
+
+/* Subtle press pop for rating/reaction buttons */
+.sagb-act-pop {
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 180ms ease;
+}
+.sagb-act-pop:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.06);
+}
+.sagb-act-pop:active:not(:disabled) {
+  transform: scale(0.9);
+}
+
+/* Smooth directional flip for RTL/LTR arrows */
+html[dir="ltr"] .sagb-dir-arrow {
+  transform: rotate(180deg);
+}
+
 /* Segmented track high contrast */
 .sagb-segmented-track {
   background-color: #f4f4f6;
@@ -313,11 +716,28 @@ html.dark .sagb-modal-surface {
   .sagb-ken-burns,
   .sagb-pulse-dot,
   .sagb-float,
+  .sagb-speed-line,
+  .sagb-ember,
+  .sagb-btn-red,
+  .sagb-pill-red,
   .sagb-bell-hover:hover svg {
     animation: none !important;
   }
-  .sagb-btn-sheen::after {
-    display: none;
+  .sagb-anime-backdrop,
+  .sagb-btn-sheen::before,
+  .sagb-btn-sheen::after,
+  .sagb-pill-red::after,
+  .sagb-panel-hover::after {
+    display: none !important;
+    animation: none !important;
+  }
+  .sagb-btn-sheen .sagb-dir-arrow,
+  .sagb-btn-sheen:hover:not(:disabled) .sagb-dir-arrow,
+  .sagb-btn-red:hover:not(:disabled),
+  .sagb-btn-red:active:not(:disabled),
+  .sagb-panel-hover:hover {
+    transform: none !important;
+    transition: none !important;
   }
 }
 
@@ -380,13 +800,22 @@ html.dark .border-white\/\[0\.14\],
 html.dark .border-white\/\[0\.18\] {
   border-color: var(--border-subtle);
 }
-html.dark .bg-\[\#E50914\],
-html.dark .bg-\[\#FF1E2D\] {
+html.dark .bg-\[\#630404\],
+html.dark .bg-\[\#8A0B0B\] {
   color: var(--btn-text);
 }
-html.dark .hover\:bg-\[\#FF1E2D\]:hover {
+html.dark .hover\:bg-\[\#8A0B0B\]:hover {
   background-color: var(--accent-hover);
   color: var(--btn-text);
+}
+html.dark .text-\[\#630404\],
+html.dark .text-\[\#8A0B0B\],
+html.dark .text-\[\#B52A2A\] {
+  color: var(--accent-text);
+}
+html.dark .sagb-btn-white .text-\[\#630404\],
+html.dark .sagb-btn-white svg.text-\[\#630404\] {
+  color: #630404 !important;
 }
 
 /* =====================================================================
@@ -426,7 +855,7 @@ html.light .bg-\[\#0C1F17\] {
 
 html.light .bg-\[\#220B0E\] {
   background-color: var(--surface);
-  color: #d90416;
+  color: #630404;
   border-color: var(--accent);
 }
 
@@ -484,16 +913,16 @@ html.light .hover\:bg-white\/\[0\.15\]:hover {
 }
 
 /* Active subtle red tints stay crisp on pure white */
-html.light .bg-\[\#E50914\]\/\[0\.05\],
-html.light .bg-\[\#E50914\]\/\[0\.06\],
-html.light .bg-\[\#E50914\]\/10,
-html.light .bg-\[\#E50914\]\/12,
-html.light .bg-\[\#E50914\]\/15,
-html.light .bg-\[\#E50914\]\/20,
-html.light .bg-\[\#E50914\]\/25,
+html.light .bg-\[\#630404\]\/\[0\.05\],
+html.light .bg-\[\#630404\]\/\[0\.06\],
+html.light .bg-\[\#630404\]\/10,
+html.light .bg-\[\#630404\]\/12,
+html.light .bg-\[\#630404\]\/15,
+html.light .bg-\[\#630404\]\/20,
+html.light .bg-\[\#630404\]\/25,
 html.light .bg-red-500\/10,
 html.light .bg-red-500\/20 {
-  background-color: rgba(229, 9, 20, 0.08);
+  background-color: rgba(99, 4, 4, 0.08);
 }
 html.light .bg-amber-500\/12,
 html.light .bg-amber-500\/15,
@@ -529,14 +958,14 @@ html.light .placeholder\:text-zinc-600::placeholder {
 }
 
 /* High-contrast status text in Light Mode */
-html.light .text-\[\#FF1E2D\],
-html.light .text-\[\#FF4D58\],
-html.light .text-\[\#FF6B73\],
+html.light .text-\[\#8A0B0B\],
+html.light .text-\[\#B52A2A\],
+html.light .text-\[\#C94444\],
 html.light .text-red-200,
 html.light .text-red-300,
 html.light .text-red-300\/90,
 html.light .text-red-400 {
-  color: #d90416;
+  color: #630404;
 }
 html.light .text-emerald-200,
 html.light .text-emerald-300,
@@ -581,38 +1010,38 @@ html.light .ring-\[\#14141A\] {
 /* Ensure crisp white text (#FFFFFF) on ALL solid red / dark action elements.
  * Never use broad .bg-black/* descendant overrides — modal cards live inside backdrops!
  * Use data-theme-static="dark" on intentionally dark badges/overlays instead. */
-html.light .bg-\[\#E50914\],
-html.light .bg-\[\#D90416\],
-html.light .bg-\[\#FF1E2D\],
+html.light .bg-\[\#630404\],
+html.light .bg-\[\#520303\],
+html.light .bg-\[\#8A0B0B\],
 html.light .bg-red-500,
 html.light .bg-red-600,
-html.light .hover\:bg-\[\#E50914\]:hover,
-html.light .hover\:bg-\[\#FF1E2D\]:hover,
-html.light .hover\:bg-\[\#D90416\]:hover,
-html.light .bg-\[\#E50914\] .text-white,
-html.light .bg-\[\#FF1E2D\] .text-white,
-html.light .bg-\[\#D90416\] .text-white,
-html.light .bg-\[\#E50914\] *,
-html.light .bg-\[\#FF1E2D\] *,
-html.light .bg-\[\#D90416\] *,
+html.light .hover\:bg-\[\#630404\]:hover,
+html.light .hover\:bg-\[\#8A0B0B\]:hover,
+html.light .hover\:bg-\[\#520303\]:hover,
+html.light .bg-\[\#630404\] .text-white,
+html.light .bg-\[\#8A0B0B\] .text-white,
+html.light .bg-\[\#520303\] .text-white,
+html.light .bg-\[\#630404\] *,
+html.light .bg-\[\#8A0B0B\] *,
+html.light .bg-\[\#520303\] *,
 html.light .bg-red-500 .text-white,
 html.light .bg-red-600 .text-white,
 html.light .theme-keep-white {
   color: var(--btn-text);
 }
-html.light .hover\:bg-\[\#FF1E2D\]:hover,
-html.light .hover\:bg-\[\#D90416\]:hover {
+html.light .hover\:bg-\[\#8A0B0B\]:hover,
+html.light .hover\:bg-\[\#520303\]:hover {
   background-color: var(--accent-hover);
 }
 html.light .theme-keep-white {
   background-color: #ffffff;
 }
-html.light button.bg-\[\#E50914\] svg,
-html.light button.bg-\[\#FF1E2D\] svg,
-html.light button.bg-\[\#D90416\] svg,
-html.light .bg-\[\#E50914\] svg,
-html.light .bg-\[\#FF1E2D\] svg,
-html.light .bg-\[\#D90416\] svg {
+html.light button.bg-\[\#630404\] svg,
+html.light button.bg-\[\#8A0B0B\] svg,
+html.light button.bg-\[\#520303\] svg,
+html.light .bg-\[\#630404\] svg,
+html.light .bg-\[\#8A0B0B\] svg,
+html.light .bg-\[\#520303\] svg {
   color: var(--btn-text);
 }
 
@@ -716,7 +1145,7 @@ html.dark select:-webkit-autofill {
     --bg: #ffffff !important;
     --surface: #ffffff !important;
     --text: #0a0a0a !important;
-    --accent: #e50914 !important;
+    --accent: #630404 !important;
     --btn-text: #ffffff !important;
     background: #ffffff !important;
     color: #0a0a0a !important;
@@ -766,7 +1195,7 @@ html.dark select:-webkit-autofill {
   }
 
   .print-accent-stripe {
-    background: #e50914 !important;
+    background: #630404 !important;
   }
 
   .print-page-footer {

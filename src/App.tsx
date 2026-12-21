@@ -13,16 +13,20 @@ import { PlanningDeptView } from './components/PlanningDeptView';
 import { PointsLeaderboardView } from './components/PointsLeaderboardView';
 import { ProfileView } from './components/ProfileView';
 import { SidebarLayout } from './components/SidebarLayout';
+import { AnimeBackdrop } from './components/AnimeBackdrop';
 import { BrandLogo } from './components/BrandLogo';
+import { CelebrationBurst } from './components/CelebrationBurst';
 import { PortalProvider, usePortal } from './context/PortalContext';
+import { useLang } from './lib/i18n';
 
 const PortalRouter: React.FC = () => {
   const { branding, resolvedLogoUrl, authReady, workspaceLoading, sessionMode, currentUser, activeRoute } = usePortal();
+  const lang = useLang();
 
   if (!authReady || (sessionMode === 'firebase' && workspaceLoading && !currentUser)) {
     return (
       <div
-        dir="rtl"
+        dir={lang === 'en' ? 'ltr' : 'rtl'}
         className="min-h-screen bg-[#070709] text-white flex items-center justify-center p-6"
       >
         <div className="space-y-3 text-center">
@@ -84,7 +88,11 @@ export default function App() {
   return (
     <ErrorBoundary>
       <PortalProvider>
-        <PortalRouter />
+        <AnimeBackdrop />
+        <div className="relative z-10 min-h-screen">
+          <PortalRouter />
+        </div>
+        <CelebrationBurst />
       </PortalProvider>
     </ErrorBoundary>
   );

@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   Star,
   Users,
 } from 'lucide-react';
@@ -22,11 +23,13 @@ import {
 } from '../config/ideaFormFields';
 import { usePortal } from '../context/PortalContext';
 import { useDebouncedValue } from '../hooks/useQuotaGuards';
+import { pickText, useLang } from '../lib/i18n';
 import {
   canAccessDepartment,
   canExportIdeasPdf,
   formatArabicDate,
   formatArabicDateTime,
+  isAdminUser,
   isDepartmentHead,
 } from '../lib/rbac';
 import type { IdeaCategoryId, IdeaStatus, IdeaSubmission } from '../types/sagb';
@@ -64,7 +67,7 @@ const IdeaReviewInline: React.FC<{
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value as IdeaStatus)}
-            className="w-full px-3 py-2 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white focus:border-[#E50914]"
+            className="w-full px-3 py-2 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white focus:border-[#630404]"
           >
             <option value="new">جديدة</option>
             <option value="reviewing">قيد المراجعة</option>
@@ -79,7 +82,7 @@ const IdeaReviewInline: React.FC<{
             value={feedback}
             onChange={(e) => setFeedback(e.target.value)}
             placeholder="أضف توجيهات أو سبب الاعتماد / الرفض..."
-            className="w-full px-3 py-2 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914]"
+            className="w-full px-3 py-2 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404]"
           />
         </div>
       </div>
@@ -87,7 +90,7 @@ const IdeaReviewInline: React.FC<{
         type="button"
         disabled={saving}
         onClick={() => void handleSave()}
-        className="px-4 py-1.5 rounded-lg bg-white/[0.08] hover:bg-[#E50914] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+        className="px-4 py-1.5 rounded-lg bg-white/[0.08] hover:bg-[#630404] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
       >
         {saving ? 'جارٍ الحفظ...' : 'حفظ المراجعة'}
       </button>
@@ -112,7 +115,7 @@ const IdeaRatingBar: React.FC<{
         <div className="flex items-center gap-2">
           <span className="font-bold text-zinc-200">تقييم الفكرة (من 10):</span>
           {myScore ? (
-            <span className="font-bold text-[#FF4D58] tabular-nums">
+            <span className="font-bold text-[#B52A2A] tabular-nums">
               تقييمك: {myScore} / 10
             </span>
           ) : (
@@ -152,11 +155,11 @@ const IdeaRatingBar: React.FC<{
               aria-label={`تقييم ${score} من 10`}
               onMouseEnter={() => setHoveredScore(score)}
               onClick={() => void onRate(score)}
-              className={`h-9 rounded-lg text-xs font-extrabold tabular-nums border transition-all cursor-pointer disabled:opacity-50 disabled:cursor-wait ${
+              className={`sagb-act-pop h-9 rounded-lg text-xs font-extrabold tabular-nums border cursor-pointer disabled:opacity-50 disabled:cursor-wait ${
                 isSelected
-                  ? 'bg-[#E50914] border-[#FF1E2D] text-white shadow-[0_0_14px_rgba(229,9,20,0.4)]'
+                  ? 'bg-[#630404] border-[#8A0B0B] text-white shadow-[0_0_14px_rgba(99, 4, 4,0.4)]'
                   : isFilled
-                  ? 'bg-[#E50914]/25 border-[#E50914]/55 text-white'
+                  ? 'bg-[#630404]/25 border-[#630404]/55 text-white'
                   : 'bg-[#070709] border-white/[0.1] text-zinc-400 hover:border-white/[0.28] hover:text-white'
               }`}
             >
@@ -169,7 +172,7 @@ const IdeaRatingBar: React.FC<{
       {/* Visual Average Progress Bar */}
       <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
         <div
-          className="h-full bg-gradient-to-l from-[#E50914] to-[#FF4D58] transition-all duration-300"
+          className="h-full bg-gradient-to-l from-[#630404] to-[#B52A2A] transition-all duration-300"
           style={{ width: `${count > 0 ? Math.min(100, Math.max(0, avg * 10)) : 0}%` }}
         />
       </div>
@@ -209,6 +212,8 @@ export const IdeasDeptView: React.FC = () => {
   const [featureBusyId, setFeatureBusyId] = useState<string | null>(null);
   const [expandedReviewId, setExpandedReviewId] = useState<string | null>(null);
 
+  const lang = useLang();
+  const isEn = lang === 'en';
   const hasAccess = canAccessDepartment(currentUser, 'ideas');
 
   useEffect(() => {
@@ -221,14 +226,21 @@ export const IdeasDeptView: React.FC = () => {
     return (
       <div className="sagb-panel rounded-xl p-12 text-center max-w-lg mx-auto my-8">
         <Lock className="w-8 h-8 mx-auto mb-3 text-zinc-500" />
-        <h2 className="text-lg font-bold text-white mb-2">قسم الأفكار مقفل</h2>
+        <h2 className="text-lg font-bold text-white mb-2">
+          {pickText(lang, 'قسم الأفكار مقفل', 'Ideas Department Locked')}
+        </h2>
         <p className="text-sm text-[#A1A1AA]">
-          لا يملك حسابك حالياً صلاحية الدخول إلى قسم الأفكار. اطلب من الإدارة منحك الوصول.
+          {pickText(
+            lang,
+            'لا يملك حسابك حالياً صلاحية الدخول إلى قسم الأفكار. اطلب من الإدارة منحك الوصول.',
+            'Your account does not currently have access to the Ideas department. Ask an admin to grant access.'
+          )}
         </p>
       </div>
     );
   }
 
+  const isAdmin = isAdminUser(currentUser);
   const isHead = isDepartmentHead(currentUser, 'ideas');
   const canExport = canExportIdeasPdf(currentUser);
 
@@ -324,11 +336,33 @@ export const IdeasDeptView: React.FC = () => {
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-white mb-1">قسم الأفكار</h2>
+            <div className="flex flex-wrap items-center gap-2.5 mb-1">
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
+                {pickText(lang, 'قسم الأفكار', 'Ideas Department')}
+              </h2>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold border border-[#630404]/40 bg-[#630404]/12 text-[#630404]">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>
+                  {isAdmin
+                    ? pickText(lang, 'أدمن — تحكم كامل', 'Admin — Full Control')
+                    : isHead
+                    ? pickText(lang, 'مدير القسم — صلاحية كاملة هنا فقط', 'Dept Head — Full Access Here')
+                    : pickText(lang, 'عضو — نشر وتقييم', 'Member — Post & Rate')}
+                </span>
+              </span>
+            </div>
             <p className="text-sm text-[#A1A1AA]">
               {isHead
-                ? 'استعرض أفكار الفريق وقيّمها، واحفظ أبرز الأفكار لتصدير تقرير PDF عربي متكامل.'
-                : 'اقترح أفكارك الإبداعية، تفاعل مع أفكار زملائك، وقيّم كل فكرة من 10.'}
+                ? pickText(
+                    lang,
+                    'يمكنك نشر أفكارك والتفاعل والتقييم ومراجعة أفكار فريقك وتصدير تقرير PDF ضمن قسم الأفكار فقط.',
+                    'You can post your own ideas, rate, review, feature, and export PDF reports strictly inside Ideas.'
+                  )
+                : pickText(
+                    lang,
+                    'اقترح أفكارك الإبداعية، تفاعل مع أفكار زملائك، وقيّم كل فكرة من 10.',
+                    'Submit creative ideas, collaborate with teammates, and rate every idea out of 10.'
+                  )}
             </p>
           </div>
 
@@ -338,19 +372,19 @@ export const IdeasDeptView: React.FC = () => {
                 type="button"
                 disabled={ideasForPdf.length === 0}
                 onClick={handleOpenPdf}
-                className="sagb-btn-white sagb-btn-sheen inline-flex items-center gap-2 px-4 py-2.5 rounded-xl disabled:opacity-45 text-sm font-extrabold cursor-pointer whitespace-nowrap"
+                className="sagb-btn-white sagb-btn-sheen sagb-act-download inline-flex items-center gap-2 px-4 py-2.5 rounded-xl disabled:opacity-45 text-sm font-extrabold cursor-pointer whitespace-nowrap"
               >
-                <FileDown className="w-4 h-4 text-[#E50914]" />
-                <span>طباعة / تصدير PDF</span>
+                <FileDown className="w-4 h-4 text-[#630404]" />
+                <span>{pickText(lang, 'طباعة / تصدير PDF', 'Print / Export PDF')}</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => setSuggestOpen(true)}
-              className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer whitespace-nowrap"
+              className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-add inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
-              <span>اقترح فكرة</span>
+              <span>{pickText(lang, 'اقترح فكرة', 'Suggest Idea')}</span>
             </button>
           </div>
         </div>
@@ -361,26 +395,26 @@ export const IdeasDeptView: React.FC = () => {
             <button
               type="button"
               onClick={() => setActiveTab('feed')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-colors cursor-pointer border ${
+              className={`sagb-act-pop inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold cursor-pointer border ${
                 activeTab === 'feed'
-                  ? 'bg-[#E50914] border-[#E50914] text-white'
+                  ? 'sagb-btn-red border-[#630404] text-white'
                   : 'bg-[#0F0F13] border-white/[0.08] text-[#A1A1AA] hover:text-white'
               }`}
             >
               <Lightbulb className="w-4 h-4" />
-              <span>جميع الأفكار</span>
+              <span>{pickText(lang, 'جميع الأفكار', 'All Ideas')}</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('featured')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-colors cursor-pointer border ${
+              className={`sagb-act-pop inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold cursor-pointer border ${
                 activeTab === 'featured'
-                  ? 'bg-[#E50914] border-[#E50914] text-white'
+                  ? 'sagb-btn-red border-[#630404] text-white'
                   : 'bg-[#0F0F13] border-white/[0.08] text-[#A1A1AA] hover:text-white'
               }`}
             >
               <Star className="w-4 h-4" />
-              <span>أبرز الأفكار</span>
+              <span>{pickText(lang, 'أبرز الأفكار', 'Featured')}</span>
               {featuredCountBadge > 0 && (
                 <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-black/30 tabular-nums">
                   {featuredCountBadge}
@@ -394,10 +428,10 @@ export const IdeasDeptView: React.FC = () => {
               type="button"
               disabled={featuredLoading}
               onClick={() => void loadFeaturedIdeas(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-xs font-semibold text-zinc-300 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+              className="sagb-act-spin inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-xs font-semibold text-zinc-300 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${featuredLoading ? 'animate-spin' : ''}`} />
-              <span>تحديث القائمة</span>
+              <span>{pickText(lang, 'تحديث القائمة', 'Refresh')}</span>
             </button>
           )}
         </div>
@@ -412,7 +446,7 @@ export const IdeasDeptView: React.FC = () => {
                 onClick={() => setCategoryFilter('all')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
                   categoryFilter === 'all'
-                    ? 'bg-[#E50914] text-white border-[#E50914]'
+                    ? 'bg-[#630404] text-white border-[#630404]'
                     : 'bg-[#0F0F13] text-[#A1A1AA] border-white/[0.08] hover:text-white'
                 }`}
               >
@@ -439,14 +473,20 @@ export const IdeasDeptView: React.FC = () => {
 
             {/* Search */}
             <div className="relative w-full lg:w-64">
-              <Search className="w-4 h-4 text-zinc-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search
+                className={`w-4 h-4 text-zinc-500 absolute ${
+                  isEn ? 'left-3' : 'right-3'
+                } top-1/2 -translate-y-1/2 pointer-events-none`}
+              />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="ابحث بالعنوان أو الكاتب..."
-                aria-label="ابحث في الأفكار"
-                className="w-full pr-9 pl-3 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914]"
+                placeholder={pickText(lang, 'ابحث بالعنوان أو الكاتب...', 'Search title or author...')}
+                aria-label={pickText(lang, 'ابحث في الأفكار', 'Search ideas')}
+                className={`w-full ${
+                  isEn ? 'pl-9 pr-3' : 'pr-9 pl-3'
+                } py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404]`}
               />
             </div>
           </div>
@@ -455,7 +495,7 @@ export const IdeasDeptView: React.FC = () => {
           {activeTab === 'featured' && (
             <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-[#0F0F13] border border-white/[0.08]">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-300">
-                <Calendar className="w-3.5 h-3.5 text-[#FF4D58]" />
+                <Calendar className="w-3.5 h-3.5 text-[#B52A2A]" />
                 <span>تصفية حسب تاريخ الحفظ:</span>
               </span>
               <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -465,7 +505,7 @@ export const IdeasDeptView: React.FC = () => {
                     type="date"
                     value={fromDate}
                     onChange={(e) => setFromDate(e.target.value)}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#14141A] border border-white/[0.12] text-white text-xs focus:border-[#E50914]"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#14141A] border border-white/[0.12] text-white text-xs focus:border-[#630404]"
                   />
                 </label>
                 <label className="inline-flex items-center gap-1.5 text-zinc-400">
@@ -474,7 +514,7 @@ export const IdeasDeptView: React.FC = () => {
                     type="date"
                     value={toDate}
                     onChange={(e) => setToDate(e.target.value)}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#14141A] border border-white/[0.12] text-white text-xs focus:border-[#E50914]"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#14141A] border border-white/[0.12] text-white text-xs focus:border-[#630404]"
                   />
                 </label>
                 {(fromDate || toDate) && (
@@ -484,7 +524,7 @@ export const IdeasDeptView: React.FC = () => {
                       setFromDate('');
                       setToDate('');
                     }}
-                    className="text-xs font-semibold text-[#FF4D58] hover:underline cursor-pointer"
+                    className="text-xs font-semibold text-[#B52A2A] hover:underline cursor-pointer"
                   >
                     مسح التاريخ
                   </button>
@@ -502,7 +542,7 @@ export const IdeasDeptView: React.FC = () => {
         {/* Ideas List */}
         {activeTab === 'featured' && featuredLoading && !featuredLoaded ? (
           <div className="sagb-panel rounded-xl p-12 text-center">
-            <Loader2 className="w-7 h-7 mx-auto mb-3 text-[#E50914] animate-spin" />
+            <Loader2 className="w-7 h-7 mx-auto mb-3 text-[#630404] animate-spin" />
             <p className="text-sm text-[#A1A1AA]">جارٍ تحميل أبرز الأفكار...</p>
           </div>
         ) : visibleIdeas.length === 0 ? (
@@ -522,10 +562,10 @@ export const IdeasDeptView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSuggestOpen(true)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] text-white text-sm font-bold cursor-pointer"
+                className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-add inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>اقترح فكرة</span>
+                <span>{pickText(lang, 'اقترح فكرة', 'Suggest Idea')}</span>
               </button>
             )}
           </div>
@@ -594,7 +634,7 @@ export const IdeasDeptView: React.FC = () => {
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${
                             isFeatured
                               ? 'bg-amber-500/15 border-amber-500/45 text-amber-300 hover:bg-amber-500/25'
-                              : 'bg-[#070709] border-white/[0.14] text-zinc-200 hover:border-[#E50914] hover:text-white'
+                              : 'bg-[#070709] border-white/[0.14] text-zinc-200 hover:border-[#630404] hover:text-white'
                           }`}
                         >
                           {isFeatured ? (
@@ -683,7 +723,7 @@ export const IdeasDeptView: React.FC = () => {
               onClick={() => void loadMoreIdeas()}
               className="sagb-btn-white sagb-btn-sheen inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer disabled:opacity-50"
             >
-              {ideasLoadingMore && <Loader2 className="w-4 h-4 animate-spin text-[#E50914]" />}
+              {ideasLoadingMore && <Loader2 className="w-4 h-4 animate-spin text-[#630404]" />}
               <span>{ideasLoadingMore ? 'جارٍ التحميل...' : 'تحميل المزيد من الأفكار'}</span>
             </button>
           </div>

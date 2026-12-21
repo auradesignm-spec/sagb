@@ -62,7 +62,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
         aria-label={isLight ? 'التبديل إلى الوضع الليلي' : 'التبديل إلى الوضع النهاري'}
         title={isLight ? 'الوضع النهاري — اضغط لليلي' : 'الوضع الليلي — اضغط للنهاري'}
         onClick={handleToggle}
-        className={`relative inline-flex items-center w-14 h-8 p-1 rounded-full border-2 transition-colors duration-200 cursor-pointer shrink-0 select-none focus:outline-none focus-visible:outline-none focus-visible:border-[#E50914] ${
+        className={`relative inline-flex items-center w-14 h-8 p-1 rounded-full border-2 transition-colors duration-200 cursor-pointer shrink-0 select-none focus:outline-none focus-visible:outline-none focus-visible:border-[#630404] ${
           isLight
             ? 'justify-end bg-[#FFFFFF] border-[#0A0A0A]'
             : 'justify-start bg-[#000000] border-white'
@@ -86,7 +86,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
         <motion.span
           layout
           transition={{ type: 'spring', stiffness: 520, damping: 32 }}
-          className="relative z-10 w-5 h-5 rounded-full bg-[#E50914] text-white shadow-md flex items-center justify-center"
+          className="relative z-10 w-5 h-5 rounded-full bg-[#630404] text-white shadow-md flex items-center justify-center"
         >
           {isLight ? (
             <Sun className="w-3 h-3 text-white" />
@@ -105,17 +105,17 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
       aria-checked={isLight}
       aria-label={isLight ? 'التبديل إلى الوضع الليلي' : 'التبديل إلى الوضع النهاري'}
       onClick={handleToggle}
-      className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border transition-colors duration-200 cursor-pointer select-none focus:outline-none focus-visible:outline-none focus-visible:border-[#E50914] ${
+      className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border transition-colors duration-200 cursor-pointer select-none focus:outline-none focus-visible:outline-none focus-visible:border-[#630404] ${
         isLight
-          ? 'bg-[#FFFFFF] border-[#0A0A0A]/20 hover:border-[#E50914] text-[#0A0A0A]'
-          : 'bg-[#000000] border-white/20 hover:border-[#E50914] text-white'
+          ? 'bg-[#FFFFFF] border-[#0A0A0A]/20 hover:border-[#630404] text-[#0A0A0A]'
+          : 'bg-[#000000] border-white/20 hover:border-[#630404] text-white'
       } ${className}`}
     >
       <span className="flex items-center gap-2.5 text-sm font-bold whitespace-nowrap">
         {isLight ? (
-          <Sun className="w-4 h-4 text-[#E50914] shrink-0" />
+          <Sun className="w-4 h-4 text-[#630404] shrink-0" />
         ) : (
-          <Moon className="w-4 h-4 text-[#FF1E2D] shrink-0" />
+          <Moon className="w-4 h-4 text-[#8A0B0B] shrink-0" />
         )}
         <span>{isLight ? 'الوضع النهاري' : 'الوضع الليلي'}</span>
       </span>
@@ -125,7 +125,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
         aria-hidden="true"
         className={`relative inline-flex items-center w-12 h-7 p-0.5 rounded-full border-2 transition-colors duration-200 shrink-0 ${
           isLight
-            ? 'justify-end bg-[#E50914] border-[#E50914]'
+            ? 'justify-end bg-[#630404] border-[#630404]'
             : 'justify-start bg-[#000000] border-white/80'
         }`}
       >

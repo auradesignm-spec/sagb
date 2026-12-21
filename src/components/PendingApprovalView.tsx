@@ -66,7 +66,7 @@ export const PendingApprovalView: React.FC = () => {
     >
       <div className="max-w-lg w-full sagb-panel rounded-2xl overflow-hidden">
         <div
-          className={`h-1.5 w-full ${isRejected ? 'bg-red-500' : 'bg-[#E50914]'}`}
+          className={`h-1.5 w-full ${isRejected ? 'bg-red-500' : 'bg-[#630404]'}`}
         />
         <div className="p-8 space-y-6">
           <div className="flex items-center justify-between gap-4">
@@ -166,7 +166,7 @@ export const PendingApprovalView: React.FC = () => {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="مثال: مصمم جرافيك / أخصائي محتوى"
-                className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914]"
+                className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404]"
                 required
               />
             </div>
@@ -180,7 +180,7 @@ export const PendingApprovalView: React.FC = () => {
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="اذكر القسم الذي ترغب بالانضمام إليه أو نبذة سريعة..."
-                className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914] resize-none"
+                className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404] resize-none"
               />
             </div>
             {error && (
@@ -193,7 +193,7 @@ export const PendingApprovalView: React.FC = () => {
               <button
                 type="submit"
                 disabled={saving}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-60 text-white text-sm font-bold sagb-cta-glow cursor-pointer transition-colors"
+                className="sagb-btn-red sagb-btn-sheen sagb-cta-glow flex-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
               >
                 <Send className="w-4 h-4" />
                 <span>{isRejected ? 'إعادة إرسال الطلب' : 'تحديث بيانات الطلب'}</span>

@@ -35,7 +35,7 @@ export class ErrorBoundary extends Component<Props, State> {
           className="min-h-screen bg-[#070709] text-white flex items-center justify-center p-6"
         >
           <div className="max-w-md w-full sagb-panel rounded-xl p-8 text-center">
-            <div className="w-12 h-12 mx-auto mb-4 rounded-lg bg-[#E50914]/15 border border-[#E50914]/30 flex items-center justify-center text-[#FF1E2D]">
+            <div className="w-12 h-12 mx-auto mb-4 rounded-lg bg-[#630404]/15 border border-[#630404]/30 flex items-center justify-center text-[#8A0B0B]">
               <AlertTriangle className="w-6 h-6" />
             </div>
             <h2 className="text-xl font-bold mb-2">تعذّر عرض هذه الصفحة</h2>
@@ -45,7 +45,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <button
               type="button"
               onClick={() => this.setState({ hasError: false, message: '' })}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] text-white text-sm font-semibold transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#630404] hover:bg-[#8A0B0B] text-white text-sm font-semibold transition-colors cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
               <span>إعادة المحاولة</span>

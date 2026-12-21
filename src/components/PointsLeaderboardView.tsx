@@ -73,7 +73,7 @@ export const PointsLeaderboardView: React.FC = () => {
         <section className={`${isAdmin ? 'lg:col-span-7' : 'lg:col-span-12'} sagb-panel rounded-xl overflow-hidden`}>
           <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between">
             <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <Trophy className="w-4 h-4 text-[#FF1E2D]" />
+              <Trophy className="w-4 h-4 text-[#8A0B0B]" />
               <span>الترتيب العام</span>
             </h3>
             <span className="text-xs text-[#A1A1AA] tabular-nums">{formatMembersCount(leaderboard.length)}</span>
@@ -128,7 +128,7 @@ export const PointsLeaderboardView: React.FC = () => {
         {isAdmin && (
           <section className="lg:col-span-5 sagb-panel rounded-xl p-6">
             <h3 className="text-base font-bold text-white mb-4 flex items-center gap-2">
-              <Award className="w-4 h-4 text-[#FF1E2D]" />
+              <Award className="w-4 h-4 text-[#8A0B0B]" />
               <span>تعديل رصيد النقاط</span>
             </h3>
 
@@ -168,7 +168,7 @@ export const PointsLeaderboardView: React.FC = () => {
                   id="pts-member"
                   value={targetUserId || members[0]?.uid || ''}
                   onChange={(e) => setTargetUserId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#E50914]"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#630404]"
                 >
                   {members.map((m) => (
                     <option key={m.uid} value={m.uid}>
@@ -190,7 +190,7 @@ export const PointsLeaderboardView: React.FC = () => {
                     max={5000}
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm font-mono tabular-nums text-white focus:border-[#E50914]"
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm font-mono tabular-nums text-white focus:border-[#630404]"
                   />
                 </div>
                 <div>
@@ -201,7 +201,7 @@ export const PointsLeaderboardView: React.FC = () => {
                     id="pts-cat"
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#E50914]"
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#630404]"
                   >
                     {POINTS_CATEGORIES.map((c) => (
                       <option key={c} value={c}>
@@ -222,7 +222,7 @@ export const PointsLeaderboardView: React.FC = () => {
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   placeholder="اكتب السبب الواضح الذي سيظهر في سجل العضو..."
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914] resize-none"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404] resize-none"
                 />
               </div>
 
@@ -235,7 +235,7 @@ export const PointsLeaderboardView: React.FC = () => {
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full py-2.5 px-5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-sm sagb-cta-glow transition-all cursor-pointer"
+                className="sagb-btn-red sagb-btn-sheen sagb-cta-glow w-full py-2.5 px-5 rounded-lg disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-sm cursor-pointer"
               >
                 {submitting
                   ? 'جارٍ اعتماد الحركة...'

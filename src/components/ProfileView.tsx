@@ -44,7 +44,10 @@ export const ProfileView: React.FC = () => {
   const myTasks = tasks.filter((t) => t.assigneeId === currentUser.uid);
   const myHistory = pointsLedger.filter((p) => p.targetUserId === currentUser.uid);
   const myDepartments = departments.filter(
-    (d) => currentUser.role === 'admin' || currentUser.departmentIds.includes(d.id)
+    (d) =>
+      currentUser.role === 'admin' ||
+      currentUser.departmentIds.includes(d.id) ||
+      currentUser.headDepartmentIds.includes(d.id)
   );
 
   const startEdit = () => {
@@ -97,17 +100,17 @@ export const ProfileView: React.FC = () => {
     <div className="space-y-6">
       {/* Futuristic Player Card */}
       <section className="sagb-panel rounded-xl overflow-hidden relative">
-        <div className="h-1.5 w-full bg-gradient-to-l from-[#E50914] via-[#FF1E2D]/60 to-transparent" />
+        <div className="h-1.5 w-full bg-gradient-to-l from-[#630404] via-[#8A0B0B]/60 to-transparent" />
         <div className="p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
           <div className="flex flex-col sm:flex-row sm:items-start gap-5 flex-1 min-w-0">
             <Avatar
               name={currentUser.displayName}
               src={currentUser.photoURL}
               size="xl"
-              className="border-[#E50914]/40 shrink-0"
+              className="border-[#630404]/40 shrink-0"
             />
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-semibold text-[#FF1E2D] mb-1">
+              <div className="text-xs font-semibold text-[#8A0B0B] mb-1">
                 {roleLabelArabic(currentUser.role)} · {tier.label}
               </div>
               <h2 className="text-2xl sm:text-3xl font-extrabold text-white mb-1 truncate">
@@ -181,7 +184,7 @@ export const ProfileView: React.FC = () => {
             </div>
             <div className="w-full h-2 rounded-full bg-white/[0.08] overflow-hidden">
               <div
-                className="h-full bg-[#E50914] transition-all duration-500"
+                className="h-full bg-[#630404] transition-all duration-500"
                 style={{ width: `${tier.progressPercent}%` }}
               />
             </div>
@@ -225,7 +228,7 @@ export const ProfileView: React.FC = () => {
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   maxLength={80}
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white focus:border-[#E50914]"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white focus:border-[#630404]"
                   required
                 />
               </div>
@@ -242,7 +245,7 @@ export const ProfileView: React.FC = () => {
                     onChange={(e) => setTitle(e.target.value)}
                     maxLength={80}
                     placeholder="مثال: المدير العام / سوبر أدمن"
-                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-[#E50914]/45 text-sm text-white focus:border-[#E50914]"
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-[#630404]/45 text-sm text-white focus:border-[#630404]"
                     required
                   />
                 ) : (
@@ -261,7 +264,7 @@ export const ProfileView: React.FC = () => {
                     aria-label="رمز الدولة"
                     value={phoneCountryCode}
                     onChange={(e) => setPhoneCountryCode(e.target.value)}
-                    className="col-span-5 px-2.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white focus:border-[#E50914]"
+                    className="col-span-5 px-2.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white focus:border-[#630404]"
                     required
                   >
                     <option value="">رمز الدولة</option>
@@ -278,7 +281,7 @@ export const ProfileView: React.FC = () => {
                     value={phoneLocal}
                     onChange={(e) => setPhoneLocal(e.target.value)}
                     placeholder="50 123 4567"
-                    className="col-span-7 px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white text-right font-mono focus:border-[#E50914]"
+                    className="col-span-7 px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white text-right font-mono focus:border-[#630404]"
                     required
                   />
                 </div>
@@ -293,7 +296,7 @@ export const ProfileView: React.FC = () => {
                     aria-label="رمز دولة هاتف الطوارئ"
                     value={emergencyPhoneCountryCode}
                     onChange={(e) => setEmergencyPhoneCountryCode(e.target.value)}
-                    className="col-span-5 px-2.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white focus:border-[#E50914]"
+                    className="col-span-5 px-2.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white focus:border-[#630404]"
                   >
                     {COUNTRY_DIAL_OPTIONS.map((c) => (
                       <option key={c.code} value={c.dialCode}>
@@ -308,7 +311,7 @@ export const ProfileView: React.FC = () => {
                     value={emergencyPhoneLocal}
                     onChange={(e) => setEmergencyPhoneLocal(e.target.value)}
                     placeholder="50 987 6543"
-                    className="col-span-7 px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white text-right font-mono focus:border-[#E50914]"
+                    className="col-span-7 px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white text-right font-mono focus:border-[#630404]"
                   />
                 </div>
               </div>
@@ -325,7 +328,7 @@ export const ProfileView: React.FC = () => {
                   onChange={(e) => setPhotoURL(e.target.value)}
                   maxLength={500}
                   placeholder="https://example.com/avatar.jpg"
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white text-right font-mono focus:border-[#E50914]"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white text-right font-mono focus:border-[#630404]"
                 />
               </div>
             </div>
@@ -340,7 +343,7 @@ export const ProfileView: React.FC = () => {
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-60 text-white text-xs font-bold sagb-cta-glow cursor-pointer transition-colors"
+                className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center gap-2 px-5 py-2 rounded-lg disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>{saving ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}</span>
@@ -354,7 +357,7 @@ export const ProfileView: React.FC = () => {
         {/* Points History */}
         <section className="lg:col-span-7 sagb-panel rounded-xl p-6">
           <h3 className="text-base font-bold text-white mb-4 flex items-center gap-2">
-            <Award className="w-4 h-4 text-[#FF1E2D]" />
+            <Award className="w-4 h-4 text-[#8A0B0B]" />
             <span>سجل النقاط الشخصي</span>
           </h3>
           <div className="divide-y divide-white/[0.06]">
@@ -389,7 +392,7 @@ export const ProfileView: React.FC = () => {
         <div className="lg:col-span-5 space-y-6">
           <section className="sagb-panel rounded-xl p-6">
             <h3 className="text-base font-bold text-white mb-4 flex items-center gap-2">
-              <Clock className="w-4 h-4 text-[#FF1E2D]" />
+              <Clock className="w-4 h-4 text-[#8A0B0B]" />
               <span>مهامي الحالية</span>
             </h3>
             <div className="divide-y divide-white/[0.06]">
@@ -417,7 +420,7 @@ export const ProfileView: React.FC = () => {
 
           <section className="sagb-panel rounded-xl p-6">
             <h3 className="text-base font-bold text-white mb-4 flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#FF1E2D]" />
+              <Sparkles className="w-4 h-4 text-[#8A0B0B]" />
               <span>الإنجازات والأوسمة</span>
             </h3>
             <ul className="space-y-2.5">

@@ -48,7 +48,7 @@ export const Avatar: React.FC<AvatarProps> = ({
           className="w-full h-full object-cover object-top"
         />
       ) : (
-        <span className="bg-gradient-to-br from-[#E50914]/30 to-transparent w-full h-full flex items-center justify-center">
+        <span className="bg-gradient-to-br from-[#630404]/30 to-transparent w-full h-full flex items-center justify-center">
           {getInitials(name)}
         </span>
       )}

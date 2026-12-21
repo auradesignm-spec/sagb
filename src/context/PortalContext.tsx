@@ -50,6 +50,7 @@ import {
   trackWrite,
 } from '../lib/quotaTelemetry';
 import { dispatchNotificationEvent } from '../lib/notifications';
+import { triggerCelebration } from '../lib/celebration';
 import {
   canPromoteToHead,
   computeEffectiveRole,
@@ -466,6 +467,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const ideasLastDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
   const featuredFetchedAtRef = useRef<number>(0);
   const featuredInFlightRef = useRef<boolean>(false);
+  const lastCelebratedPointsRef = useRef<{ uid: string; points: number } | null>(null);
+  const selfAwardedPointsRef = useRef<number>(0);
   const onboardNotifiedRef = useRef<Set<string>>(
     (() => {
       const set = new Set<string>();
@@ -546,6 +549,32 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const name = (branding.siteName || DEFAULT_BRANDING.siteName).trim();
     document.title = `${name} — بوابة القيادة الداخلية`;
   }, [branding.siteName]);
+
+  useEffect(() => {
+    if (!currentUser) {
+      lastCelebratedPointsRef.current = null;
+      return;
+    }
+    const prev = lastCelebratedPointsRef.current;
+    if (!prev || prev.uid !== currentUser.uid) {
+      lastCelebratedPointsRef.current = { uid: currentUser.uid, points: currentUser.points };
+      return;
+    }
+    if (currentUser.points > prev.points) {
+      const gained = currentUser.points - prev.points;
+      if (selfAwardedPointsRef.current === currentUser.points) {
+        selfAwardedPointsRef.current = 0;
+      } else {
+        triggerCelebration({
+          title: 'مبروك! حصلت على نقاط جديدة',
+          subtitle: `رصيدك الحالي: ${currentUser.points} نقطة`,
+          badge: `+${gained}`,
+          tone: 'points',
+        });
+      }
+    }
+    lastCelebratedPointsRef.current = { uid: currentUser.uid, points: currentUser.points };
+  }, [currentUser]);
 
   useEffect(() => {
     let active = true;
@@ -675,7 +704,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       try {
         if (section === 'ideas') {
-          if (!isAdminRole && !meProfile.departmentIds.includes('ideas')) {
+          if (
+            !isAdminRole &&
+            !meProfile.departmentIds.includes('ideas') &&
+            !meProfile.headDepartmentIds.includes('ideas')
+          ) {
             setIdeas([]);
             setIdeasHasMore(false);
             ideasLastDocRef.current = null;
@@ -700,7 +733,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           sectionFetchedAtRef.current.ideas = Date.now();
         } else if (section === 'tasks') {
           const tasksQuery =
-            isAdminRole || meProfile.departmentIds.includes('planning')
+            isAdminRole ||
+            meProfile.departmentIds.includes('planning') ||
+            meProfile.headDepartmentIds.includes('planning')
               ? query(collection(db, 'tasks'), limit(40))
               : query(
                   collection(db, 'tasks'),
@@ -3125,6 +3160,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       showToast(`تم تسجيل ${sign} نقطة لـ ${target.displayName}`);
+      if (input.delta > 0) {
+        if (currentUser.uid === target.uid) {
+          selfAwardedPointsRef.current = target.points + input.delta;
+        }
+        triggerCelebration({
+          title: `مبارك! نقاط جديدة`,
+          subtitle: `${target.displayName} — ${entry.reason}`,
+          badge: `${sign}`,
+          tone: 'points',
+        });
+      }
       return true;
     },
     [currentUser, members, showToast]
@@ -3133,7 +3179,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const loadMoreIdeas = useCallback(async () => {
     if (!currentUser) return;
     const hasAccess =
-      currentUser.role === 'admin' || currentUser.departmentIds.includes('ideas');
+      currentUser.role === 'admin' ||
+      currentUser.departmentIds.includes('ideas') ||
+      currentUser.headDepartmentIds.includes('ideas');
     if (!hasAccess || !ideasLastDocRef.current || ideasLoadingMore || !ideasHasMore) return;
     if (inFlightMutationsRef.current.has('ideas:loadMore')) {
       trackDeduped();
@@ -3178,7 +3226,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (force = false) => {
       if (!currentUser) return;
       const hasAccess =
-        currentUser.role === 'admin' || currentUser.departmentIds.includes('ideas');
+        currentUser.role === 'admin' ||
+        currentUser.departmentIds.includes('ideas') ||
+        currentUser.headDepartmentIds.includes('ideas');
       if (!hasAccess) {
         setFeaturedIdeas([]);
         setFeaturedLoaded(true);
@@ -3317,6 +3367,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
       }
       showToast('تم نشر الفكرة بنجاح في قسم الأفكار');
+      triggerCelebration({
+        title: 'تم نشر فكرتك بنجاح!',
+        subtitle: newIdea.title,
+        tone: 'publish',
+      });
       return true;
     },
     [currentUser, departments, members, pushNotificationEvent, showToast]
@@ -3326,7 +3381,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (ideaId: string, score: number): Promise<boolean> => {
       if (!currentUser) return false;
       const hasAccess =
-        currentUser.role === 'admin' || currentUser.departmentIds.includes('ideas');
+        currentUser.role === 'admin' ||
+        currentUser.departmentIds.includes('ideas') ||
+        currentUser.headDepartmentIds.includes('ideas');
       if (!hasAccess) {
         showToast('التقييم متاح لأعضاء قسم الأفكار فقط.', 'error');
         return false;
@@ -3624,6 +3681,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
       showToast('تمت إضافة المهمة إلى لوحة التخطيط');
+      triggerCelebration({
+        title: 'تمت إضافة مهمة جديدة!',
+        subtitle: newTask.title,
+        tone: 'publish',
+      });
       return true;
     },
     [currentUser, members, showToast]
@@ -3647,6 +3709,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt: serverTimestamp(),
         });
         trackWrite(1);
+        if (status === 'done' && previous) {
+          triggerCelebration({
+            title: 'أُنجزت المهمة بنجاح!',
+            subtitle: previous.title,
+            tone: 'success',
+          });
+        }
       } catch {
         if (previous) {
           setTasks((prev) => prev.map((t) => (t.id === taskId ? previous : t)));
@@ -3691,6 +3760,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
       showToast('تم نشر التعميم الرسمي');
+      triggerCelebration({
+        title: 'تم نشر التعميم الرسمي!',
+        subtitle: newAnn.title,
+        tone: 'publish',
+      });
       return true;
     },
     [currentUser, showToast]

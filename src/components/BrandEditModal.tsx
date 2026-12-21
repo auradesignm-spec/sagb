@@ -304,11 +304,11 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
             className="relative z-10 w-full max-w-lg my-auto rounded-2xl sagb-modal-surface shadow-2xl overflow-hidden"
           >
-            <div className="h-1.5 bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A]" />
+            <div className="h-1.5 bg-gradient-to-l from-[#8A0B0B] via-[#630404] to-[#3F0202]" />
 
             <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[#E50914] text-white flex items-center justify-center shrink-0 shadow-lg shadow-[#E50914]/35">
+                <div className="w-9 h-9 rounded-xl bg-[#630404] text-white flex items-center justify-center shrink-0 shadow-lg shadow-[#630404]/35">
                   <Sparkles className="w-4 h-4 text-white" />
                 </div>
                 <div className="min-w-0">
@@ -361,7 +361,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     className="sagb-btn-white inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer shrink-0"
                     title="استعادة الشعار النصي الافتراضي"
                   >
-                    <RotateCcw className="w-3.5 h-3.5 text-[#E50914]" />
+                    <RotateCcw className="w-3.5 h-3.5 text-[#630404]" />
                     <span>افتراضي</span>
                   </button>
                 )}
@@ -374,7 +374,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     htmlFor="brand-site-name"
                     className="block text-xs font-bold text-[var(--text)]"
                   >
-                    اسم العلامة / الموقع <span className="text-[#E50914]">*</span>
+                    اسم العلامة / الموقع <span className="text-[#630404]">*</span>
                   </label>
                   <input
                     id="brand-site-name"
@@ -390,7 +390,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                       }
                     }}
                     placeholder="مثال: ساجب"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] focus:border-[#E50914] focus:outline-none text-sm font-semibold transition-colors"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] focus:border-[#630404] focus:outline-none text-sm font-semibold transition-colors"
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -407,7 +407,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     value={logoMark}
                     placeholder={deriveLogoMark(siteName, DEFAULT_BRANDING.logoMark)}
                     onChange={(e) => setLogoMark(e.target.value)}
-                    className="w-full text-center px-2.5 py-2.5 rounded-xl border border-[var(--border)] focus:border-[#E50914] focus:outline-none text-sm font-extrabold"
+                    className="w-full text-center px-2.5 py-2.5 rounded-xl border border-[var(--border)] focus:border-[#630404] focus:outline-none text-sm font-extrabold"
                   />
                 </div>
               </div>
@@ -421,7 +421,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                   <button
                     type="button"
                     onClick={handleResetCopy}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#E50914] hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#630404] hover:underline cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
                     <span>استعادة النصوص الافتراضية</span>
@@ -443,7 +443,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     value={authTitle}
                     onChange={(e) => setAuthTitle(e.target.value)}
                     placeholder={DEFAULT_BRANDING.authTitle}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] focus:border-[#E50914] focus:outline-none text-sm font-semibold transition-colors"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] focus:border-[#630404] focus:outline-none text-sm font-semibold transition-colors"
                   />
                 </div>
 
@@ -461,7 +461,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     value={authSubtitle}
                     onChange={(e) => setAuthSubtitle(e.target.value)}
                     placeholder={DEFAULT_BRANDING.authSubtitle}
-                    className="w-full px-3.5 py-2 rounded-xl border border-[var(--border)] focus:border-[#E50914] focus:outline-none text-sm transition-colors"
+                    className="w-full px-3.5 py-2 rounded-xl border border-[var(--border)] focus:border-[#630404] focus:outline-none text-sm transition-colors"
                   />
                 </div>
 
@@ -479,7 +479,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     value={heroTitle}
                     onChange={(e) => setHeroTitle(e.target.value)}
                     placeholder={DEFAULT_BRANDING.heroTitle}
-                    className="w-full px-3.5 py-2 rounded-xl border border-[var(--border)] focus:border-[#E50914] focus:outline-none text-sm transition-colors"
+                    className="w-full px-3.5 py-2 rounded-xl border border-[var(--border)] focus:border-[#630404] focus:outline-none text-sm transition-colors"
                   />
                 </div>
               </div>
@@ -491,7 +491,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowUrlInput((prev) => !prev)}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#E50914] hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#630404] hover:underline cursor-pointer"
                   >
                     <Link2 className="w-3.5 h-3.5" />
                     <span>{showUrlInput ? 'إخفاء الرابط' : 'استخدام رابط صورة'}</span>
@@ -514,12 +514,12 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                 >
                   {uploading ? (
                     <>
-                      <Upload className="w-4 h-4 animate-bounce text-[#E50914]" />
+                      <Upload className="w-4 h-4 animate-bounce text-[#630404]" />
                       <span>جارٍ رفع الشعار...</span>
                     </>
                   ) : (
                     <>
-                      <ImagePlus className="w-4 h-4 text-[#E50914]" />
+                      <ImagePlus className="w-4 h-4 text-[#630404]" />
                       <span>
                         {previewLogoUrl
                           ? 'تغيير صورة الشعار (ثابتة أو متحركة)'
@@ -543,7 +543,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                         setLogoUrl(e.target.value);
                       }}
                       placeholder="https://example.com/logo.gif"
-                      className="w-full px-3.5 py-2 rounded-xl border border-[var(--border)] focus:border-[#E50914] focus:outline-none text-xs font-mono transition-colors"
+                      className="w-full px-3.5 py-2 rounded-xl border border-[var(--border)] focus:border-[#630404] focus:outline-none text-xs font-mono transition-colors"
                     />
                     <p className="text-[11px] text-[var(--text)] opacity-70">
                       يدعم روابط https:// المباشرة (GIF، WebP متحركة، PNG، SVG).
@@ -553,7 +553,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
               </div>
 
               {localNotice && (
-                <div className="p-3 rounded-xl border border-[#E50914]/50 bg-[#E50914]/10 text-xs font-semibold text-[var(--text)] leading-relaxed">
+                <div className="p-3 rounded-xl border border-[#630404]/50 bg-[#630404]/10 text-xs font-semibold text-[var(--text)] leading-relaxed">
                   {localNotice}
                 </div>
               )}
@@ -561,7 +561,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
               {error && (
                 <div
                   role="alert"
-                  className="p-3 rounded-xl border border-[#E50914] bg-[#E50914]/12 text-xs font-bold text-[#E50914]"
+                  className="p-3 rounded-xl border border-[#630404] bg-[#630404]/12 text-xs font-bold text-[#630404]"
                 >
                   {error}
                 </div>

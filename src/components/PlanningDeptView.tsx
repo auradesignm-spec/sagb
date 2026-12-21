@@ -1,14 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, Lock, Plus } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Lock, Plus, ShieldCheck } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
+import { pickText, useLang } from '../lib/i18n';
 import { canAccessDepartment, isAdminUser, isDepartmentHead } from '../lib/rbac';
 import { createTaskSchema } from '../lib/validation';
 import type { TaskPriority, TaskStatus } from '../types/sagb';
 
-const COLUMNS: Array<{ status: TaskStatus; label: string }> = [
-  { status: 'todo', label: 'للتنفيذ' },
-  { status: 'in_progress', label: 'قيد التنفيذ' },
-  { status: 'done', label: 'مكتملة' },
+const COLUMNS: Array<{ status: TaskStatus; ar: string; en: string }> = [
+  { status: 'todo', ar: 'للتنفيذ', en: 'To Do' },
+  { status: 'in_progress', ar: 'قيد التنفيذ', en: 'In Progress' },
+  { status: 'done', ar: 'مكتملة', en: 'Done' },
 ];
 
 const PRIORITY_LABELS: Record<TaskPriority, { label: string; className: string }> = {
@@ -31,20 +32,28 @@ export const PlanningDeptView: React.FC = () => {
   const [dueDate, setDueDate] = useState(defaultDueDate);
   const [error, setError] = useState('');
 
+  const lang = useLang();
+  const isEn = lang === 'en';
   if (!canAccessDepartment(currentUser, 'planning')) {
     return (
       <div className="sagb-panel rounded-xl p-12 text-center max-w-lg mx-auto my-8">
         <Lock className="w-8 h-8 mx-auto mb-3 text-zinc-500" />
-        <h2 className="text-lg font-bold text-white mb-2">قسم التخطيط مقفل</h2>
+        <h2 className="text-lg font-bold text-white mb-2">
+          {pickText(lang, 'قسم التخطيط مقفل', 'Planning Department Locked')}
+        </h2>
         <p className="text-sm text-[#A1A1AA]">
-          لا يملك حسابك حالياً صلاحية الدخول إلى قسم التخطيط.
+          {pickText(
+            lang,
+            'لا يملك حسابك حالياً صلاحية الدخول إلى قسم التخطيط.',
+            'Your account does not currently have access to the Planning department.'
+          )}
         </p>
       </div>
     );
   }
 
-  const isPlanningManager =
-    isAdminUser(currentUser) || isDepartmentHead(currentUser, 'planning');
+  const isAdmin = isAdminUser(currentUser);
+  const isPlanningManager = isAdmin || isDepartmentHead(currentUser, 'planning');
   const canCreate = isPlanningManager;
   const deptTasks = tasks.filter((t) => t.departmentId === 'planning');
 
@@ -81,19 +90,37 @@ export const PlanningDeptView: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-white mb-1">قسم التخطيط</h2>
+          <div className="flex flex-wrap items-center gap-2.5 mb-1">
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
+              {pickText(lang, 'قسم التخطيط', 'Planning Department')}
+            </h2>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold border border-[#630404]/40 bg-[#630404]/12 text-[#630404]">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>
+                {isAdmin
+                  ? pickText(lang, 'أدمن — تحكم كامل', 'Admin — Full Control')
+                  : isPlanningManager
+                  ? pickText(lang, 'مدير القسم — صلاحية كاملة هنا فقط', 'Dept Head — Full Access Here')
+                  : pickText(lang, 'عضو — متابعة المهام', 'Member — Track Tasks')}
+              </span>
+            </span>
+          </div>
           <p className="text-sm text-[#A1A1AA]">
-            متابعة المهام التشغيلية ومواعيد التسليم عبر مراحل التنفيذ.
+            {pickText(
+              lang,
+              'متابعة المهام التشغيلية ومواعيد التسليم عبر مراحل التنفيذ.',
+              'Track operational tasks and deadlines across execution stages.'
+            )}
           </p>
         </div>
         {canCreate && (
           <button
             type="button"
             onClick={() => setShowForm((prev) => !prev)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] text-white text-sm font-bold sagb-cta-glow transition-colors cursor-pointer self-start sm:self-auto"
+            className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-add inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer self-start sm:self-auto whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            <span>مهمة جديدة</span>
+            <span>{pickText(lang, 'مهمة جديدة', 'New Task')}</span>
           </button>
         )}
       </div>
@@ -111,7 +138,7 @@ export const PlanningDeptView: React.FC = () => {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="مثال: تجهيز خطة محتوى يناير"
-                className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#E50914]"
+                className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#630404]"
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -161,7 +188,7 @@ export const PlanningDeptView: React.FC = () => {
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="ملاحظات تنفيذية مختصرة..."
-                className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#E50914]"
+                className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#630404]"
               />
             </div>
             <div>
@@ -182,16 +209,17 @@ export const PlanningDeptView: React.FC = () => {
           <div className="flex items-center gap-3">
             <button
               type="submit"
-              className="px-5 py-2 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] text-white text-sm font-bold cursor-pointer"
+              className="sagb-btn-red sagb-btn-sheen sagb-act-add inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer"
             >
-              إضافة المهمة
+              <Plus className="w-4 h-4" />
+              <span>{pickText(lang, 'إضافة المهمة', 'Add Task')}</span>
             </button>
             <button
               type="button"
               onClick={() => setShowForm(false)}
-              className="px-4 py-2 rounded-lg text-sm text-zinc-400 hover:text-white cursor-pointer"
+              className="sagb-btn-white px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer"
             >
-              إلغاء
+              {pickText(lang, 'إلغاء', 'Cancel')}
             </button>
           </div>
         </form>
@@ -204,12 +232,16 @@ export const PlanningDeptView: React.FC = () => {
           return (
             <section key={col.status} className="sagb-panel rounded-xl p-4 space-y-3 min-h-[340px]">
               <div className="pb-3 border-b border-white/[0.08] flex items-center justify-between">
-                <h3 className="text-sm font-extrabold text-white">{col.label}</h3>
+                <h3 className="text-sm font-extrabold text-white">
+                  {isEn ? col.en : col.ar}
+                </h3>
                 <span className="font-mono text-xs text-[#A1A1AA] tabular-nums">{colTasks.length}</span>
               </div>
 
               {colTasks.length === 0 ? (
-                <div className="py-10 text-center text-xs text-zinc-500">لا توجد مهام في هذه المرحلة.</div>
+                <div className="py-10 text-center text-xs text-zinc-500">
+                  {pickText(lang, 'لا توجد مهام في هذه المرحلة.', 'No tasks in this stage.')}
+                </div>
               ) : (
                 <div className="space-y-3">
                   {colTasks.map((task) => {
@@ -217,9 +249,14 @@ export const PlanningDeptView: React.FC = () => {
                     const next = stepStatus(task.status, 'next');
                     const prio = PRIORITY_LABELS[task.priority];
                     return (
-                      <div key={task.id} className="p-4 rounded-lg bg-[#0F0F13] border border-white/[0.08] space-y-2.5">
+                      <div
+                        key={task.id}
+                        className="sagb-panel-hover p-4 rounded-xl bg-[#0F0F13] border border-white/[0.08] space-y-2.5"
+                      >
                         <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className={`font-semibold ${prio.className}`}>أولوية {prio.label}</span>
+                          <span className={`font-semibold ${prio.className}`}>
+                            {pickText(lang, 'أولوية', 'Priority')} {prio.label}
+                          </span>
                           <span className="font-mono text-zinc-500 tabular-nums">{task.dueDate}</span>
                         </div>
                         <h4 className="text-sm font-bold text-white">{task.title}</h4>
@@ -229,25 +266,25 @@ export const PlanningDeptView: React.FC = () => {
                         <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
                           <span className="text-xs text-zinc-400 truncate">{task.assigneeName}</span>
                           {(isPlanningManager || task.assigneeId === currentUser?.uid) && (
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex items-center gap-1.5 shrink-0">
                               {prev && (
                                 <button
                                   type="button"
-                                  aria-label="إرجاع المهمة للمرحلة السابقة"
+                                  aria-label={pickText(lang, 'إرجاع المهمة للمرحلة السابقة', 'Move to previous stage')}
                                   onClick={() => void updateTaskStatus(task.id, prev)}
-                                  className="p-1.5 rounded bg-white/[0.05] hover:bg-white/[0.12] text-zinc-300 cursor-pointer"
+                                  className="sagb-act-pop p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.15] text-zinc-200 cursor-pointer"
                                 >
-                                  <ArrowRight className="w-3.5 h-3.5" />
+                                  <ArrowRight className="w-3.5 h-3.5 sagb-dir-arrow" />
                                 </button>
                               )}
                               {next && (
                                 <button
                                   type="button"
-                                  aria-label="نقل المهمة للمرحلة التالية"
+                                  aria-label={pickText(lang, 'نقل المهمة للمرحلة التالية', 'Move to next stage')}
                                   onClick={() => void updateTaskStatus(task.id, next)}
-                                  className="p-1.5 rounded bg-white/[0.05] hover:bg-[#E50914] text-zinc-200 cursor-pointer transition-colors"
+                                  className="sagb-act-pop sagb-btn-red p-1.5 rounded-lg cursor-pointer"
                                 >
-                                  <ArrowLeft className="w-3.5 h-3.5" />
+                                  <ArrowLeft className="w-3.5 h-3.5 sagb-dir-arrow" />
                                 </button>
                               )}
                             </div>

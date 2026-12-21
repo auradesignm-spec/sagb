@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Lightbulb, Send, X } from 'lucide-react';
 import { IDEA_CATEGORIES } from '../config/ideaFormFields';
+import { pickText, useLang } from '../lib/i18n';
 import { suggestIdeaSchema } from '../lib/validation';
 import type { IdeaCategoryId } from '../types/sagb';
 
@@ -25,6 +26,8 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
   const [category, setCategory] = useState<IdeaCategoryId | ''>('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  const lang = useLang();
+  const isEn = lang === 'en';
   const submittingRef = useRef(false);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -96,7 +99,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
     <AnimatePresence>
       {open && (
         <div
-          dir="rtl"
+          dir={isEn ? 'ltr' : 'rtl'}
           role="dialog"
           aria-modal="true"
           aria-labelledby="suggest-idea-modal-title"
@@ -119,11 +122,11 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="relative z-10 w-full max-w-xl rounded-2xl sagb-modal-surface shadow-2xl overflow-hidden my-auto"
           >
-            <div className="h-1.5 bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A]" />
+            <div className="h-1.5 bg-gradient-to-l from-[#8A0B0B] via-[#630404] to-[#3F0202]" />
 
             <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#E50914] text-white flex items-center justify-center shrink-0 shadow-lg shadow-[#E50914]/35 sagb-float">
+                <div className="w-10 h-10 rounded-xl bg-[#630404] text-white flex items-center justify-center shrink-0 shadow-lg shadow-[#630404]/35 sagb-float">
                   <Lightbulb className="w-5 h-5 text-white" />
                 </div>
                 <div>
@@ -131,10 +134,14 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                     id="suggest-idea-modal-title"
                     className="text-lg font-extrabold text-[var(--text)] leading-tight"
                   >
-                    اقترح فكرة
+                    {pickText(lang, 'اقترح فكرة', 'Suggest an Idea')}
                   </h2>
                   <p className="text-xs text-[var(--text)] opacity-70">
-                    شارك فكرتك الإبداعية ليطّلع عليها ويقيّمها فريق قسم الأفكار.
+                    {pickText(
+                      lang,
+                      'شارك فكرتك الإبداعية ليطّلع عليها ويقيّمها فريق قسم الأفكار.',
+                      'Share your creative idea for the Ideas department team to review and rate.'
+                    )}
                   </p>
                 </div>
               </div>
@@ -156,7 +163,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                   htmlFor="suggest-idea-title"
                   className="block text-sm font-extrabold text-[var(--text)] mb-1.5"
                 >
-                  عنوان الفكرة <span className="text-[#E50914]">*</span>
+                  عنوان الفكرة <span className="text-[#630404]">*</span>
                 </label>
                 <input
                   ref={titleInputRef}
@@ -171,11 +178,11 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                   }}
                   maxLength={140}
                   placeholder="مثال: حملة تفاعلية قصيرة لإطلاق الموسم الجديد"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] text-sm font-semibold focus:border-[#E50914] focus:outline-none transition-colors"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] text-sm font-semibold focus:border-[#630404] focus:outline-none transition-colors"
                 />
                 <div className="mt-1 flex items-center justify-between gap-2">
                   {fieldErrors.title ? (
-                    <p role="alert" className="text-xs font-bold text-[#E50914]">
+                    <p role="alert" className="text-xs font-bold text-[#630404]">
                       {fieldErrors.title}
                     </p>
                   ) : (
@@ -195,7 +202,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                   htmlFor="suggest-idea-description"
                   className="block text-sm font-extrabold text-[var(--text)] mb-1.5"
                 >
-                  شرح الفكرة <span className="text-[#E50914]">*</span>
+                  شرح الفكرة <span className="text-[#630404]">*</span>
                 </label>
                 <textarea
                   id="suggest-idea-description"
@@ -209,11 +216,11 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                   }}
                   maxLength={2500}
                   placeholder="اشرح تفاصيل الفكرة، طريقة تنفيذها، والقيمة المتوقعة للجمهور أو العميل..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] text-sm focus:border-[#E50914] focus:outline-none resize-y transition-colors leading-relaxed"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] text-sm focus:border-[#630404] focus:outline-none resize-y transition-colors leading-relaxed"
                 />
                 <div className="mt-1 flex items-center justify-between gap-2">
                   {fieldErrors.description ? (
-                    <p role="alert" className="text-xs font-bold text-[#E50914]">
+                    <p role="alert" className="text-xs font-bold text-[#630404]">
                       {fieldErrors.description}
                     </p>
                   ) : (
@@ -230,7 +237,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
               {/* Idea Category — 4 Exact Radio Options */}
               <fieldset>
                 <legend className="block text-sm font-extrabold text-[var(--text)] mb-2">
-                  نوع الفكرة <span className="text-[#E50914]">*</span>
+                  نوع الفكرة <span className="text-[#630404]">*</span>
                 </legend>
                 <div className="grid sm:grid-cols-2 gap-2.5">
                   {IDEA_CATEGORIES.map((cat) => {
@@ -242,8 +249,8 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                         whileTap={{ scale: 0.985 }}
                         className={`flex items-center gap-3 px-3.5 py-3 rounded-xl border-2 transition-colors cursor-pointer select-none ${
                           selected
-                            ? 'bg-[#E50914]/12 border-[#E50914] text-[var(--text)] shadow-sm shadow-[#E50914]/20'
-                            : 'border-[var(--border)] text-[var(--text)] hover:border-[#E50914]/60'
+                            ? 'bg-[#630404]/12 border-[#630404] text-[var(--text)] shadow-sm shadow-[#630404]/20'
+                            : 'border-[var(--border)] text-[var(--text)] hover:border-[#630404]/60'
                         }`}
                       >
                         <input
@@ -262,7 +269,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                         <span
                           aria-hidden="true"
                           className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
-                            selected ? 'border-[#E50914]' : 'border-[var(--border)]'
+                            selected ? 'border-[#630404]' : 'border-[var(--border)]'
                           }`}
                         >
                           {selected && (
@@ -270,7 +277,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                               initial={{ scale: 0 }}
                               animate={{ scale: 1 }}
                               transition={{ type: 'spring', stiffness: 500, damping: 25 }}
-                              className="w-2 h-2 rounded-full bg-[#E50914]"
+                              className="w-2 h-2 rounded-full bg-[#630404]"
                             />
                           )}
                         </span>
@@ -282,14 +289,14 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                   })}
                 </div>
                 {fieldErrors.category && (
-                  <p role="alert" className="text-xs font-bold text-[#E50914] mt-1.5">
+                  <p role="alert" className="text-xs font-bold text-[#630404] mt-1.5">
                     {fieldErrors.category}
                   </p>
                 )}
               </fieldset>
 
               {fieldErrors.form && (
-                <p role="alert" className="text-xs font-bold text-[#E50914]">
+                <p role="alert" className="text-xs font-bold text-[#630404]">
                   {fieldErrors.form}
                 </p>
               )}
@@ -302,17 +309,21 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                   onClick={resetAndClose}
                   className="sagb-btn-white px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-40"
                 >
-                  إلغاء
+                  {pickText(lang, 'إلغاء', 'Cancel')}
                 </button>
                 <motion.button
                   type="submit"
                   disabled={submitting}
                   whileHover={{ y: -1, scale: 1.02 }}
-                  whileTap={{ scale: 0.97 }}
-                  className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center gap-2 px-6 py-2.5 rounded-xl disabled:opacity-60 disabled:cursor-not-allowed text-sm font-extrabold cursor-pointer min-w-[116px] justify-center"
+                  whileTap={{ scale: 0.96 }}
+                  className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-send inline-flex items-center gap-2 px-6 py-2.5 rounded-xl disabled:opacity-60 disabled:cursor-not-allowed text-sm font-extrabold cursor-pointer min-w-[116px] justify-center"
                 >
                   <Send className="w-4 h-4" />
-                  <span>{submitting ? 'جارٍ النشر...' : 'نشر'}</span>
+                  <span>
+                    {submitting
+                      ? pickText(lang, 'جارٍ النشر...', 'Publishing...')
+                      : pickText(lang, 'نشر', 'Publish')}
+                  </span>
                 </motion.button>
               </div>
             </form>

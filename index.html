@@ -25,9 +25,15 @@
           root.classList.add(mode);
           root.setAttribute('data-theme', mode);
           root.style.colorScheme = mode;
+          var savedLang = window.localStorage.getItem('sagb_lang_v1');
+          var lang = savedLang === 'en' ? 'en' : 'ar';
+          root.lang = lang;
+          root.dir = lang === 'en' ? 'ltr' : 'rtl';
+          root.setAttribute('data-lang', lang);
         } catch (e) {
           document.documentElement.classList.add('dark');
           document.documentElement.setAttribute('data-theme', 'dark');
+          document.documentElement.setAttribute('data-lang', 'ar');
         }
       })();
     </script>
@@ -38,7 +44,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[var(--bg)] text-[var(--text)] antialiased selection:bg-[#E50914]/30 selection:text-white">
+  <body class="bg-[var(--bg)] text-[var(--text)] antialiased selection:bg-[#630404]/35 selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

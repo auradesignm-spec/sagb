@@ -12,6 +12,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
+import { pickText, useLang } from '../lib/i18n';
 import {
   calculateTier,
   canAccessDepartment,
@@ -19,6 +20,7 @@ import {
   formatArabicDate,
   formatMembersCount,
   isAdminUser,
+  isDepartmentHead,
   roleLabelArabic,
 } from '../lib/rbac';
 import type { AppRoute, DepartmentSlug } from '../types/sagb';
@@ -51,6 +53,8 @@ export const DashboardView: React.FC = () => {
     setActiveRoute,
   } = usePortal();
 
+  const lang = useLang();
+  const isEn = lang === 'en';
   if (!currentUser) return null;
 
   const isAdmin = isAdminUser(currentUser);
@@ -62,32 +66,34 @@ export const DashboardView: React.FC = () => {
   const topMembers = [...members].sort((a, b) => b.points - a.points).slice(0, 4);
 
   const primaryAction: { label: string; route: AppRoute } = isAdmin
-    ? { label: 'إدارة الصلاحيات', route: 'admin-roles' }
+    ? { label: pickText(lang, 'إدارة الصلاحيات', 'Manage Roles'), route: 'admin-roles' }
     : canAccessDepartment(currentUser, 'ideas')
-    ? { label: 'إرسال فكرة جديدة', route: 'dept-ideas' }
-    : { label: 'عرض الملف الشخصي', route: 'profile' };
+    ? { label: pickText(lang, 'إرسال فكرة جديدة', 'Submit New Idea'), route: 'dept-ideas' }
+    : { label: pickText(lang, 'عرض الملف الشخصي', 'View Profile'), route: 'profile' };
 
   const kpis = [
     {
-      label: 'الأعضاء النشطون',
+      label: pickText(lang, 'الأعضاء النشطون', 'Active Members'),
       value: members.length,
-      hint: 'مسجلون في البوابة',
+      hint: pickText(lang, 'مسجلون في البوابة', 'Registered in portal'),
       accent: false,
     },
     {
-      label: 'إجمالي الأفكار',
+      label: pickText(lang, 'إجمالي الأفكار', 'Total Ideas'),
       value: ideas.length,
-      hint: formatApprovedIdeasCount(ideas.filter((i) => i.status === 'approved').length),
+      hint: isEn
+        ? `${ideas.filter((i) => i.status === 'approved').length} approved`
+        : formatApprovedIdeasCount(ideas.filter((i) => i.status === 'approved').length),
       accent: false,
     },
     {
-      label: 'النقاط الممنوحة',
+      label: pickText(lang, 'النقاط الممنوحة', 'Points Awarded'),
       value: totalPointsAwarded,
-      hint: 'موثقة في السجل الرسمي',
+      hint: pickText(lang, 'موثقة في السجل الرسمي', 'Logged in official ledger'),
       accent: true,
     },
     {
-      label: 'نقاطي ورتبتي',
+      label: pickText(lang, 'نقاطي ورتبتي', 'My Points & Tier'),
       value: currentUser.points,
       hint: myTier.label,
       hintClass: myTier.colorClass,
@@ -106,18 +112,21 @@ export const DashboardView: React.FC = () => {
       >
         <div>
           <p className="text-sm text-[var(--text)] opacity-70 mb-1">
-            مرحباً {currentUser.displayName} · {roleLabelArabic(currentUser.role)}
+            {pickText(lang, 'مرحباً', 'Welcome')} {currentUser.displayName} ·{' '}
+            {roleLabelArabic(currentUser.role)}
           </p>
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--text)]">
-            ملخص قيادة وكالة ساجب
+            {pickText(lang, 'ملخص قيادة وكالة ساجب', 'SAGB Leadership Overview')}
           </h2>
         </div>
         <motion.button
           type="button"
           whileHover={{ y: -2, scale: 1.02 }}
-          whileTap={{ scale: 0.97 }}
+          whileTap={{ scale: 0.96 }}
           onClick={() => setActiveRoute(primaryAction.route)}
-          className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
+          className={`sagb-btn-red sagb-btn-sheen sagb-cta-glow ${
+            isAdmin ? '' : 'sagb-act-add'
+          } inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto`}
         >
           {isAdmin ? <Shield className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
           <span>{primaryAction.label}</span>
@@ -130,10 +139,10 @@ export const DashboardView: React.FC = () => {
           initial={{ opacity: 0, scale: 0.98 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ duration: 0.35 }}
-          className="sagb-panel sagb-panel-hover rounded-xl p-5 border-[#E50914]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          className="sagb-panel sagb-panel-hover rounded-xl p-5 border-[#630404]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
         >
           <div className="flex items-center gap-3.5">
-            <div className="w-10 h-10 rounded-xl bg-[#E50914] text-white flex items-center justify-center shrink-0 sagb-pulse-dot">
+            <div className="w-10 h-10 rounded-xl bg-[#630404] text-white flex items-center justify-center shrink-0 sagb-pulse-dot">
               <UserPlus className="w-5 h-5" />
             </div>
             <div>
@@ -175,7 +184,7 @@ export const DashboardView: React.FC = () => {
             <div className="text-xs font-bold text-[var(--text)] opacity-70 mb-2">{kpi.label}</div>
             <div
               className={`font-mono text-2xl sm:text-3xl font-bold tabular-nums ${
-                kpi.accent ? 'text-[#E50914]' : 'text-[var(--text)]'
+                kpi.accent ? 'text-[#630404]' : 'text-[var(--text)]'
               }`}
             >
               {kpi.value}
@@ -192,24 +201,34 @@ export const DashboardView: React.FC = () => {
       </section>
 
       {/* Accessible Departments */}
-      <section aria-label="الأقسام الداخلية" className="space-y-4">
+      <section aria-label={pickText(lang, 'الأقسام الداخلية', 'Internal Departments')} className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-          <h3 className="text-lg font-extrabold text-[var(--text)]">الأقسام التشغيلية</h3>
+          <h3 className="text-lg font-extrabold text-[var(--text)]">
+            {pickText(lang, 'الأقسام التشغيلية', 'Operational Departments')}
+          </h3>
           <span className="text-xs text-[var(--text)] opacity-65">
-            تظهر صلاحيات الدخول وفق إعدادات الإدارة
+            {pickText(
+              lang,
+              'تظهر صلاحيات الدخول وفق إعدادات الإدارة',
+              'Department access follows your assigned role & permissions'
+            )}
           </span>
         </div>
         <div className="grid md:grid-cols-3 gap-4">
           {departments.map((dept, idx) => {
             const Icon = DEPT_ICONS[dept.slug];
             const allowed = canAccessDepartment(currentUser, dept.slug);
+            const isDeptHead = isDepartmentHead(currentUser, dept.slug);
             const deptMembersCount = members.filter(
-              (m) => m.role === 'admin' || m.departmentIds.includes(dept.slug)
+              (m) =>
+                m.role === 'admin' ||
+                m.departmentIds.includes(dept.slug) ||
+                m.headDepartmentIds.includes(dept.slug)
             ).length;
             const headNames = dept.headIds
               .map((id) => members.find((m) => m.uid === id)?.displayName)
               .filter(Boolean)
-              .join('، ');
+              .join(isEn ? ', ' : '، ');
 
             return (
               <motion.button
@@ -219,10 +238,10 @@ export const DashboardView: React.FC = () => {
                 variants={cardVariants}
                 initial="hidden"
                 animate="show"
-                whileTap={allowed ? { scale: 0.985 } : undefined}
+                whileTap={allowed ? { scale: 0.98 } : undefined}
                 disabled={!allowed}
                 onClick={() => allowed && setActiveRoute(`dept-${dept.slug}` as AppRoute)}
-                className={`group text-right sagb-panel rounded-xl p-6 flex flex-col justify-between min-h-[190px] ${
+                className={`group ${isEn ? 'text-left' : 'text-right'} sagb-panel rounded-xl p-6 flex flex-col justify-between min-h-[190px] ${
                   allowed ? 'sagb-panel-hover cursor-pointer' : 'opacity-50 cursor-not-allowed'
                 }`}
               >
@@ -231,14 +250,23 @@ export const DashboardView: React.FC = () => {
                     <div
                       className={`w-11 h-11 rounded-xl flex items-center justify-center transition-transform duration-200 ${
                         allowed
-                          ? 'bg-[#E50914] text-white shadow-lg shadow-[#E50914]/30 group-hover:scale-110 group-hover:-rotate-3'
+                          ? 'bg-[#630404] text-white shadow-lg shadow-[#630404]/30 group-hover:scale-110 group-hover:-rotate-3'
                           : 'border border-[var(--border)] text-[var(--text)] opacity-60'
                       }`}
                     >
                       <Icon className="w-5 h-5" />
                     </div>
                     {allowed ? (
-                      <ArrowLeft className="w-4 h-4 text-[#E50914] transition-transform duration-200 group-hover:-translate-x-1.5" />
+                      <div className="flex items-center gap-2">
+                        {isDeptHead && (
+                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-[#630404]/15 text-[#630404] border border-[#630404]/35">
+                            {isAdmin
+                              ? pickText(lang, 'أدمن', 'Admin')
+                              : pickText(lang, 'صلاحية كاملة', 'Full Access')}
+                          </span>
+                        )}
+                        <ArrowLeft className="w-4 h-4 text-[#630404] sagb-dir-arrow transition-transform duration-200 group-hover:-translate-x-1.5" />
+                      </div>
                     ) : (
                       <Lock className="w-4 h-4 text-[var(--text)] opacity-50" />
                     )}
@@ -249,10 +277,14 @@ export const DashboardView: React.FC = () => {
                   </p>
                 </div>
                 <div className="pt-4 mt-4 border-t border-[var(--border-subtle)] flex flex-wrap items-center gap-2 text-xs text-[var(--text)] opacity-65">
-                  <span className="tabular-nums">{formatMembersCount(deptMembersCount)}</span>
+                  <span className="tabular-nums">
+                    {isEn ? `${deptMembersCount} members` : formatMembersCount(deptMembersCount)}
+                  </span>
                   <span aria-hidden="true">·</span>
                   <span className="truncate">
-                    {headNames ? `المدير: ${headNames}` : 'دون مدير معين'}
+                    {headNames
+                      ? `${pickText(lang, 'المدير:', 'Head:')} ${headNames}`
+                      : pickText(lang, 'دون مدير معين', 'No head assigned')}
                   </span>
                 </div>
               </motion.button>
@@ -271,14 +303,16 @@ export const DashboardView: React.FC = () => {
           className="lg:col-span-7 sagb-panel rounded-xl p-6"
         >
           <div className="flex items-center justify-between mb-5">
-            <h3 className="text-lg font-extrabold text-[var(--text)]">أحدث النشاطات</h3>
+            <h3 className="text-lg font-extrabold text-[var(--text)]">
+              {pickText(lang, 'أحدث النشاطات', 'Recent Activity')}
+            </h3>
             {isAdmin && (
               <button
                 type="button"
                 onClick={() => setActiveRoute('dept-management')}
-                className="text-xs font-extrabold text-[#E50914] hover:underline cursor-pointer"
+                className="text-xs font-extrabold text-[#630404] hover:underline cursor-pointer"
               >
-                سجل التدقيق الكامل
+                {pickText(lang, 'سجل التدقيق الكامل', 'Full Audit Log')}
               </button>
             )}
           </div>
@@ -323,15 +357,15 @@ export const DashboardView: React.FC = () => {
         >
           <div className="flex items-center justify-between mb-5">
             <h3 className="text-lg font-extrabold text-[var(--text)] flex items-center gap-2">
-              <Trophy className="w-4 h-4 text-[#E50914] sagb-float" />
-              <span>لوحة الصدارة</span>
+              <Trophy className="w-4 h-4 text-[#630404] sagb-float" />
+              <span>{pickText(lang, 'لوحة الصدارة', 'Leaderboard')}</span>
             </h3>
             <button
               type="button"
               onClick={() => setActiveRoute('admin-points')}
-              className="text-xs font-extrabold text-[#E50914] hover:underline cursor-pointer"
+              className="text-xs font-extrabold text-[#630404] hover:underline cursor-pointer"
             >
-              عرض الكل
+              {pickText(lang, 'عرض الكل', 'View All')}
             </button>
           </div>
           <div className="divide-y divide-[var(--border-subtle)]">
@@ -344,7 +378,7 @@ export const DashboardView: React.FC = () => {
                   <span
                     className={`font-mono text-sm font-extrabold w-6 h-6 rounded-full flex items-center justify-center tabular-nums shrink-0 ${
                       index === 0
-                        ? 'bg-[#E50914] text-white shadow-sm shadow-[#E50914]/40'
+                        ? 'bg-[#630404] text-white shadow-sm shadow-[#630404]/40'
                         : 'text-[var(--text)] opacity-65'
                     }`}
                   >
@@ -360,7 +394,7 @@ export const DashboardView: React.FC = () => {
                     </div>
                   </div>
                 </div>
-                <span className="font-mono text-sm font-extrabold text-[#E50914] tabular-nums shrink-0">
+                <span className="font-mono text-sm font-extrabold text-[#630404] tabular-nums shrink-0">
                   {member.points}
                 </span>
               </div>

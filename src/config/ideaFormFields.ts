@@ -14,9 +14,9 @@ export const IDEA_CATEGORIES: readonly IdeaCategoryMeta[] = [
   {
     id: 'marketing',
     label: 'الأفكار التسويقية',
-    textClass: 'text-[#FF4D58]',
-    borderClass: 'border-[#E50914]/45',
-    bgClass: 'bg-[#E50914]/12',
+    textClass: 'text-[#B52A2A]',
+    borderClass: 'border-[#630404]/45',
+    bgClass: 'bg-[#630404]/12',
     pdfBg: '#FEE2E2',
     pdfText: '#B91C1C',
   },

@@ -27,10 +27,12 @@ import {
   isAdminUser,
   roleLabelArabic,
 } from '../lib/rbac';
+import { pickText, useLang, type LangMode } from '../lib/i18n';
 import type { AppRoute, DepartmentSlug } from '../types/sagb';
 import { Avatar } from './Avatar';
 import { BrandEditModal } from './BrandEditModal';
 import { BrandLogo } from './BrandLogo';
+import { LanguageToggle } from './LanguageToggle';
 import { ThemeToggle } from './ThemeToggle';
 
 interface NavItem {
@@ -41,16 +43,32 @@ interface NavItem {
   department?: DepartmentSlug;
 }
 
-const ROUTE_TITLES: Record<AppRoute, { title: string; section: string }> = {
-  dashboard: { title: 'لوحة القيادة الرئيسية', section: 'الرئيسية' },
-  chat: { title: 'المحادثات الداخلية', section: 'التواصل' },
-  'admin-requests': { title: 'طلبات الانضمام', section: 'الإدارة' },
-  'admin-roles': { title: 'إدارة الصلاحيات والأقسام', section: 'الإدارة' },
-  'admin-points': { title: 'نظام النقاط والترتيب', section: 'الإدارة' },
-  profile: { title: 'الملف الشخصي', section: 'الحساب' },
-  'dept-management': { title: 'قسم الإدارة', section: 'الأقسام' },
-  'dept-planning': { title: 'قسم التخطيط', section: 'الأقسام' },
-  'dept-ideas': { title: 'قسم الأفكار', section: 'الأقسام' },
+const getRouteMeta = (route: AppRoute, lang: LangMode): { title: string; section: string } => {
+  const map: Record<AppRoute, { title: string; section: string }> =
+    lang === 'en'
+      ? {
+          dashboard: { title: 'Main Dashboard', section: 'Home' },
+          chat: { title: 'Internal Chat', section: 'Comms' },
+          'admin-requests': { title: 'Join Requests', section: 'Admin' },
+          'admin-roles': { title: 'Roles & Departments', section: 'Admin' },
+          'admin-points': { title: 'Points & Leaderboard', section: 'Admin' },
+          profile: { title: 'Profile', section: 'Account' },
+          'dept-management': { title: 'Management Dept', section: 'Departments' },
+          'dept-planning': { title: 'Planning Dept', section: 'Departments' },
+          'dept-ideas': { title: 'Ideas Dept', section: 'Departments' },
+        }
+      : {
+          dashboard: { title: 'لوحة القيادة الرئيسية', section: 'الرئيسية' },
+          chat: { title: 'المحادثات الداخلية', section: 'التواصل' },
+          'admin-requests': { title: 'طلبات الانضمام', section: 'الإدارة' },
+          'admin-roles': { title: 'إدارة الصلاحيات والأقسام', section: 'الإدارة' },
+          'admin-points': { title: 'نظام النقاط والترتيب', section: 'الإدارة' },
+          profile: { title: 'الملف الشخصي', section: 'الحساب' },
+          'dept-management': { title: 'قسم الإدارة', section: 'الأقسام' },
+          'dept-planning': { title: 'قسم التخطيط', section: 'الأقسام' },
+          'dept-ideas': { title: 'قسم الأفكار', section: 'الأقسام' },
+        };
+  return map[route];
 };
 
 export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -75,6 +93,8 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
   const [brandEditOpen, setBrandEditOpen] = useState(false);
   const [brandEditFocus, setBrandEditFocus] = useState<'name' | 'logo'>('name');
 
+  const lang = useLang();
+  const isEn = lang === 'en';
   const isAdmin = isAdminUser(currentUser);
 
   const openBrandEditor = (focus: 'name' | 'logo') => {
@@ -84,21 +104,21 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const primaryNav: NavItem[] = [
-    { route: 'dashboard', label: 'لوحة القيادة', icon: LayoutDashboard },
-    { route: 'chat', label: 'المحادثات', icon: MessageSquare },
-    { route: 'profile', label: 'الملف الشخصي', icon: UserRound },
+    { route: 'dashboard', label: pickText(lang, 'لوحة القيادة', 'Dashboard'), icon: LayoutDashboard },
+    { route: 'chat', label: pickText(lang, 'المحادثات', 'Chat'), icon: MessageSquare },
+    { route: 'profile', label: pickText(lang, 'الملف الشخصي', 'Profile'), icon: UserRound },
   ];
 
   const adminNav: NavItem[] = [
-    { route: 'admin-requests', label: 'طلبات الانضمام', icon: UserPlus, adminOnly: true },
-    { route: 'admin-roles', label: 'الصلاحيات والأقسام', icon: Shield, adminOnly: true },
-    { route: 'admin-points', label: 'النقاط والترتيب', icon: Award },
+    { route: 'admin-requests', label: pickText(lang, 'طلبات الانضمام', 'Join Requests'), icon: UserPlus, adminOnly: true },
+    { route: 'admin-roles', label: pickText(lang, 'الصلاحيات والأقسام', 'Roles & Depts'), icon: Shield, adminOnly: true },
+    { route: 'admin-points', label: pickText(lang, 'النقاط والترتيب', 'Points & Rank'), icon: Award },
   ];
 
   const departmentNav: NavItem[] = [
-    { route: 'dept-management', label: 'قسم الإدارة', icon: Building2, department: 'management' },
-    { route: 'dept-planning', label: 'قسم التخطيط', icon: CalendarClock, department: 'planning' },
-    { route: 'dept-ideas', label: 'قسم الأفكار', icon: Lightbulb, department: 'ideas' },
+    { route: 'dept-management', label: pickText(lang, 'قسم الإدارة', 'Management'), icon: Building2, department: 'management' },
+    { route: 'dept-planning', label: pickText(lang, 'قسم التخطيط', 'Planning'), icon: CalendarClock, department: 'planning' },
+    { route: 'dept-ideas', label: pickText(lang, 'قسم الأفكار', 'Ideas'), icon: Lightbulb, department: 'ideas' },
   ];
 
   const handleSelectRoute = (route: AppRoute, locked: boolean) => {
@@ -109,7 +129,11 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const renderSidebarContent = () => (
-    <div className="flex flex-col h-full bg-[#0F0F13] border-l border-white/[0.08]">
+    <div
+      className={`flex flex-col h-full bg-[#0F0F13] ${
+        isEn ? 'border-r' : 'border-l'
+      } border-white/[0.08]`}
+    >
       {/* Brand */}
       <div className="h-16 px-4 flex items-center justify-between border-b border-white/[0.08] shrink-0">
         {isAdmin ? (
@@ -119,7 +143,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               onClick={() => openBrandEditor('logo')}
               title="تغيير صورة الشعار"
               aria-label="تغيير صورة الشعار"
-              className="relative group rounded-lg shrink-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#E50914]/60"
+              className="relative group rounded-lg shrink-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#630404]/60"
             >
               <BrandLogo
                 logoUrl={resolvedLogoUrl}
@@ -140,12 +164,12 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               onClick={() => openBrandEditor('name')}
               title="تعديل اسم الموقع"
               aria-label="تعديل اسم الموقع"
-              className="group inline-flex items-center gap-1.5 min-w-0 px-2 py-1 rounded-lg border border-transparent hover:border-[#E50914]/40 hover:bg-white/[0.05] transition-all duration-150 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#E50914]/60"
+              className="group inline-flex items-center gap-1.5 min-w-0 px-2 py-1 rounded-lg border border-transparent hover:border-[#630404]/40 hover:bg-white/[0.05] transition-all duration-150 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#630404]/60"
             >
               <span className="text-lg font-extrabold tracking-wide whitespace-nowrap truncate text-white">
                 {branding.siteName}
               </span>
-              <Pencil className="w-3.5 h-3.5 text-[#FF1E2D] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 shrink-0" />
+              <Pencil className="w-3.5 h-3.5 text-[#8A0B0B] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 shrink-0" />
             </button>
           </div>
         ) : (
@@ -178,7 +202,9 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
       {/* Navigation */}
       <nav aria-label="التنقل الرئيسي" className="flex-1 overflow-y-auto px-3 py-5 space-y-6">
         <div className="space-y-1">
-          <div className="px-3 mb-2 text-xs font-semibold text-zinc-500">عام</div>
+          <div className="px-3 mb-2 text-xs font-semibold text-zinc-500">
+            {pickText(lang, 'عام', 'General')}
+          </div>
           {primaryNav.map((item) => {
             const Icon = item.icon;
             const active = activeRoute === item.route;
@@ -186,8 +212,8 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               <motion.button
                 key={item.route}
                 type="button"
-                whileHover={{ x: -3 }}
-                whileTap={{ scale: 0.98 }}
+                whileHover={{ x: isEn ? 3 : -3 }}
+                whileTap={{ scale: 0.97 }}
                 onClick={() => handleSelectRoute(item.route, false)}
                 className={`group relative isolate w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
                   active
@@ -199,12 +225,12 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                   <motion.span
                     layoutId="sidebar-active-pill"
                     transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                    className="absolute inset-0 z-0 rounded-xl bg-[#E50914] shadow-lg shadow-[#E50914]/35"
+                    className="absolute inset-0 z-0 block rounded-xl sagb-pill-red"
                   />
                 )}
                 <Icon
                   className={`relative z-10 w-4 h-4 shrink-0 transition-transform duration-200 group-hover:scale-110 ${
-                    active ? 'text-white' : 'text-[#E50914]'
+                    active ? 'text-white' : 'text-[#630404]'
                   }`}
                 />
                 <span className={`relative z-10 ${active ? 'text-white' : ''}`}>{item.label}</span>
@@ -214,7 +240,9 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
         </div>
 
         <div className="space-y-1">
-          <div className="px-3 mb-2 text-xs font-semibold text-zinc-500">القيادة والتقييم</div>
+          <div className="px-3 mb-2 text-xs font-semibold text-zinc-500">
+            {pickText(lang, 'القيادة والتقييم', 'Leadership')}
+          </div>
           {adminNav.map((item) => {
             const locked = Boolean(item.adminOnly && !isAdmin);
             const Icon = item.icon;
@@ -224,8 +252,8 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               <motion.button
                 key={item.route}
                 type="button"
-                whileHover={{ x: -3 }}
-                whileTap={{ scale: 0.98 }}
+                whileHover={{ x: isEn ? 3 : -3 }}
+                whileTap={{ scale: 0.97 }}
                 onClick={() => handleSelectRoute(item.route, false)}
                 className={`group relative isolate w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
                   active
@@ -237,13 +265,13 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                   <motion.span
                     layoutId="sidebar-active-pill"
                     transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                    className="absolute inset-0 z-0 rounded-xl bg-[#E50914] shadow-lg shadow-[#E50914]/35"
+                    className="absolute inset-0 z-0 block rounded-xl sagb-pill-red"
                   />
                 )}
                 <span className="relative z-10 flex items-center gap-3">
                   <Icon
                     className={`w-4 h-4 shrink-0 transition-transform duration-200 group-hover:scale-110 ${
-                      active ? 'text-white' : 'text-[#E50914]'
+                      active ? 'text-white' : 'text-[#630404]'
                     }`}
                   />
                   <span className={active ? 'text-white' : ''}>{item.label}</span>
@@ -259,7 +287,9 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
         </div>
 
         <div className="space-y-1">
-          <div className="px-3 mb-2 text-xs font-semibold text-zinc-500">الأقسام</div>
+          <div className="px-3 mb-2 text-xs font-semibold text-zinc-500">
+            {pickText(lang, 'الأقسام', 'Departments')}
+          </div>
           {departmentNav.map((item) => {
             const allowed = item.department ? canAccessDepartment(currentUser, item.department) : true;
             const Icon = item.icon;
@@ -269,8 +299,8 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                 key={item.route}
                 type="button"
                 disabled={!allowed}
-                whileHover={allowed ? { x: -3 } : undefined}
-                whileTap={allowed ? { scale: 0.98 } : undefined}
+                whileHover={allowed ? { x: isEn ? 3 : -3 } : undefined}
+                whileTap={allowed ? { scale: 0.97 } : undefined}
                 onClick={() => handleSelectRoute(item.route, !allowed)}
                 className={`group relative isolate w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-bold transition-colors whitespace-nowrap ${
                   !allowed
@@ -284,14 +314,14 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                   <motion.span
                     layoutId="sidebar-active-pill"
                     transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                    className="absolute inset-0 z-0 rounded-xl bg-[#E50914] shadow-lg shadow-[#E50914]/35"
+                    className="absolute inset-0 z-0 block rounded-xl sagb-pill-red"
                   />
                 )}
                 <span className="relative z-10 flex items-center gap-3">
                   <Icon
                     className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
                       allowed ? 'group-hover:scale-110' : ''
-                    } ${!allowed ? 'text-zinc-500' : active ? 'text-white' : 'text-[#E50914]'}`}
+                    } ${!allowed ? 'text-zinc-500' : active ? 'text-white' : 'text-[#630404]'}`}
                   />
                   <span className={active && allowed ? 'text-white' : ''}>{item.label}</span>
                 </span>
@@ -302,15 +332,18 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
         </div>
       </nav>
 
-      {/* Theme Toggle & Current User Footer */}
-      <div className="p-3 border-t border-white/[0.08] shrink-0 space-y-2.5">
+      {/* Language, Theme Toggles & Current User Footer */}
+      <div className="p-3 border-t border-white/[0.08] shrink-0 space-y-2">
+        <LanguageToggle variant="sidebar" />
         <ThemeToggle variant="sidebar" />
         {currentUser && (
           <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#14141A]">
             <button
               type="button"
               onClick={() => handleSelectRoute('profile', false)}
-              className="flex items-center gap-2.5 min-w-0 flex-1 text-right cursor-pointer"
+              className={`flex items-center gap-2.5 min-w-0 flex-1 ${
+                isEn ? 'text-left' : 'text-right'
+              } cursor-pointer`}
             >
               <Avatar name={currentUser.displayName} src={currentUser.photoURL} size="sm" />
               <div className="min-w-0">
@@ -325,10 +358,10 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
             </button>
             <button
               type="button"
-              aria-label="تسجيل الخروج"
-              title="تسجيل الخروج"
+              aria-label={pickText(lang, 'تسجيل الخروج', 'Sign out')}
+              title={pickText(lang, 'تسجيل الخروج', 'Sign out')}
               onClick={() => void logout()}
-              className="p-2 rounded-lg text-zinc-400 hover:text-[#FF1E2D] hover:bg-white/[0.05] transition-colors cursor-pointer shrink-0"
+              className="sagb-act-logout p-2 rounded-lg text-zinc-400 hover:text-[#8A0B0B] hover:bg-white/[0.05] transition-colors cursor-pointer shrink-0"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -338,10 +371,10 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
     </div>
   );
 
-  const meta = ROUTE_TITLES[activeRoute];
+  const meta = getRouteMeta(activeRoute, lang);
 
   return (
-    <div dir="rtl" className="min-h-screen bg-[#070709] text-white flex">
+    <div dir={isEn ? 'ltr' : 'rtl'} className="min-h-screen bg-[#070709] text-white flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-[260px] shrink-0 sticky top-0 h-screen no-print">
         {renderSidebarContent()}
@@ -359,11 +392,11 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm lg:hidden no-print"
             />
             <motion.aside
-              initial={{ x: '100%' }}
+              initial={{ x: isEn ? '-100%' : '100%' }}
               animate={{ x: 0 }}
-              exit={{ x: '100%' }}
+              exit={{ x: isEn ? '-100%' : '100%' }}
               transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="fixed inset-y-0 right-0 z-50 w-[272px] lg:hidden no-print"
+              className={`fixed inset-y-0 ${isEn ? 'left-0' : 'right-0'} z-50 w-[272px] lg:hidden no-print`}
             >
               {renderSidebarContent()}
             </motion.aside>
@@ -400,9 +433,9 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               onClick={() => setNotifOpen((prev) => !prev)}
               className="sagb-btn-white sagb-bell-hover relative p-2.5 rounded-xl cursor-pointer"
             >
-              <Bell className="w-4 h-4 text-[#E50914]" />
+              <Bell className="w-4 h-4 text-[#630404]" />
               {unreadCount > 0 && (
-                <span className="absolute -top-1.5 -left-1.5 min-w-[19px] h-[19px] px-1 rounded-full bg-[#E50914] text-white font-mono text-[10px] font-extrabold flex items-center justify-center tabular-nums sagb-pulse-dot shadow-md">
+                <span className="absolute -top-1.5 -left-1.5 min-w-[19px] h-[19px] px-1 rounded-full bg-[#630404] text-white font-mono text-[10px] font-extrabold flex items-center justify-center tabular-nums sagb-pulse-dot shadow-md">
                   {unreadCount}
                 </span>
               )}
@@ -421,25 +454,29 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 6 }}
                     transition={{ duration: 0.16 }}
-                    className="absolute left-0 top-12 z-40 w-[330px] sm:w-[360px] max-h-[440px] flex flex-col bg-[#14141A] border border-white/[0.12] rounded-xl shadow-2xl overflow-hidden"
+                    className={`absolute ${
+                      isEn ? 'right-0' : 'left-0'
+                    } top-12 z-40 w-[330px] sm:w-[360px] max-h-[440px] flex flex-col bg-[#14141A] border border-white/[0.12] rounded-xl shadow-2xl overflow-hidden`}
                   >
                     <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-2">
-                      <h2 className="text-sm font-bold text-white">الإشعارات</h2>
+                      <h2 className="text-sm font-bold text-white">
+                        {pickText(lang, 'الإشعارات', 'Notifications')}
+                      </h2>
                       {unreadCount > 0 && (
                         <button
                           type="button"
                           onClick={() => void markAllNotificationsRead()}
-                          className="inline-flex items-center gap-1 text-xs text-[#FF1E2D] hover:text-red-300 font-semibold cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-1 text-xs text-[#8A0B0B] hover:text-red-300 font-semibold cursor-pointer whitespace-nowrap"
                         >
                           <CheckCheck className="w-3.5 h-3.5" />
-                          <span>تحديد الكل كمقروء</span>
+                          <span>{pickText(lang, 'تحديد الكل كمقروء', 'Mark all read')}</span>
                         </button>
                       )}
                     </div>
                     <div className="overflow-y-auto divide-y divide-white/[0.06]">
                       {notifications.length === 0 ? (
                         <div className="p-8 text-center text-sm text-[#A1A1AA]">
-                          لا توجد إشعارات جديدة حالياً.
+                          {pickText(lang, 'لا توجد إشعارات جديدة حالياً.', 'No new notifications right now.')}
                         </div>
                       ) : (
                         notifications.map((n) => (
@@ -451,12 +488,12 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                               setActiveRoute(n.link);
                               setNotifOpen(false);
                             }}
-                            className={`w-full text-right p-4 transition-colors cursor-pointer hover:bg-white/[0.03] ${
-                              !n.read ? 'bg-[#E50914]/[0.05]' : ''
+                            className={`w-full ${isEn ? 'text-left' : 'text-right'} p-4 transition-colors cursor-pointer hover:bg-white/[0.03] ${
+                              !n.read ? 'bg-[#630404]/[0.05]' : ''
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2 text-xs text-[#A1A1AA] mb-1">
-                              <span className={!n.read ? 'text-[#FF1E2D] font-semibold' : ''}>
+                              <span className={!n.read ? 'text-[#8A0B0B] font-semibold' : ''}>
                                 {notificationTypeLabel(n.type)}
                               </span>
                               <span className="tabular-nums">{formatArabicDateTime(n.createdAt)}</span>
@@ -497,7 +534,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 14 }}
-            className="fixed bottom-6 left-6 z-50 no-print"
+            className={`fixed bottom-6 ${isEn ? 'right-6' : 'left-6'} z-50 no-print`}
           >
             <div
               role="status"

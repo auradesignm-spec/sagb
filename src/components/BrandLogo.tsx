@@ -50,7 +50,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
 
   return (
     <span
-      className={`inline-flex items-center justify-center shrink-0 bg-[#E50914] text-white font-extrabold tracking-wide shadow-lg shadow-[#E50914]/35 transition-transform duration-200 ${SIZE_CLASSES[size]} ${className}`}
+      className={`inline-flex items-center justify-center shrink-0 bg-[#630404] text-white font-extrabold tracking-wide shadow-lg shadow-[#630404]/35 transition-transform duration-200 ${SIZE_CLASSES[size]} ${className}`}
     >
       {(logoMark || 'س').slice(0, 3)}
     </span>

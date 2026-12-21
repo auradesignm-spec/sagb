@@ -114,7 +114,7 @@ const DraggablePoolMember: React.FC<{
           aria-label={`تعديل ملف ${member.displayName}`}
           title="تعديل المسمى الوظيفي والملف الشخصي"
           onClick={() => onEdit(member)}
-          className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-[#E50914]/20 border border-transparent hover:border-[#E50914]/40 transition-colors cursor-pointer shrink-0"
+          className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-[#630404]/20 border border-transparent hover:border-[#630404]/40 transition-colors cursor-pointer shrink-0"
         >
           <UserCog className="w-3.5 h-3.5" />
         </button>
@@ -168,7 +168,7 @@ const DepartmentColumn: React.FC<{
       ref={setNodeRef}
       data-testid={`dept-drop-${department.id}`}
       className={`sagb-panel rounded-xl p-4 flex flex-col min-h-[380px] transition-all ${
-        isOver ? 'border-[#E50914] shadow-[0_0_24px_rgba(229,9,20,0.24)] bg-[#191114]' : ''
+        isOver ? 'border-[#630404] shadow-[0_0_24px_rgba(99, 4, 4,0.24)] bg-[#191114]' : ''
       }`}
     >
       <div className="pb-3 mb-3 border-b border-white/[0.08]">
@@ -227,7 +227,7 @@ const DepartmentColumn: React.FC<{
                       aria-label={`تعديل ملف ${member.displayName}`}
                       title="تعديل المسمى الوظيفي والبيانات"
                       onClick={() => onEdit(member)}
-                      className="p-1.5 rounded text-zinc-400 hover:text-white hover:bg-[#E50914]/20 transition-colors cursor-pointer"
+                      className="p-1.5 rounded text-zinc-400 hover:text-white hover:bg-[#630404]/20 transition-colors cursor-pointer"
                     >
                       <UserCog className="w-3.5 h-3.5" />
                     </button>
@@ -371,7 +371,7 @@ export const AdminRolesView: React.FC = () => {
                   members.find((m) => m.uid === currentUser.uid) || currentUser
                 )
               }
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] text-white text-xs sm:text-sm font-bold sagb-cta-glow transition-colors cursor-pointer whitespace-nowrap"
+              className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center gap-2 px-4 py-2 rounded-lg text-white text-xs sm:text-sm font-bold cursor-pointer whitespace-nowrap"
             >
               <UserCog className="w-4 h-4" />
               <span>تعديل ملفي ومسمّاي</span>
@@ -383,7 +383,7 @@ export const AdminRolesView: React.FC = () => {
             onChange={(e) => setSearch(e.target.value)}
             placeholder="ابحث بالاسم أو المسمى أو البريد..."
             aria-label="ابحث عن عضو"
-            className="w-full sm:w-72 px-4 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914]"
+            className="w-full sm:w-72 px-4 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404]"
           />
         </div>
       </div>
@@ -461,7 +461,7 @@ export const AdminRolesView: React.FC = () => {
 
         <DragOverlay>
           {activeMember ? (
-            <div className="p-3 rounded-lg bg-[#14141A] border border-[#E50914] shadow-[0_0_24px_rgba(229,9,20,0.35)] flex items-center gap-2.5 w-56">
+            <div className="p-3 rounded-lg bg-[#14141A] border border-[#630404] shadow-[0_0_24px_rgba(99, 4, 4,0.35)] flex items-center gap-2.5 w-56">
               <Avatar name={activeMember.displayName} src={activeMember.photoURL} size="sm" />
               <div className="min-w-0">
                 <div className="text-sm font-bold text-white truncate">{activeMember.displayName}</div>

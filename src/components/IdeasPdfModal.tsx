@@ -64,7 +64,7 @@ export const IdeasPdfModal: React.FC<IdeasPdfModalProps> = ({
             <button
               type="button"
               onClick={handlePrintPdf}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] text-white text-sm font-bold cursor-pointer transition-colors"
+              className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-download inline-flex items-center gap-2 px-4 py-2 rounded-lg text-white text-sm font-bold cursor-pointer"
             >
               <Printer className="w-4 h-4" />
               <span>طباعة / تصدير PDF</span>
@@ -84,7 +84,7 @@ export const IdeasPdfModal: React.FC<IdeasPdfModalProps> = ({
         <div className="p-8 sm:p-10 space-y-6 bg-white text-[#0B0B0E]">
           {/* Report Header */}
           <header data-theme-static="dark" className="print-header-bar rounded-lg bg-[#070709] text-white overflow-hidden">
-            <div className="print-accent-stripe h-1.5 bg-[#E50914]" />
+            <div className="print-accent-stripe h-1.5 bg-[#630404]" />
             <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-4">
                 <img

@@ -11,7 +11,7 @@ const TIERS: Array<{ id: string; label: string; min: number; colorClass: string 
   { id: 'strategist', label: 'استراتيجي', min: 250, colorClass: 'text-sky-400' },
   { id: 'vanguard', label: 'طليعة الإبداع', min: 600, colorClass: 'text-amber-400' },
   { id: 'elite', label: 'نخبة ساجب', min: 1100, colorClass: 'text-emerald-400' },
-  { id: 'legend', label: 'أسطورة القيادة', min: 1800, colorClass: 'text-[#FF1E2D]' },
+  { id: 'legend', label: 'أسطورة القيادة', min: 1800, colorClass: 'text-[#8A0B0B]' },
 ];
 
 export function calculateTier(points: number): TierInfo {
@@ -59,7 +59,7 @@ export function canAccessDepartment(
 ): boolean {
   if (!user) return false;
   if (user.role === 'admin') return true;
-  return user.departmentIds.includes(deptSlug);
+  return user.departmentIds.includes(deptSlug) || user.headDepartmentIds.includes(deptSlug);
 }
 
 export function isDepartmentHead(
@@ -77,8 +77,8 @@ export function canWriteInDepartment(
 ): boolean {
   if (!user) return false;
   if (user.role === 'admin') return true;
-  if (!user.departmentIds.includes(deptSlug)) return false;
-  return user.writeDepartmentIds.includes(deptSlug) || user.headDepartmentIds.includes(deptSlug);
+  if (user.headDepartmentIds.includes(deptSlug)) return true;
+  return user.departmentIds.includes(deptSlug) && user.writeDepartmentIds.includes(deptSlug);
 }
 
 export function canAwardPoints(user: MemberProfile | null): boolean {
