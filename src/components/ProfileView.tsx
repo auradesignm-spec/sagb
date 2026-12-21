@@ -7,7 +7,7 @@ import {
   profileEditSchema,
   splitStoredPhone,
 } from '../lib/onboarding';
-import { calculateTier, formatArabicDate, roleLabelArabic } from '../lib/rbac';
+import { calculateTier, formatArabicDate, isAdminUser, roleLabelArabic } from '../lib/rbac';
 import { Avatar } from './Avatar';
 
 export const ProfileView: React.FC = () => {
@@ -17,16 +17,29 @@ export const ProfileView: React.FC = () => {
     () => splitStoredPhone(currentUser?.phone || '', currentUser?.phoneCountryCode || ''),
     [currentUser?.phone, currentUser?.phoneCountryCode]
   );
+  const initialEmergencyPhone = useMemo(
+    () =>
+      splitStoredPhone(
+        currentUser?.emergencyPhone || '',
+        currentUser?.emergencyPhoneCountryCode || ''
+      ),
+    [currentUser?.emergencyPhone, currentUser?.emergencyPhoneCountryCode]
+  );
 
   const [editing, setEditing] = useState(false);
   const [fullName, setFullName] = useState('');
+  const [title, setTitle] = useState('');
   const [phoneCountryCode, setPhoneCountryCode] = useState('');
   const [phoneLocal, setPhoneLocal] = useState('');
+  const [emergencyPhoneCountryCode, setEmergencyPhoneCountryCode] = useState('+966');
+  const [emergencyPhoneLocal, setEmergencyPhoneLocal] = useState('');
+  const [photoURL, setPhotoURL] = useState('');
   const [editError, setEditError] = useState('');
   const [saving, setSaving] = useState(false);
 
   if (!currentUser) return null;
 
+  const isAdmin = isAdminUser(currentUser);
   const tier = calculateTier(currentUser.points);
   const myTasks = tasks.filter((t) => t.assigneeId === currentUser.uid);
   const myHistory = pointsLedger.filter((p) => p.targetUserId === currentUser.uid);
@@ -36,8 +49,12 @@ export const ProfileView: React.FC = () => {
 
   const startEdit = () => {
     setFullName(currentUser.displayName);
-    setPhoneCountryCode(initialPhone.dialCode);
+    setTitle(currentUser.title);
+    setPhoneCountryCode(initialPhone.dialCode || '+966');
     setPhoneLocal(initialPhone.localNumber);
+    setEmergencyPhoneCountryCode(initialEmergencyPhone.dialCode || '+966');
+    setEmergencyPhoneLocal(initialEmergencyPhone.localNumber);
+    setPhotoURL(currentUser.photoURL || '');
     setEditError('');
     setEditing(true);
   };
@@ -45,7 +62,15 @@ export const ProfileView: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setEditError('');
-    const parsed = profileEditSchema.safeParse({ fullName, phoneCountryCode, phoneLocal });
+    const parsed = profileEditSchema.safeParse({
+      fullName,
+      ...(isAdmin ? { title } : {}),
+      phoneCountryCode,
+      phoneLocal,
+      emergencyPhoneCountryCode: emergencyPhoneLocal.trim() ? emergencyPhoneCountryCode : '',
+      emergencyPhoneLocal: emergencyPhoneLocal.trim(),
+      photoURL: photoURL.trim(),
+    });
     if (!parsed.success) {
       setEditError(parsed.error.issues[0]?.message || 'تحقق من الحقول المدخلة.');
       return;
@@ -53,8 +78,12 @@ export const ProfileView: React.FC = () => {
     setSaving(true);
     const res = await updateMyProfile({
       fullName: parsed.data.fullName,
+      ...(isAdmin && parsed.data.title ? { title: parsed.data.title } : {}),
       phoneCountryCode: parsed.data.phoneCountryCode,
       phoneLocal: parsed.data.phoneLocal,
+      emergencyPhoneCountryCode: parsed.data.emergencyPhoneCountryCode,
+      emergencyPhoneLocal: parsed.data.emergencyPhoneLocal,
+      photoURL: parsed.data.photoURL,
     });
     setSaving(false);
     if (!res.ok) {
@@ -133,7 +162,11 @@ export const ProfileView: React.FC = () => {
                   className="mt-4 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-semibold text-zinc-200 cursor-pointer transition-colors"
                 >
                   <Pencil className="w-3.5 h-3.5" />
-                  <span>تعديل الاسم الثلاثي ورقم الهاتف</span>
+                  <span>
+                    {isAdmin
+                      ? 'تعديل ملفي الشخصي والمسمى الوظيفي'
+                      : 'تعديل البيانات الشخصية'}
+                  </span>
                 </button>
               )}
             </div>
@@ -198,6 +231,28 @@ export const ProfileView: React.FC = () => {
               </div>
 
               <div>
+                <label htmlFor="prof-job-title" className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                  المسمى الوظيفي
+                </label>
+                {isAdmin ? (
+                  <input
+                    id="prof-job-title"
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    maxLength={80}
+                    placeholder="مثال: المدير العام / سوبر أدمن"
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-[#E50914]/45 text-sm text-white focus:border-[#E50914]"
+                    required
+                  />
+                ) : (
+                  <div className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A]/60 border border-white/[0.06] text-sm text-zinc-400">
+                    {currentUser.title} <span className="text-[11px] text-zinc-500">(تعديل المسمى من صلاحيات الإدارة)</span>
+                  </div>
+                )}
+              </div>
+
+              <div>
                 <label htmlFor="prof-phone" className="block text-xs font-semibold text-zinc-300 mb-1.5">
                   رقم الهاتف
                 </label>
@@ -227,6 +282,51 @@ export const ProfileView: React.FC = () => {
                     required
                   />
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="prof-em-phone" className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                  رقم هاتف الطوارئ الاحتياطي (اختياري)
+                </label>
+                <div className="grid grid-cols-12 gap-2">
+                  <select
+                    aria-label="رمز دولة هاتف الطوارئ"
+                    value={emergencyPhoneCountryCode}
+                    onChange={(e) => setEmergencyPhoneCountryCode(e.target.value)}
+                    className="col-span-5 px-2.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white focus:border-[#E50914]"
+                  >
+                    {COUNTRY_DIAL_OPTIONS.map((c) => (
+                      <option key={c.code} value={c.dialCode}>
+                        {c.labelAr}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    id="prof-em-phone"
+                    type="tel"
+                    dir="ltr"
+                    value={emergencyPhoneLocal}
+                    onChange={(e) => setEmergencyPhoneLocal(e.target.value)}
+                    placeholder="50 987 6543"
+                    className="col-span-7 px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white text-right font-mono focus:border-[#E50914]"
+                  />
+                </div>
+              </div>
+
+              <div className="md:col-span-2">
+                <label htmlFor="prof-photo" className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                  رابط الصورة الشخصية (اختياري)
+                </label>
+                <input
+                  id="prof-photo"
+                  type="url"
+                  dir="ltr"
+                  value={photoURL}
+                  onChange={(e) => setPhotoURL(e.target.value)}
+                  maxLength={500}
+                  placeholder="https://example.com/avatar.jpg"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white text-right font-mono focus:border-[#E50914]"
+                />
               </div>
             </div>
 

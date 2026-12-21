@@ -36,7 +36,8 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
-        (request.auth.token.email_verified == true && request.auth.token.email == 'auradesignm@gmail.com') ||
+        (request.auth.token.email_verified == true &&
+          request.auth.token.email in ['auradesignm@gmail.com', 'qusainab2016@gmail.com']) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -451,6 +452,10 @@ service cloud.firestore {
               (incoming().writeDepartmentIds == existing().writeDepartmentIds)
             ) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'photoURL', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt']) &&
+            (
+              !incoming().diff(existing()).affectedKeys().hasAny(['title']) ||
+              existing().approvalStatus != 'approved'
+            ) &&
             (
               !incoming().diff(existing()).affectedKeys().hasAny(['onboardingStatus']) ||
               (existing().approvalStatus != 'approved' && incoming().onboardingStatus == 'pending_approval')

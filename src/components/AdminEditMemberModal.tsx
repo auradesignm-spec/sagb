@@ -1,0 +1,492 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Briefcase,
+  Loader2,
+  Mail,
+  Phone,
+  Save,
+  ShieldCheck,
+  UserCog,
+  X,
+} from 'lucide-react';
+import {
+  adminEditMemberSchema,
+  COUNTRY_DIAL_OPTIONS,
+  splitStoredPhone,
+} from '../lib/onboarding';
+import { usePortal, type AdminUpdateMemberInput } from '../context/PortalContext';
+import type { ApprovalStatus, JoinRequest, MemberProfile, UserRole } from '../types/sagb';
+import { Avatar } from './Avatar';
+
+interface AdminEditMemberModalProps {
+  member: MemberProfile | null;
+  joinReq?: JoinRequest;
+  isSelf: boolean;
+  onClose: () => void;
+}
+
+export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
+  member,
+  joinReq,
+  isSelf,
+  onClose,
+}) => {
+  const { currentUser, loadMemberPrivateInfo, adminUpdateMemberProfile } = usePortal();
+
+  const [displayName, setDisplayName] = useState('');
+  const [title, setTitle] = useState('');
+  const [email, setEmail] = useState('');
+  const [phoneCountryCode, setPhoneCountryCode] = useState('+966');
+  const [phoneLocal, setPhoneLocal] = useState('');
+  const [emergencyPhoneCountryCode, setEmergencyPhoneCountryCode] = useState('+966');
+  const [emergencyPhoneLocal, setEmergencyPhoneLocal] = useState('');
+  const [photoURL, setPhotoURL] = useState('');
+  const [role, setRole] = useState<UserRole>('member');
+  const [approvalStatus, setApprovalStatus] = useState<ApprovalStatus>('approved');
+
+  const [loadingPrivate, setLoadingPrivate] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const savingRef = useRef(false);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+
+  const memberUid = member?.uid || '';
+
+  useEffect(() => {
+    if (!member) return;
+
+    const baseEmail =
+      member.email || joinReq?.email || (isSelf ? currentUser?.email || '' : '');
+    const basePhone = splitStoredPhone(
+      member.phone || joinReq?.phone || (isSelf ? currentUser?.phone || '' : ''),
+      member.phoneCountryCode ||
+        joinReq?.phoneCountryCode ||
+        (isSelf ? currentUser?.phoneCountryCode || '+966' : '+966')
+    );
+    const baseEmergency = splitStoredPhone(
+      member.emergencyPhone ||
+        joinReq?.emergencyPhone ||
+        (isSelf ? currentUser?.emergencyPhone || '' : ''),
+      member.emergencyPhoneCountryCode ||
+        joinReq?.emergencyPhoneCountryCode ||
+        (isSelf ? currentUser?.emergencyPhoneCountryCode || '+966' : '+966')
+    );
+
+    setDisplayName(member.displayName);
+    setTitle(member.title);
+    setEmail(baseEmail);
+    setPhoneCountryCode(basePhone.dialCode || '+966');
+    setPhoneLocal(basePhone.localNumber);
+    setEmergencyPhoneCountryCode(baseEmergency.dialCode || '+966');
+    setEmergencyPhoneLocal(baseEmergency.localNumber);
+    setPhotoURL(member.photoURL || '');
+    setRole(member.role);
+    setApprovalStatus(member.approvalStatus);
+    setErrorMsg('');
+    setFieldErrors({});
+
+    let cancelled = false;
+    setLoadingPrivate(true);
+    void loadMemberPrivateInfo(member.uid)
+      .then((priv) => {
+        if (cancelled || !priv) return;
+        if (priv.email) setEmail(priv.email);
+        if (priv.phone) {
+          const parsedPhone = splitStoredPhone(priv.phone, priv.phoneCountryCode || '+966');
+          setPhoneCountryCode(parsedPhone.dialCode || '+966');
+          setPhoneLocal(parsedPhone.localNumber);
+        }
+        if (priv.emergencyPhone) {
+          const parsedEm = splitStoredPhone(
+            priv.emergencyPhone,
+            priv.emergencyPhoneCountryCode || '+966'
+          );
+          setEmergencyPhoneCountryCode(parsedEm.dialCode || '+966');
+          setEmergencyPhoneLocal(parsedEm.localNumber);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPrivate(false);
+      });
+
+    const timer = window.setTimeout(() => {
+      titleInputRef.current?.focus();
+    }, 60);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [memberUid]);
+
+  useEffect(() => {
+    if (!member) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingRef.current) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [member, onClose]);
+
+  if (!member) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingRef.current) return;
+    setErrorMsg('');
+    setFieldErrors({});
+
+    const payload: AdminUpdateMemberInput = {
+      uid: member.uid,
+      displayName: displayName.trim(),
+      title: title.trim(),
+      email: email.trim(),
+      phoneCountryCode: phoneLocal.trim() ? phoneCountryCode : '',
+      phoneLocal: phoneLocal.trim(),
+      emergencyPhoneCountryCode: emergencyPhoneLocal.trim() ? emergencyPhoneCountryCode : '',
+      emergencyPhoneLocal: emergencyPhoneLocal.trim(),
+      photoURL: photoURL.trim(),
+      role: isSelf ? 'admin' : role,
+      approvalStatus: isSelf ? 'approved' : approvalStatus,
+    };
+
+    const parsed = adminEditMemberSchema.safeParse(payload);
+    if (!parsed.success) {
+      const next: Record<string, string> = {};
+      for (const issue of parsed.error.issues) {
+        const key = String(issue.path[0] || 'form');
+        if (!next[key]) next[key] = issue.message;
+      }
+      setFieldErrors(next);
+      setErrorMsg(parsed.error.issues[0]?.message || 'تحقق من الحقول المدخلة.');
+      return;
+    }
+
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const res = await adminUpdateMemberProfile(payload);
+      if (!res.ok) {
+        setErrorMsg(res.error || 'تعذّر حفظ التعديلات.');
+        return;
+      }
+      onClose();
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      dir="rtl"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="admin-edit-member-title"
+      onClick={() => {
+        if (!savingRef.current) onClose();
+      }}
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl rounded-2xl bg-[#14141A] border border-white/[0.1] shadow-2xl overflow-hidden my-auto"
+      >
+        <div className="h-1 bg-[#E50914]" />
+
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <Avatar name={displayName || member.displayName} src={photoURL || member.photoURL} size="md" />
+            <div className="min-w-0">
+              <h2
+                id="admin-edit-member-title"
+                className="text-lg font-extrabold text-white flex items-center gap-2 leading-tight"
+              >
+                <UserCog className="w-4.5 h-4.5 text-[#FF1E2D] shrink-0" />
+                <span className="truncate">
+                  {isSelf ? 'تعديل ملفي الشخصي ومسمّاي الوظيفي' : `تعديل ملف: ${member.displayName}`}
+                </span>
+              </h2>
+              <p className="text-xs text-[#A1A1AA] mt-0.5 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>صلاحية سوبر أدمن — يُسجّل كل تعديل في سجل التدقيق</span>
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            aria-label="إغلاق نافذة التعديل"
+            onClick={onClose}
+            className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer disabled:opacity-40"
+          >
+            <X className="w-4.5 h-4.5" />
+          </button>
+        </div>
+
+        <form onSubmit={(e) => void handleSubmit(e)} noValidate className="p-6 space-y-5">
+          {loadingPrivate && (
+            <div className="flex items-center gap-2 text-xs text-zinc-400 bg-[#0F0F13] border border-white/[0.08] rounded-lg px-3.5 py-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E50914]" />
+              <span>جارٍ جلب بيانات التواصل الحالية من الملف الخاص...</span>
+            </div>
+          )}
+
+          {/* Core Identity & Job Title */}
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="admin-edit-name"
+                className="block text-xs font-bold text-zinc-200 mb-1.5"
+              >
+                الاسم الكامل <span className="text-[#FF1E2D]">*</span>
+              </label>
+              <input
+                id="admin-edit-name"
+                type="text"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                maxLength={80}
+                placeholder="مثال: قصي نادر النبراوي"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914]"
+              />
+              {fieldErrors.displayName && (
+                <p className="text-xs text-red-400 mt-1">{fieldErrors.displayName}</p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-edit-job-title"
+                className="flex items-center gap-1.5 text-xs font-bold text-white mb-1.5"
+              >
+                <Briefcase className="w-3.5 h-3.5 text-[#FF4D58]" />
+                <span>المسمى الوظيفي</span>
+                <span className="text-[#FF1E2D]">*</span>
+              </label>
+              <input
+                ref={titleInputRef}
+                id="admin-edit-job-title"
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                maxLength={80}
+                placeholder="مثال: المدير العام / مدير قسم الأفكار"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-[#E50914]/45 text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914]"
+              />
+              {fieldErrors.title && (
+                <p className="text-xs text-red-400 mt-1">{fieldErrors.title}</p>
+              )}
+            </div>
+          </div>
+
+          {/* Email & Photo URL */}
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="admin-edit-email"
+                className="flex items-center gap-1.5 text-xs font-bold text-zinc-200 mb-1.5"
+              >
+                <Mail className="w-3.5 h-3.5 text-zinc-400" />
+                <span>البريد الإلكتروني (في الملف الداخلي)</span>
+              </label>
+              <input
+                id="admin-edit-email"
+                type="email"
+                dir="ltr"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                maxLength={160}
+                placeholder="name@sagb.agency"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#E50914]"
+              />
+              {fieldErrors.email && (
+                <p className="text-xs text-red-400 mt-1">{fieldErrors.email}</p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-edit-photo"
+                className="block text-xs font-bold text-zinc-200 mb-1.5"
+              >
+                رابط الصورة الشخصية (اختياري)
+              </label>
+              <input
+                id="admin-edit-photo"
+                type="url"
+                dir="ltr"
+                value={photoURL}
+                onChange={(e) => setPhotoURL(e.target.value)}
+                maxLength={500}
+                placeholder="https://example.com/avatar.jpg"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#E50914]"
+              />
+              {fieldErrors.photoURL && (
+                <p className="text-xs text-red-400 mt-1">{fieldErrors.photoURL}</p>
+              )}
+            </div>
+          </div>
+
+          {/* Primary & Emergency Phone Numbers */}
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="admin-edit-phone"
+                className="flex items-center gap-1.5 text-xs font-bold text-zinc-200 mb-1.5"
+              >
+                <Phone className="w-3.5 h-3.5 text-zinc-400" />
+                <span>رقم الهاتف</span>
+              </label>
+              <div className="grid grid-cols-12 gap-2">
+                <select
+                  aria-label="رمز دولة الهاتف الأساسي"
+                  value={phoneCountryCode}
+                  onChange={(e) => setPhoneCountryCode(e.target.value)}
+                  className="col-span-5 px-2 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-xs text-white focus:border-[#E50914]"
+                >
+                  {COUNTRY_DIAL_OPTIONS.map((c) => (
+                    <option key={c.code} value={c.dialCode}>
+                      {c.labelAr}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  id="admin-edit-phone"
+                  type="tel"
+                  dir="ltr"
+                  value={phoneLocal}
+                  onChange={(e) => setPhoneLocal(e.target.value)}
+                  placeholder="50 123 4567"
+                  className="col-span-7 px-3 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#E50914]"
+                />
+              </div>
+              {(fieldErrors.phoneCountryCode || fieldErrors.phoneLocal) && (
+                <p className="text-xs text-red-400 mt-1">
+                  {fieldErrors.phoneLocal || fieldErrors.phoneCountryCode}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-edit-em-phone"
+                className="flex items-center gap-1.5 text-xs font-bold text-zinc-200 mb-1.5"
+              >
+                <Phone className="w-3.5 h-3.5 text-amber-400" />
+                <span>رقم هاتف الطوارئ الاحتياطي (اختياري)</span>
+              </label>
+              <div className="grid grid-cols-12 gap-2">
+                <select
+                  aria-label="رمز دولة هاتف الطوارئ"
+                  value={emergencyPhoneCountryCode}
+                  onChange={(e) => setEmergencyPhoneCountryCode(e.target.value)}
+                  className="col-span-5 px-2 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-xs text-white focus:border-[#E50914]"
+                >
+                  {COUNTRY_DIAL_OPTIONS.map((c) => (
+                    <option key={c.code} value={c.dialCode}>
+                      {c.labelAr}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  id="admin-edit-em-phone"
+                  type="tel"
+                  dir="ltr"
+                  value={emergencyPhoneLocal}
+                  onChange={(e) => setEmergencyPhoneLocal(e.target.value)}
+                  placeholder="50 987 6543"
+                  className="col-span-7 px-3 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#E50914]"
+                />
+              </div>
+              {(fieldErrors.emergencyPhoneCountryCode || fieldErrors.emergencyPhoneLocal) && (
+                <p className="text-xs text-red-400 mt-1">
+                  {fieldErrors.emergencyPhoneLocal || fieldErrors.emergencyPhoneCountryCode}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Role & Approval Status */}
+          <div className="grid sm:grid-cols-2 gap-4 pt-2 border-t border-white/[0.08]">
+            <div>
+              <label
+                htmlFor="admin-edit-role"
+                className="block text-xs font-bold text-zinc-200 mb-1.5"
+              >
+                الدور في البوابة
+              </label>
+              <select
+                id="admin-edit-role"
+                value={role}
+                disabled={isSelf}
+                onChange={(e) => setRole(e.target.value as UserRole)}
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white focus:border-[#E50914] disabled:opacity-55 disabled:cursor-not-allowed"
+              >
+                <option value="member">عضو</option>
+                <option value="head">مدير قسم</option>
+                <option value="admin">أدمن / سوبر أدمن</option>
+              </select>
+              {isSelf && (
+                <p className="text-[11px] text-zinc-500 mt-1">
+                  تم قفل دور حسابك لحمايتك من إزالة صلاحية الأدمن عن نفسه بالخطأ.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-edit-status"
+                className="block text-xs font-bold text-zinc-200 mb-1.5"
+              >
+                حالة الاعتماد
+              </label>
+              <select
+                id="admin-edit-status"
+                value={approvalStatus}
+                disabled={isSelf}
+                onChange={(e) => setApprovalStatus(e.target.value as ApprovalStatus)}
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white focus:border-[#E50914] disabled:opacity-55 disabled:cursor-not-allowed"
+              >
+                <option value="approved">معتمد</option>
+                <option value="pending">بانتظار الاعتماد</option>
+                <option value="rejected">مرفوض</option>
+              </select>
+            </div>
+          </div>
+
+          {errorMsg && (
+            <div
+              role="alert"
+              className="text-xs font-semibold text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3.5 py-2.5"
+            >
+              {errorMsg}
+            </div>
+          )}
+
+          {/* Footer Actions */}
+          <div className="pt-3 border-t border-white/[0.08] flex items-center justify-end gap-3">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={onClose}
+              className="px-4 py-2.5 rounded-lg text-sm font-semibold text-zinc-400 hover:text-white transition-colors cursor-pointer disabled:opacity-40"
+            >
+              إلغاء
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-extrabold sagb-cta-glow transition-colors cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              <span>{saving ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

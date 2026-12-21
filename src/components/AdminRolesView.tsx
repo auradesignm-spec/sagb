@@ -21,6 +21,7 @@ import {
   Phone,
   Plus,
   Trash2,
+  UserCog,
 } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import { useDebouncedValue } from '../hooks/useQuotaGuards';
@@ -28,6 +29,7 @@ import { MAX_HEADS_PER_DEPARTMENT } from '../config/ideaFormFields';
 import { departmentLabelArabic } from '../lib/onboarding';
 import { formatMembersCount, isAdminUser, roleLabelArabic } from '../lib/rbac';
 import type { Department, DepartmentSlug, JoinRequest, MemberProfile } from '../types/sagb';
+import { AdminEditMemberModal } from './AdminEditMemberModal';
 import { Avatar } from './Avatar';
 
 const DraggablePoolMember: React.FC<{
@@ -35,7 +37,8 @@ const DraggablePoolMember: React.FC<{
   joinReq?: JoinRequest;
   departments: Department[];
   onQuickAdd: (uid: string, deptId: DepartmentSlug) => void;
-}> = ({ member, joinReq, departments, onQuickAdd }) => {
+  onEdit: (member: MemberProfile) => void;
+}> = ({ member, joinReq, departments, onQuickAdd, onEdit }) => {
   const isPending = member.approvalStatus !== 'approved';
   const requestedDept = member.requestedDepartmentId || joinReq?.requestedDepartmentId || null;
   const secondaryDept = member.secondaryDepartmentId || joinReq?.secondaryDepartmentId || null;
@@ -96,13 +99,25 @@ const DraggablePoolMember: React.FC<{
                 </div>
               </div>
             ) : (
-              <div className="text-xs text-[#A1A1AA] truncate">
-                {roleLabelArabic(member.role)} ·{' '}
-                <span className="font-mono tabular-nums">{member.points}</span>
-              </div>
+              <>
+                <div className="text-[11px] font-semibold text-zinc-300 truncate">{member.title}</div>
+                <div className="text-[11px] text-[#A1A1AA] truncate">
+                  {roleLabelArabic(member.role)} ·{' '}
+                  <span className="font-mono tabular-nums">{member.points}</span>
+                </div>
+              </>
             )}
           </div>
         </div>
+        <button
+          type="button"
+          aria-label={`تعديل ملف ${member.displayName}`}
+          title="تعديل المسمى الوظيفي والملف الشخصي"
+          onClick={() => onEdit(member)}
+          className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-[#E50914]/20 border border-transparent hover:border-[#E50914]/40 transition-colors cursor-pointer shrink-0"
+        >
+          <UserCog className="w-3.5 h-3.5" />
+        </button>
       </div>
 
       {/* Accessible quick-assign buttons for keyboard/touch users */}
@@ -140,7 +155,8 @@ const DepartmentColumn: React.FC<{
   onToggleHead: (uid: string, deptId: DepartmentSlug) => void;
   onToggleWrite: (uid: string, deptId: DepartmentSlug) => void;
   onRemove: (uid: string, deptId: DepartmentSlug) => void;
-}> = ({ department, members, onToggleHead, onToggleWrite, onRemove }) => {
+  onEdit: (member: MemberProfile) => void;
+}> = ({ department, members, onToggleHead, onToggleWrite, onRemove, onEdit }) => {
   const { isOver, setNodeRef } = useDroppable({
     id: department.id,
   });
@@ -196,20 +212,34 @@ const DepartmentColumn: React.FC<{
                           <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-label="مدير قسم" />
                         )}
                       </div>
-                      <div className="text-xs text-[#A1A1AA] truncate">
+                      <div className="text-[11px] font-semibold text-zinc-300 truncate">
+                        {member.title}
+                      </div>
+                      <div className="text-[11px] text-[#A1A1AA] truncate">
                         {isHead ? 'مدير قسم' : member.role === 'admin' ? 'أدمن' : 'عضو'} ·{' '}
                         {canWrite ? 'قراءة وكتابة' : 'قراءة فقط'}
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    aria-label={`إزالة ${member.displayName} من ${department.name}`}
-                    onClick={() => onRemove(member.uid, department.id)}
-                    className="p-1.5 rounded text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={`تعديل ملف ${member.displayName}`}
+                      title="تعديل المسمى الوظيفي والبيانات"
+                      onClick={() => onEdit(member)}
+                      className="p-1.5 rounded text-zinc-400 hover:text-white hover:bg-[#E50914]/20 transition-colors cursor-pointer"
+                    >
+                      <UserCog className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`إزالة ${member.displayName} من ${department.name}`}
+                      onClick={() => onRemove(member.uid, department.id)}
+                      className="p-1.5 rounded text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-1.5 pt-2 border-t border-white/[0.06]">
@@ -258,6 +288,7 @@ export const AdminRolesView: React.FC = () => {
   } = usePortal();
 
   const [activeMember, setActiveMember] = useState<MemberProfile | null>(null);
+  const [editingMember, setEditingMember] = useState<MemberProfile | null>(null);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 250);
   const inFlightDropRef = useRef<Set<string>>(new Set());
@@ -331,14 +362,30 @@ export const AdminRolesView: React.FC = () => {
             اسحب بطاقة العضو وأفلتها في عمود القسم لمنحه صلاحية الدخول فوراً، أو اعتمد المسجلين الجدد مباشرة بالسحب والإفلات.
           </p>
         </div>
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="ابحث بالاسم أو البريد أو الهاتف..."
-          aria-label="ابحث عن عضو"
-          className="w-full sm:w-72 px-4 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914]"
-        />
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+          {currentUser && (
+            <button
+              type="button"
+              onClick={() =>
+                setEditingMember(
+                  members.find((m) => m.uid === currentUser.uid) || currentUser
+                )
+              }
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] text-white text-xs sm:text-sm font-bold sagb-cta-glow transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <UserCog className="w-4 h-4" />
+              <span>تعديل ملفي ومسمّاي</span>
+            </button>
+          )}
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="ابحث بالاسم أو المسمى أو البريد..."
+            aria-label="ابحث عن عضو"
+            className="w-full sm:w-72 px-4 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914]"
+          />
+        </div>
       </div>
 
       <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
@@ -364,6 +411,7 @@ export const AdminRolesView: React.FC = () => {
                       joinReq={joinReqByUid.get(member.uid)}
                       departments={departments}
                       onQuickAdd={safeGrantMember}
+                      onEdit={setEditingMember}
                     />
                   ))}
                 </div>
@@ -385,6 +433,7 @@ export const AdminRolesView: React.FC = () => {
                     joinReq={joinReqByUid.get(member.uid)}
                     departments={departments}
                     onQuickAdd={safeGrantMember}
+                    onEdit={setEditingMember}
                   />
                 ))}
                 {approvedMembers.length === 0 && (
@@ -404,6 +453,7 @@ export const AdminRolesView: React.FC = () => {
                 onToggleHead={(uid, deptId) => void toggleDepartmentHead(uid, deptId)}
                 onToggleWrite={(uid, deptId) => void toggleDepartmentWrite(uid, deptId)}
                 onRemove={(uid, deptId) => void removeMemberFromDepartment(uid, deptId)}
+                onEdit={setEditingMember}
               />
             ))}
           </section>
@@ -421,6 +471,13 @@ export const AdminRolesView: React.FC = () => {
           ) : null}
         </DragOverlay>
       </DndContext>
+
+      <AdminEditMemberModal
+        member={editingMember}
+        joinReq={editingMember ? joinReqByUid.get(editingMember.uid) : undefined}
+        isSelf={Boolean(editingMember && currentUser && editingMember.uid === currentUser.uid)}
+        onClose={() => setEditingMember(null)}
+      />
     </div>
   );
 };

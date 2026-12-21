@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  adminEditMemberSchema,
   countNameParts,
   departmentLabelArabic,
   formatFullPhone,
+  isSafePhotoUrl,
   onboardingSubmissionSchema,
   profileEditSchema,
   splitStoredPhone,
@@ -79,4 +81,79 @@ test('departmentLabelArabic maps active agency departments', () => {
   assert.equal(departmentLabelArabic('management'), 'قسم الإدارة');
   assert.equal(departmentLabelArabic('planning'), 'قسم التخطيط');
   assert.equal(departmentLabelArabic('ideas'), 'قسم الأفكار');
+});
+
+test('adminEditMemberSchema validates job titles, contact info, role, and rejects unsafe photo URLs', () => {
+  assert.equal(
+    adminEditMemberSchema.safeParse({
+      uid: 'user_abc123',
+      displayName: 'قصي نادر النبراوي',
+      title: 'المدير العام',
+      email: 'qusainab2016@gmail.com',
+      phoneCountryCode: '+966',
+      phoneLocal: '501234567',
+      emergencyPhoneCountryCode: '+962',
+      emergencyPhoneLocal: '791234567',
+      photoURL: 'https://example.com/avatar.jpg',
+      role: 'admin',
+      approvalStatus: 'approved',
+    }).success,
+    true
+  );
+
+  assert.equal(
+    adminEditMemberSchema.safeParse({
+      uid: 'user_abc123',
+      displayName: 'قصي نادر النبراوي',
+      title: 'أ',
+      email: 'qusainab2016@gmail.com',
+      role: 'member',
+      approvalStatus: 'approved',
+    }).success,
+    false
+  );
+
+  assert.equal(
+    adminEditMemberSchema.safeParse({
+      uid: 'user_abc123',
+      displayName: 'قصي نادر النبراوي',
+      title: 'مدير قسم الأفكار',
+      email: 'qusainab2016@gmail.com',
+      photoURL: 'javascript:alert(1)',
+      role: 'head',
+      approvalStatus: 'approved',
+    }).success,
+    false
+  );
+
+  assert.equal(isSafePhotoUrl(''), true);
+  assert.equal(isSafePhotoUrl('/assets/aistudio/avatar.png'), true);
+  assert.equal(isSafePhotoUrl('//evil.com/x.png'), false);
+  assert.equal(isSafePhotoUrl('data:image/svg+xml,<svg/>'), false);
+  assert.equal(isSafePhotoUrl('javascript:alert(1)'), false);
+});
+
+test('profileEditSchema supports optional job title, emergency phone, and safe photoURL', () => {
+  assert.equal(
+    profileEditSchema.safeParse({
+      fullName: 'قصي نادر النبراوي',
+      title: 'المؤسس والمدير العام',
+      phoneCountryCode: '+966',
+      phoneLocal: '501234567',
+      emergencyPhoneCountryCode: '+966',
+      emergencyPhoneLocal: '551234567',
+      photoURL: 'https://example.com/me.png',
+    }).success,
+    true
+  );
+
+  assert.equal(
+    profileEditSchema.safeParse({
+      fullName: 'قصي نادر النبراوي',
+      title: '<script>alert(1)</script>',
+      phoneCountryCode: '+966',
+      phoneLocal: '501234567',
+    }).success,
+    false
+  );
 });

@@ -31,10 +31,10 @@ import {
 import { INITIAL_DEPARTMENTS } from '../data/seedData';
 import {
   auth,
-  BOOTSTRAP_ADMIN_EMAIL,
   db,
   googleProvider,
   handleFirestoreError,
+  isBootstrapAdminEmail,
   OperationType,
   testConnection,
 } from '../lib/firebase';
@@ -56,6 +56,7 @@ import {
   generateSafeId,
 } from '../lib/rbac';
 import {
+  adminEditMemberSchema,
   formatFullPhone,
   onboardingSubmissionSchema,
   profileEditSchema,
@@ -104,8 +105,35 @@ export interface CompleteOnboardingInput {
 
 export interface UpdateMyProfileInput {
   fullName: string;
+  title?: string;
   phoneCountryCode: string;
   phoneLocal: string;
+  emergencyPhoneCountryCode?: string;
+  emergencyPhoneLocal?: string;
+  photoURL?: string;
+}
+
+export interface MemberPrivateInfo {
+  uid: string;
+  email: string;
+  phone: string;
+  phoneCountryCode: string;
+  emergencyPhone: string;
+  emergencyPhoneCountryCode: string;
+}
+
+export interface AdminUpdateMemberInput {
+  uid: string;
+  displayName: string;
+  title: string;
+  email: string;
+  phoneCountryCode?: string;
+  phoneLocal?: string;
+  emergencyPhoneCountryCode?: string;
+  emergencyPhoneLocal?: string;
+  photoURL?: string;
+  role: UserRole;
+  approvalStatus: ApprovalStatus;
 }
 
 export interface RegisterPhoneInput {
@@ -157,6 +185,8 @@ interface PortalContextValue {
   logout: () => Promise<void>;
   completeOnboarding: (input: CompleteOnboardingInput) => Promise<{ ok: boolean; error?: string }>;
   updateMyProfile: (input: UpdateMyProfileInput) => Promise<{ ok: boolean; error?: string }>;
+  loadMemberPrivateInfo: (uid: string) => Promise<MemberPrivateInfo | null>;
+  adminUpdateMemberProfile: (input: AdminUpdateMemberInput) => Promise<{ ok: boolean; error?: string }>;
   updateMyJoinRequest: (title: string, note: string) => Promise<boolean>;
   approveJoinRequest: (input: ApproveJoinRequestInput) => Promise<boolean>;
   rejectJoinRequest: (uid: string, adminNote: string) => Promise<boolean>;
@@ -720,8 +750,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setWorkspaceLoading(true);
       try {
         const isBootstrapAdmin =
-          user.emailVerified &&
-          user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+          user.emailVerified && isBootstrapAdminEmail(user.email);
 
         const memberRef = doc(db, 'members', user.uid);
         let profileSnap;
@@ -1408,34 +1437,81 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       }
 
+      const isAdmin = currentUser.role === 'admin';
       const cleanFullName = sanitizePlainText(parsed.data.fullName).slice(0, 80);
-      const fullPhone = formatFullPhone(parsed.data.phoneCountryCode, parsed.data.phoneLocal).slice(0, 24);
-      const emailToKeep = (currentUser.email || fbUser.email || 'no-email@pending.local').slice(0, 160);
+      const cleanTitle =
+        isAdmin && parsed.data.title
+          ? sanitizePlainText(parsed.data.title).slice(0, 80)
+          : currentUser.title;
+      const cleanPhoto = (parsed.data.photoURL ?? currentUser.photoURL ?? '').trim().slice(0, 500);
+      const fullPhone = formatFullPhone(parsed.data.phoneCountryCode, parsed.data.phoneLocal).slice(
+        0,
+        24
+      );
+      const rawEmLocal = (parsed.data.emergencyPhoneLocal || '').trim();
+      const hasEmergency = Boolean(rawEmLocal && parsed.data.emergencyPhoneCountryCode);
+      const fullEmergency = hasEmergency
+        ? formatFullPhone(parsed.data.emergencyPhoneCountryCode || '', rawEmLocal).slice(0, 24)
+        : '';
+      const emCode = hasEmergency ? (parsed.data.emergencyPhoneCountryCode || '').slice(0, 8) : '';
+      const emailToKeep = (currentUser.email || fbUser.email || 'no-email@pending.local').slice(
+        0,
+        160
+      );
+
       const changedFields: string[] = [];
       if (cleanFullName !== currentUser.displayName) changedFields.push('الاسم الثلاثي');
+      if (isAdmin && cleanTitle !== currentUser.title) changedFields.push('المسمى الوظيفي');
       if (fullPhone !== (currentUser.phone || '')) changedFields.push('رقم الهاتف');
+      if (
+        input.emergencyPhoneLocal !== undefined &&
+        fullEmergency !== (currentUser.emergencyPhone || '')
+      ) {
+        changedFields.push('رقم الطوارئ');
+      }
+      if (input.photoURL !== undefined && cleanPhoto !== (currentUser.photoURL || '')) {
+        changedFields.push('الصورة الشخصية');
+      }
       if (changedFields.length === 0) {
+        trackSkippedNoOp();
         return { ok: true };
       }
+
+      const lockKey = `profile:self:${fbUser.uid}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return { ok: false, error: 'جارٍ حفظ التعديلات بالفعل، انتظر لحظة.' };
+      }
+      inFlightMutationsRef.current.add(lockKey);
 
       try {
         const logId = generateSafeId('log');
         const batch = writeBatch(db);
-        batch.update(doc(db, 'members', fbUser.uid), {
+        const memberPatch: Record<string, unknown> = {
           displayName: cleanFullName,
           updatedAt: serverTimestamp(),
-        });
-        batch.set(
-          doc(db, 'users', fbUser.uid, 'private', 'info'),
-          {
-            uid: fbUser.uid,
-            email: emailToKeep,
-            phone: fullPhone,
-            phoneCountryCode: parsed.data.phoneCountryCode,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
+        };
+        if (isAdmin && cleanTitle !== currentUser.title) {
+          memberPatch.title = cleanTitle;
+        }
+        if (input.photoURL !== undefined && cleanPhoto !== (currentUser.photoURL || '')) {
+          memberPatch.photoURL = cleanPhoto;
+        }
+        batch.update(doc(db, 'members', fbUser.uid), memberPatch);
+
+        const privatePatch: Record<string, unknown> = {
+          uid: fbUser.uid,
+          email: emailToKeep,
+          phone: fullPhone,
+          phoneCountryCode: parsed.data.phoneCountryCode,
+          updatedAt: serverTimestamp(),
+        };
+        if (input.emergencyPhoneLocal !== undefined) {
+          privatePatch.emergencyPhone = fullEmergency;
+          privatePatch.emergencyPhoneCountryCode = emCode;
+        }
+        batch.set(doc(db, 'users', fbUser.uid, 'private', 'info'), privatePatch, { merge: true });
+
         batch.set(doc(db, 'audit_logs', logId), {
           id: logId,
           actorId: fbUser.uid,
@@ -1447,6 +1523,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           createdAt: serverTimestamp(),
         });
         await batch.commit();
+        trackWrite(3);
 
         const nowIso = new Date().toISOString();
         setCurrentUser((prev) =>
@@ -1454,18 +1531,32 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ? {
                 ...prev,
                 displayName: cleanFullName,
+                title: isAdmin ? cleanTitle : prev.title,
+                photoURL: input.photoURL !== undefined ? cleanPhoto : prev.photoURL,
                 phone: fullPhone,
                 phoneCountryCode: parsed.data.phoneCountryCode,
+                emergencyPhone:
+                  input.emergencyPhoneLocal !== undefined ? fullEmergency : prev.emergencyPhone,
+                emergencyPhoneCountryCode:
+                  input.emergencyPhoneLocal !== undefined ? emCode : prev.emergencyPhoneCountryCode,
                 updatedAt: nowIso,
               }
             : prev
         );
         setMembers((prev) =>
           prev.map((m) =>
-            m.uid === fbUser.uid ? { ...m, displayName: cleanFullName, updatedAt: nowIso } : m
+            m.uid === fbUser.uid
+              ? {
+                  ...m,
+                  displayName: cleanFullName,
+                  title: isAdmin ? cleanTitle : m.title,
+                  photoURL: input.photoURL !== undefined ? cleanPhoto : m.photoURL,
+                  updatedAt: nowIso,
+                }
+              : m
           )
         );
-        if (currentUser.role === 'admin') {
+        if (isAdmin) {
           setAuditLogs((prev) => [
             {
               id: logId,
@@ -1488,9 +1579,295 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ok: false,
           error: 'تعذّر حفظ التعديلات حالياً. يرجى المحاولة مجدداً.',
         };
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
       }
     },
     [currentUser, fbUser, showToast]
+  );
+
+  const loadMemberPrivateInfo = useCallback(
+    async (uid: string): Promise<MemberPrivateInfo | null> => {
+      if (!currentUser || currentUser.role !== 'admin') return null;
+      const cleanUid = uid.trim();
+      if (!cleanUid || !/^[a-zA-Z0-9_-]{1,128}$/.test(cleanUid)) return null;
+      try {
+        const snap = await getDoc(doc(db, 'users', cleanUid, 'private', 'info'));
+        trackRead(1, `users/${cleanUid}/private`);
+        if (!snap.exists()) return null;
+        const d = snap.data() as Record<string, unknown>;
+        return {
+          uid: cleanUid,
+          email: typeof d.email === 'string' ? d.email : '',
+          phone: typeof d.phone === 'string' ? d.phone : '',
+          phoneCountryCode: typeof d.phoneCountryCode === 'string' ? d.phoneCountryCode : '',
+          emergencyPhone: typeof d.emergencyPhone === 'string' ? d.emergencyPhone : '',
+          emergencyPhoneCountryCode:
+            typeof d.emergencyPhoneCountryCode === 'string' ? d.emergencyPhoneCountryCode : '',
+        };
+      } catch {
+        return null;
+      }
+    },
+    [currentUser]
+  );
+
+  const adminUpdateMemberProfile = useCallback(
+    async (input: AdminUpdateMemberInput): Promise<{ ok: boolean; error?: string }> => {
+      if (!fbUser || !currentUser || currentUser.role !== 'admin') {
+        return { ok: false, error: 'هذا الإجراء مخصص للسوبر أدمن فقط.' };
+      }
+
+      const parsed = adminEditMemberSchema.safeParse(input);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: parsed.error.issues[0]?.message || 'تحقق من الحقول المدخلة.',
+        };
+      }
+
+      const data = parsed.data;
+      const target = members.find((m) => m.uid === data.uid);
+      if (!target) {
+        return { ok: false, error: 'لم يتم العثور على العضو المطلوب.' };
+      }
+
+      const isSelf = data.uid === currentUser.uid;
+      if (isSelf && data.role !== 'admin') {
+        return { ok: false, error: 'لا يمكنك إزالة صلاحية الأدمن عن حسابك بنفسك.' };
+      }
+      if (isSelf && data.approvalStatus !== 'approved') {
+        return { ok: false, error: 'لا يمكنك إلغاء اعتماد حسابك بنفسك.' };
+      }
+
+      const cleanName = sanitizePlainText(data.displayName).slice(0, 80);
+      const cleanTitle = sanitizePlainText(data.title).slice(0, 80);
+      const cleanEmail = data.email.trim().slice(0, 160);
+      const cleanPhoto = (data.photoURL || '').trim().slice(0, 500);
+      const hasPhone = Boolean((data.phoneLocal || '').trim() && data.phoneCountryCode);
+      const fullPhone = hasPhone
+        ? formatFullPhone(data.phoneCountryCode || '', data.phoneLocal || '').slice(0, 24)
+        : '';
+      const phoneCode = hasPhone ? (data.phoneCountryCode || '').slice(0, 8) : '';
+      const hasEmergency = Boolean(
+        (data.emergencyPhoneLocal || '').trim() && data.emergencyPhoneCountryCode
+      );
+      const fullEmergency = hasEmergency
+        ? formatFullPhone(
+            data.emergencyPhoneCountryCode || '',
+            data.emergencyPhoneLocal || ''
+          ).slice(0, 24)
+        : '';
+      const emCode = hasEmergency ? (data.emergencyPhoneCountryCode || '').slice(0, 8) : '';
+
+      const lockKey = `adminEdit:${data.uid}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return { ok: false, error: 'جارٍ حفظ التعديلات بالفعل.' };
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
+      const changedFields: string[] = [];
+      if (cleanName !== target.displayName) changedFields.push('الاسم');
+      if (cleanTitle !== target.title) changedFields.push('المسمى الوظيفي');
+      if (cleanPhoto !== (target.photoURL || '')) changedFields.push('الصورة الشخصية');
+      if (data.role !== target.role) changedFields.push('الدور');
+      if (data.approvalStatus !== target.approvalStatus) changedFields.push('حالة الاعتماد');
+      if (cleanEmail) changedFields.push('البريد الإلكتروني');
+      if (fullPhone || (data.phoneLocal !== undefined && data.phoneLocal === '')) {
+        if (fullPhone !== (target.phone || '')) changedFields.push('الهاتف');
+      }
+      if (
+        fullEmergency ||
+        (data.emergencyPhoneLocal !== undefined && data.emergencyPhoneLocal === '')
+      ) {
+        if (fullEmergency !== (target.emergencyPhone || '')) changedFields.push('هاتف الطوارئ');
+      }
+
+      const uniqueChanged = Array.from(new Set(changedFields));
+
+      try {
+        const logId = generateSafeId('log');
+        const batch = writeBatch(db);
+
+        const memberUpdate: Record<string, unknown> = {
+          displayName: cleanName,
+          title: cleanTitle,
+          photoURL: cleanPhoto,
+          role: data.role,
+          approvalStatus: data.approvalStatus,
+          updatedAt: serverTimestamp(),
+        };
+        if (data.approvalStatus === 'approved' && target.approvalStatus !== 'approved') {
+          memberUpdate.onboardingStatus = 'approved';
+          memberUpdate.onboardingCompleted = true;
+        }
+        batch.update(doc(db, 'members', data.uid), memberUpdate);
+
+        // Sync private info doc when email or phone data is present
+        const existingJr = joinRequests.find((r) => r.uid === data.uid);
+        const emailForPrivate = (
+          cleanEmail ||
+          existingJr?.email ||
+          (isSelf ? currentUser.email || fbUser.email || '' : '')
+        ).slice(0, 160);
+        if (emailForPrivate.length >= 3) {
+          batch.set(
+            doc(db, 'users', data.uid, 'private', 'info'),
+            {
+              uid: data.uid,
+              email: emailForPrivate,
+              phone: fullPhone,
+              phoneCountryCode: phoneCode,
+              emergencyPhone: fullEmergency,
+              emergencyPhoneCountryCode: emCode,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+        }
+
+        // Keep matching join_requests entry synchronized for Admin queue views
+        if (existingJr) {
+          batch.update(doc(db, 'join_requests', data.uid), {
+            displayName: cleanName,
+            title: cleanTitle,
+            email: emailForPrivate || existingJr.email,
+            phone: fullPhone,
+            phoneCountryCode: phoneCode,
+            emergencyPhone: fullEmergency,
+            emergencyPhoneCountryCode: emCode,
+            photoURL: cleanPhoto,
+            status: data.approvalStatus,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        // Keep /admins/{uid} marker in sync with role transitions
+        if (data.role === 'admin' && target.role !== 'admin') {
+          batch.set(doc(db, 'admins', data.uid), {
+            uid: data.uid,
+            grantedBy: fbUser.uid,
+            createdAt: serverTimestamp(),
+          });
+        } else if (data.role !== 'admin' && target.role === 'admin' && !isSelf) {
+          batch.delete(doc(db, 'admins', data.uid));
+        }
+
+        const summary = `تعديل ملف ${cleanName} (${
+          uniqueChanged.length > 0 ? uniqueChanged.join('، ') : 'تحديث البيانات'
+        })`;
+        batch.set(doc(db, 'audit_logs', logId), {
+          id: logId,
+          actorId: fbUser.uid,
+          actorName: currentUser.displayName,
+          targetId: data.uid,
+          targetName: cleanName,
+          action: 'ADMIN_MEMBER_UPDATED',
+          summary,
+          createdAt: serverTimestamp(),
+        });
+
+        await batch.commit();
+        trackWrite(existingJr ? 4 : 3);
+
+        const nowIso = new Date().toISOString();
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.uid === data.uid
+              ? {
+                  ...m,
+                  displayName: cleanName,
+                  title: cleanTitle,
+                  photoURL: cleanPhoto,
+                  role: data.role,
+                  approvalStatus: data.approvalStatus,
+                  onboardingStatus:
+                    data.approvalStatus === 'approved' && target.approvalStatus !== 'approved'
+                      ? 'approved'
+                      : m.onboardingStatus,
+                  onboardingCompleted:
+                    data.approvalStatus === 'approved' && target.approvalStatus !== 'approved'
+                      ? true
+                      : m.onboardingCompleted,
+                  email: emailForPrivate || m.email,
+                  phone: fullPhone || undefined,
+                  phoneCountryCode: phoneCode || undefined,
+                  emergencyPhone: fullEmergency || undefined,
+                  emergencyPhoneCountryCode: emCode || undefined,
+                  updatedAt: nowIso,
+                }
+              : m
+          )
+        );
+
+        if (isSelf) {
+          setCurrentUser((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  displayName: cleanName,
+                  title: cleanTitle,
+                  photoURL: cleanPhoto,
+                  email: emailForPrivate || prev.email,
+                  phone: fullPhone || undefined,
+                  phoneCountryCode: phoneCode || undefined,
+                  emergencyPhone: fullEmergency || undefined,
+                  emergencyPhoneCountryCode: emCode || undefined,
+                  updatedAt: nowIso,
+                }
+              : prev
+          );
+        }
+
+        if (existingJr) {
+          setJoinRequests((prev) =>
+            prev.map((r) =>
+              r.uid === data.uid
+                ? {
+                    ...r,
+                    displayName: cleanName,
+                    title: cleanTitle,
+                    email: emailForPrivate || r.email,
+                    phone: fullPhone,
+                    phoneCountryCode: phoneCode,
+                    emergencyPhone: fullEmergency,
+                    emergencyPhoneCountryCode: emCode,
+                    photoURL: cleanPhoto,
+                    status: data.approvalStatus,
+                    updatedAt: nowIso,
+                  }
+                : r
+            )
+          );
+        }
+
+        setAuditLogs((prev) => [
+          {
+            id: logId,
+            actorId: fbUser.uid,
+            actorName: currentUser.displayName,
+            targetId: data.uid,
+            targetName: cleanName,
+            action: 'ADMIN_MEMBER_UPDATED',
+            summary,
+            createdAt: nowIso,
+          },
+          ...prev,
+        ]);
+
+        showToast(`تم حفظ تعديلات ملف ${cleanName} بنجاح.`);
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          error: 'تعذّر حفظ تعديلات ملف العضو. تحقق من الصلاحيات وحاول مجدداً.',
+        };
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
+      }
+    },
+    [currentUser, fbUser, joinRequests, members, showToast]
   );
 
   const updateMyJoinRequest = useCallback(
@@ -2919,6 +3296,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     logout,
     completeOnboarding,
     updateMyProfile,
+    loadMemberPrivateInfo,
+    adminUpdateMemberProfile,
     updateMyJoinRequest,
     approveJoinRequest,
     rejectJoinRequest,

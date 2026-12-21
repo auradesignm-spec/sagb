@@ -11,6 +11,16 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'auradesignm@gmail.com';
+export const BOOTSTRAP_ADMIN_EMAILS = [
+  'auradesignm@gmail.com',
+  'qusainab2016@gmail.com',
+] as const;
+
+export function isBootstrapAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return BOOTSTRAP_ADMIN_EMAILS.some((e) => e.toLowerCase() === normalized);
+}
 
 export enum OperationType {
   CREATE = 'create',

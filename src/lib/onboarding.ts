@@ -144,11 +144,46 @@ export const onboardingSubmissionSchema = z
     }
   });
 
+export function isSafePhotoUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  if (trimmed.length > 500 || hasUnsafeMarkup(trimmed)) return false;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export const optionalPhotoUrlSchema = z
+  .string()
+  .trim()
+  .max(500, 'رابط الصورة طويل جداً (الحد الأقصى 500 حرف)')
+  .refine(isSafePhotoUrl, 'رابط الصورة يجب أن يبدأ بـ https:// أو مسار محلي آمن')
+  .optional()
+  .default('');
+
+export const jobTitleSchema = z
+  .string()
+  .trim()
+  .transform(normalizeSpaces)
+  .refine((val) => !hasUnsafeMarkup(val), 'المسمى الوظيفي يحتوي على رموز غير مسموح بها')
+  .refine(
+    (val) => val.length >= 2 && val.length <= 80,
+    'المسمى الوظيفي يجب أن يكون بين حرفين و 80 حرفاً'
+  );
+
 export const profileEditSchema = z
   .object({
     fullName: tripleNameSchema,
+    title: jobTitleSchema.optional(),
     phoneCountryCode: phoneCountryCodeSchema,
     phoneLocal: phoneLocalSchema,
+    emergencyPhoneCountryCode: z.string().trim().max(8).optional().default(''),
+    emergencyPhoneLocal: z.string().trim().max(24).optional().default(''),
+    photoURL: optionalPhotoUrlSchema,
   })
   .superRefine((val, ctx) => {
     const totalDigits = normalizePhoneDigits(formatFullPhone(val.phoneCountryCode, val.phoneLocal));
@@ -158,5 +193,121 @@ export const profileEditSchema = z
         path: ['phoneLocal'],
         message: 'إجمالي أرقام الهاتف مع رمز الدولة يجب أن يكون بين 8 و 15 رقماً',
       });
+    }
+    const cleanEmergency = (val.emergencyPhoneLocal || '').replace(/[\s\-()]/g, '');
+    if (cleanEmergency) {
+      if (!val.emergencyPhoneCountryCode || !/^\+\d{1,4}$/.test(val.emergencyPhoneCountryCode)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['emergencyPhoneCountryCode'],
+          message: 'اختر رمز الدولة لرقم الطوارئ الاحتياطي',
+        });
+      }
+      if (!/^\d{6,14}$/.test(cleanEmergency)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['emergencyPhoneLocal'],
+          message: 'أدخل رقم طوارئ صالحاً (6 إلى 14 رقماً)',
+        });
+      } else {
+        const emDigits = normalizePhoneDigits(
+          formatFullPhone(val.emergencyPhoneCountryCode || '', cleanEmergency)
+        );
+        if (emDigits.length < 8 || emDigits.length > 15) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['emergencyPhoneLocal'],
+            message: 'إجمالي أرقام هاتف الطوارئ مع رمز الدولة يجب أن يكون بين 8 و 15 رقماً',
+          });
+        }
+      }
+    }
+  });
+
+export const adminEditMemberSchema = z
+  .object({
+    uid: z
+      .string()
+      .trim()
+      .min(1, 'معرّف العضو مطلوب')
+      .max(128)
+      .regex(/^[a-zA-Z0-9_-]+$/, 'معرّف العضو غير صالح'),
+    displayName: z
+      .string()
+      .trim()
+      .transform(normalizeSpaces)
+      .refine((val) => !hasUnsafeMarkup(val), 'الاسم يحتوي على رموز غير مسموح بها')
+      .refine((val) => val.length >= 2 && val.length <= 80, 'الاسم يجب أن يكون بين حرفين و 80 حرفاً'),
+    title: jobTitleSchema,
+    email: z
+      .string()
+      .trim()
+      .max(160, 'البريد الإلكتروني طويل جداً')
+      .refine((val) => val === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val), 'أدخل بريداً إلكترونياً صحيحاً'),
+    phoneCountryCode: z.string().trim().max(8).optional().default(''),
+    phoneLocal: z.string().trim().max(24).optional().default(''),
+    emergencyPhoneCountryCode: z.string().trim().max(8).optional().default(''),
+    emergencyPhoneLocal: z.string().trim().max(24).optional().default(''),
+    photoURL: optionalPhotoUrlSchema,
+    role: z.enum(['admin', 'head', 'member']),
+    approvalStatus: z.enum(['pending', 'approved', 'rejected']),
+  })
+  .superRefine((val, ctx) => {
+    const cleanPhone = (val.phoneLocal || '').replace(/[\s\-()]/g, '');
+    if (cleanPhone) {
+      if (!val.phoneCountryCode || !/^\+\d{1,4}$/.test(val.phoneCountryCode)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['phoneCountryCode'],
+          message: 'اختر رمز الدولة لرقم الهاتف',
+        });
+      }
+      if (!/^\d{6,14}$/.test(cleanPhone)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['phoneLocal'],
+          message: 'أدخل رقم هاتف صالحاً (6 إلى 14 رقماً)',
+        });
+      } else {
+        const digits = normalizePhoneDigits(
+          formatFullPhone(val.phoneCountryCode || '', cleanPhone)
+        );
+        if (digits.length < 8 || digits.length > 15) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['phoneLocal'],
+            message: 'إجمالي أرقام الهاتف مع رمز الدولة يجب أن يكون بين 8 و 15 رقماً',
+          });
+        }
+      }
+    }
+
+    const cleanEmergency = (val.emergencyPhoneLocal || '').replace(/[\s\-()]/g, '');
+    if (cleanEmergency) {
+      if (!val.emergencyPhoneCountryCode || !/^\+\d{1,4}$/.test(val.emergencyPhoneCountryCode)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['emergencyPhoneCountryCode'],
+          message: 'اختر رمز الدولة لرقم الطوارئ الاحتياطي',
+        });
+      }
+      if (!/^\d{6,14}$/.test(cleanEmergency)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['emergencyPhoneLocal'],
+          message: 'أدخل رقم طوارئ صالحاً (6 إلى 14 رقماً)',
+        });
+      } else {
+        const emDigits = normalizePhoneDigits(
+          formatFullPhone(val.emergencyPhoneCountryCode || '', cleanEmergency)
+        );
+        if (emDigits.length < 8 || emDigits.length > 15) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['emergencyPhoneLocal'],
+            message: 'إجمالي أرقام هاتف الطوارئ مع رمز الدولة يجب أن يكون بين 8 و 15 رقماً',
+          });
+        }
+      }
     }
   });
