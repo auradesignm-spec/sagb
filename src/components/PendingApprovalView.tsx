@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Clock, LogOut, RefreshCw, Send, XCircle } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import { departmentLabelArabic } from '../lib/onboarding';
@@ -13,6 +13,17 @@ export const PendingApprovalView: React.FC = () => {
   const [note, setNote] = useState(myJoinRequest?.note || '');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [cooldownSec, setCooldownSec] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const isCoolingDown = cooldownSec > 0;
+
+  useEffect(() => {
+    if (!isCoolingDown) return;
+    const timer = window.setInterval(() => {
+      setCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isCoolingDown]);
 
   if (!currentUser) return null;
 
@@ -33,6 +44,17 @@ export const PendingApprovalView: React.FC = () => {
     setSaving(true);
     await updateMyJoinRequest(parsed.data.title, parsed.data.note);
     setSaving(false);
+  };
+
+  const handleRefresh = async () => {
+    if (cooldownSec > 0 || refreshing) return;
+    setRefreshing(true);
+    setCooldownSec(10);
+    try {
+      await refreshWorkspace();
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   return (
@@ -170,11 +192,14 @@ export const PendingApprovalView: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => void refreshWorkspace()}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#0F0F13] hover:bg-[#1C1C24] border border-white/[0.1] text-zinc-200 text-sm font-semibold cursor-pointer transition-colors"
+                disabled={cooldownSec > 0 || refreshing}
+                onClick={() => void handleRefresh()}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#0F0F13] hover:bg-[#1C1C24] border border-white/[0.1] disabled:opacity-55 disabled:cursor-not-allowed text-zinc-200 text-sm font-semibold cursor-pointer transition-colors"
               >
-                <RefreshCw className="w-4 h-4" />
-                <span>تحقق الآن</span>
+                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+                <span>
+                  {cooldownSec > 0 ? `تحقق بعد ${cooldownSec}ث` : 'تحقق الآن'}
+                </span>
               </button>
             </div>
           </form>

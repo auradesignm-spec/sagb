@@ -91,6 +91,15 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
                     {req.phone}
                   </span>
                 </>
+              )}
+              {req.emergencyPhone && (
+                <>
+                  {' '}
+                  · طوارئ:{' '}
+                  <span dir="ltr" className="font-mono text-amber-300">
+                    {req.emergencyPhone}
+                  </span>
+                </>
               )}{' '}
               · <span className="tabular-nums">{formatArabicDateTime(req.createdAt)}</span>
             </div>

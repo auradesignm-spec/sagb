@@ -4,6 +4,7 @@ import { ArrowLeft, ExternalLink, ShieldCheck } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import { SEED_HERO_IMAGE } from '../data/seedData';
 import { formatAuthError, type AuthErrorDisplay } from '../lib/authErrors';
+import { COUNTRY_DIAL_OPTIONS } from '../lib/onboarding';
 import { loginSchema, registerSchema } from '../lib/validation';
 
 export const AuthPortal: React.FC = () => {
@@ -11,6 +12,10 @@ export const AuthPortal: React.FC = () => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [displayName, setDisplayName] = useState('');
   const [title, setTitle] = useState('');
+  const [phoneCountryCode, setPhoneCountryCode] = useState('+966');
+  const [phoneLocal, setPhoneLocal] = useState('');
+  const [emergencyPhoneCountryCode, setEmergencyPhoneCountryCode] = useState('+966');
+  const [emergencyPhoneLocal, setEmergencyPhoneLocal] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errorInfo, setErrorInfo] = useState<AuthErrorDisplay | null>(null);
@@ -51,7 +56,16 @@ export const AuthPortal: React.FC = () => {
         }
         await loginWithEmail(parsed.data.email, parsed.data.password);
       } else {
-        const parsed = registerSchema.safeParse({ displayName, title, email, password });
+        const parsed = registerSchema.safeParse({
+          displayName,
+          title,
+          phoneCountryCode,
+          phoneLocal,
+          emergencyPhoneCountryCode,
+          emergencyPhoneLocal,
+          email,
+          password,
+        });
         if (!parsed.success) {
           setPlainError(parsed.error.issues[0]?.message || 'يرجى التحقق من الحقول المطلوبة.');
           setSubmitting(false);
@@ -61,7 +75,15 @@ export const AuthPortal: React.FC = () => {
           parsed.data.displayName,
           parsed.data.title,
           parsed.data.email,
-          parsed.data.password
+          parsed.data.password,
+          {
+            phoneCountryCode: parsed.data.phoneCountryCode,
+            phoneLocal: parsed.data.phoneLocal,
+            emergencyPhoneCountryCode: parsed.data.emergencyPhoneLocal
+              ? parsed.data.emergencyPhoneCountryCode
+              : undefined,
+            emergencyPhoneLocal: parsed.data.emergencyPhoneLocal || undefined,
+          }
         );
       }
     } catch (err) {
@@ -220,7 +242,7 @@ export const AuthPortal: React.FC = () => {
                       type="text"
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="مثال: سارة المنصور"
+                      placeholder="مثال: قصي نادر النبراوي"
                       className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-white placeholder:text-zinc-500 focus:border-[#E50914] transition-colors"
                       required
                     />
@@ -234,10 +256,80 @@ export const AuthPortal: React.FC = () => {
                       type="text"
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
-                      placeholder="مثال: مصمم محتوى رقمي"
+                      placeholder="مثال: مدير قسم الأفكار"
                       className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-white placeholder:text-zinc-500 focus:border-[#E50914] transition-colors"
                       required
                     />
+                  </div>
+                  <div>
+                    <label htmlFor="auth-phone" className="block text-sm font-medium text-zinc-200 mb-1.5">
+                      رقم الهاتف <span className="text-[#FF1E2D]">*</span>
+                    </label>
+                    <div className="grid grid-cols-12 gap-2">
+                      <select
+                        aria-label="رمز الدولة لرقم الهاتف"
+                        value={phoneCountryCode}
+                        onChange={(e) => {
+                          setPhoneCountryCode(e.target.value);
+                          if (!emergencyPhoneLocal.trim()) {
+                            setEmergencyPhoneCountryCode(e.target.value);
+                          }
+                        }}
+                        className="col-span-5 px-2.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-xs text-white focus:border-[#E50914] transition-colors"
+                        required
+                      >
+                        <option value="">رمز الدولة</option>
+                        {COUNTRY_DIAL_OPTIONS.map((c) => (
+                          <option key={c.code} value={c.dialCode}>
+                            {c.labelAr}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        id="auth-phone"
+                        type="tel"
+                        dir="ltr"
+                        inputMode="tel"
+                        value={phoneLocal}
+                        onChange={(e) => setPhoneLocal(e.target.value)}
+                        placeholder="50 123 4567"
+                        maxLength={18}
+                        className="col-span-7 px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#E50914] transition-colors"
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="auth-emergency-phone" className="block text-sm font-medium text-zinc-200 mb-1.5">
+                      رقم هاتف الطوارئ الاحتياطي{' '}
+                      <span className="text-xs font-normal text-zinc-400">(اختياري)</span>
+                    </label>
+                    <div className="grid grid-cols-12 gap-2">
+                      <select
+                        aria-label="رمز الدولة لرقم هاتف الطوارئ"
+                        value={emergencyPhoneCountryCode}
+                        onChange={(e) => setEmergencyPhoneCountryCode(e.target.value)}
+                        className="col-span-5 px-2.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-xs text-white focus:border-[#E50914] transition-colors"
+                      >
+                        <option value="">رمز الدولة</option>
+                        {COUNTRY_DIAL_OPTIONS.map((c) => (
+                          <option key={c.code} value={c.dialCode}>
+                            {c.labelAr}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        id="auth-emergency-phone"
+                        type="tel"
+                        dir="ltr"
+                        inputMode="tel"
+                        value={emergencyPhoneLocal}
+                        onChange={(e) => setEmergencyPhoneLocal(e.target.value)}
+                        placeholder="55 987 6543"
+                        maxLength={18}
+                        className="col-span-7 px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#E50914] transition-colors"
+                      />
+                    </div>
                   </div>
                 </>
               )}

@@ -18,11 +18,15 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
+  type DocumentData,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { INITIAL_DEPARTMENTS } from '../data/seedData';
 import {
@@ -34,6 +38,17 @@ import {
   OperationType,
   testConnection,
 } from '../lib/firebase';
+import { usePageVisible } from '../hooks/useQuotaGuards';
+import { clearAllQueryCache } from '../lib/queryCache';
+import {
+  registerListener,
+  setQuotaRoute,
+  trackCacheHit,
+  trackDeduped,
+  trackRead,
+  trackSkippedNoOp,
+  trackWrite,
+} from '../lib/quotaTelemetry';
 import { dispatchNotificationEvent } from '../lib/notifications';
 import {
   canPromoteToHead,
@@ -45,7 +60,7 @@ import {
   onboardingSubmissionSchema,
   profileEditSchema,
 } from '../lib/onboarding';
-import { sanitizePlainText } from '../lib/validation';
+import { ideaRatingSchema, sanitizePlainText, suggestIdeaSchema } from '../lib/validation';
 import type {
   AgencyAnnouncement,
   AppRoute,
@@ -93,6 +108,13 @@ export interface UpdateMyProfileInput {
   phoneLocal: string;
 }
 
+export interface RegisterPhoneInput {
+  phoneCountryCode: string;
+  phoneLocal: string;
+  emergencyPhoneCountryCode?: string;
+  emergencyPhoneLocal?: string;
+}
+
 interface PortalContextValue {
   authReady: boolean;
   workspaceLoading: boolean;
@@ -108,6 +130,12 @@ interface PortalContextValue {
   members: MemberProfile[];
   departments: Department[];
   ideas: IdeaSubmission[];
+  ideasHasMore: boolean;
+  ideasLoadingMore: boolean;
+  featuredIdeas: IdeaSubmission[];
+  featuredLoaded: boolean;
+  featuredLoading: boolean;
+  myIdeaVotes: Record<string, number>;
   tasks: DepartmentTask[];
   announcements: AgencyAnnouncement[];
   pointsLedger: PointsLedgerEntry[];
@@ -123,7 +151,8 @@ interface PortalContextValue {
     displayName: string,
     title: string,
     email: string,
-    password: string
+    password: string,
+    phones?: RegisterPhoneInput
   ) => Promise<void>;
   logout: () => Promise<void>;
   completeOnboarding: (input: CompleteOnboardingInput) => Promise<{ ok: boolean; error?: string }>;
@@ -142,6 +171,10 @@ interface PortalContextValue {
     reason: string;
   }) => Promise<boolean>;
   submitIdea: (payload: Record<string, string>) => Promise<boolean>;
+  loadMoreIdeas: () => Promise<void>;
+  loadFeaturedIdeas: (force?: boolean) => Promise<void>;
+  rateIdea: (ideaId: string, score: number) => Promise<boolean>;
+  toggleFeatureIdea: (ideaId: string, nextFeatured: boolean) => Promise<boolean>;
   reviewIdea: (
     ideaId: string,
     status: IdeaStatus,
@@ -163,6 +196,69 @@ interface PortalContextValue {
 }
 
 const PortalContext = createContext<PortalContextValue | null>(null);
+
+const IDEAS_PAGE_SIZE = 20;
+const FEATURED_IDEAS_LIMIT = 50;
+
+function mapIdeaDoc(id: string, data: DocumentData): IdeaSubmission {
+  const rawSum =
+    typeof data.ratingSum === 'number' && Number.isFinite(data.ratingSum) ? data.ratingSum : 0;
+  const rawCount =
+    typeof data.ratingCount === 'number' && Number.isFinite(data.ratingCount)
+      ? data.ratingCount
+      : 0;
+  const rawAvg =
+    typeof data.ratingAvg === 'number' && Number.isFinite(data.ratingAvg)
+      ? data.ratingAvg
+      : rawCount > 0
+      ? Math.round((rawSum / rawCount) * 10) / 10
+      : 0;
+  return {
+    ...(data as IdeaSubmission),
+    id,
+    authorPhotoURL: typeof data.authorPhotoURL === 'string' ? data.authorPhotoURL : '',
+    ratingSum: rawSum,
+    ratingCount: rawCount,
+    ratingAvg: rawAvg,
+    isFeatured: Boolean(data.isFeatured),
+    featuredAt: data.featuredAt ? normalizeTimestamp(data.featuredAt) : null,
+    featuredBy: typeof data.featuredBy === 'string' ? data.featuredBy : null,
+    createdAt: normalizeTimestamp(data.createdAt),
+    updatedAt: normalizeTimestamp(data.updatedAt),
+  };
+}
+
+function getMyVotesStorageKey(uid: string): string {
+  return `sagb_my_idea_votes_v1:${uid}`;
+}
+
+function readMyVotesFromStorage(uid: string): Record<string, number> {
+  if (typeof window === 'undefined' || !uid) return {};
+  try {
+    const raw = window.localStorage.getItem(getMyVotesStorageKey(uid));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const clean: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 10) {
+        clean[k] = v;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function writeMyVotesToStorage(uid: string, votes: Record<string, number>): void {
+  if (typeof window === 'undefined' || !uid) return;
+  try {
+    window.localStorage.setItem(getMyVotesStorageKey(uid), JSON.stringify(votes));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function normalizeTimestamp(val: unknown): string {
   if (
@@ -243,6 +339,11 @@ function mapJoinRequestDoc(data: Record<string, unknown>): JoinRequest {
     email: String(data.email || ''),
     phone: typeof data.phone === 'string' ? data.phone : undefined,
     phoneCountryCode: typeof data.phoneCountryCode === 'string' ? data.phoneCountryCode : undefined,
+    emergencyPhone: typeof data.emergencyPhone === 'string' ? data.emergencyPhone : undefined,
+    emergencyPhoneCountryCode:
+      typeof data.emergencyPhoneCountryCode === 'string'
+        ? data.emergencyPhoneCountryCode
+        : undefined,
     photoURL: typeof data.photoURL === 'string' && data.photoURL ? data.photoURL : undefined,
     title: String(data.title || 'عضو جديد'),
     note: String(data.note || ''),
@@ -277,17 +378,65 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [joinRequests, setJoinRequests] = useState<JoinRequest[]>([]);
   const [departments, setDepartments] = useState<Department[]>(INITIAL_DEPARTMENTS);
   const [ideas, setIdeas] = useState<IdeaSubmission[]>([]);
+  const [ideasHasMore, setIdeasHasMore] = useState(false);
+  const [ideasLoadingMore, setIdeasLoadingMore] = useState(false);
+  const [featuredIdeas, setFeaturedIdeas] = useState<IdeaSubmission[]>([]);
+  const [featuredLoaded, setFeaturedLoaded] = useState(false);
+  const [featuredLoading, setFeaturedLoading] = useState(false);
+  const [myIdeaVotes, setMyIdeaVotes] = useState<Record<string, number>>({});
   const [tasks, setTasks] = useState<DepartmentTask[]>([]);
   const [announcements, setAnnouncements] = useState<AgencyAnnouncement[]>([]);
   const [pointsLedger, setPointsLedger] = useState<PointsLedgerEntry[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
+  const pageVisible = usePageVisible();
   const pendingTitleRef = useRef<string | null>(null);
+  const pendingPhoneRef = useRef<{
+    phone?: string;
+    phoneCountryCode?: string;
+    emergencyPhone?: string;
+    emergencyPhoneCountryCode?: string;
+  } | null>(null);
   const registeringRef = useRef<boolean>(false);
-  const onboardNotifiedRef = useRef<Set<string>>(new Set());
+  const bootstrapInFlightRef = useRef<Promise<void> | null>(null);
+  const lastRefreshAtRef = useRef<number>(0);
+  const inFlightMutationsRef = useRef<Set<string>>(new Set());
+  const sectionFetchedAtRef = useRef<Record<string, number>>({});
+  const sectionInFlightRef = useRef<Set<string>>(new Set());
+  const ideasLastDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const featuredFetchedAtRef = useRef<number>(0);
+  const featuredInFlightRef = useRef<boolean>(false);
+  const onboardNotifiedRef = useRef<Set<string>>(
+    (() => {
+      const set = new Set<string>();
+      if (typeof window !== 'undefined') {
+        try {
+          const raw = window.localStorage.getItem('sagb_onboard_notified_v1');
+          const arr = raw ? JSON.parse(raw) : [];
+          if (Array.isArray(arr)) arr.forEach((id) => typeof id === 'string' && set.add(id));
+        } catch {
+          // Ignore storage read errors
+        }
+      }
+      return set;
+    })()
+  );
   const [notificationsLoaded, setNotificationsLoaded] = useState(false);
   const [toast, setToast] = useState<PortalContextValue['toast']>(null);
+
+  useEffect(() => {
+    setQuotaRoute(activeRoute);
+  }, [activeRoute]);
+
+  const currentUid = currentUser?.uid || '';
+  useEffect(() => {
+    if (!currentUid) {
+      setMyIdeaVotes({});
+      return;
+    }
+    setMyIdeaVotes(readMyVotesFromStorage(currentUid));
+  }, [currentUid]);
 
   const showToast = useCallback(
     (text: string, tone: 'success' | 'error' | 'info' = 'success') => {
@@ -326,60 +475,179 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setJoinRequests([]);
     setDepartments(INITIAL_DEPARTMENTS);
     setIdeas([]);
+    setIdeasHasMore(false);
+    setIdeasLoadingMore(false);
+    setFeaturedIdeas([]);
+    setFeaturedLoaded(false);
+    setFeaturedLoading(false);
+    setMyIdeaVotes({});
+    ideasLastDocRef.current = null;
+    featuredFetchedAtRef.current = 0;
+    featuredInFlightRef.current = false;
     setTasks([]);
     setAnnouncements([]);
     setPointsLedger([]);
     setAuditLogs([]);
     setNotifications([]);
     setNotificationsLoaded(false);
-    onboardNotifiedRef.current.clear();
+    sectionFetchedAtRef.current = {};
+    sectionInFlightRef.current.clear();
+    inFlightMutationsRef.current.clear();
+    clearAllQueryCache();
     setSessionMode('unauthenticated');
     setActiveRoute('dashboard');
   }, []);
 
-  const loadApprovedAgencyData = useCallback(
-    async (user: FirebaseUser, meProfile: MemberProfile) => {
-      const isAdmin = meProfile.role === 'admin';
-      const isIdeasHead = isAdmin || meProfile.headDepartmentIds.includes('ideas');
+  const SECTION_TTL_MS = 5 * 60 * 1000;
+
+  const loadSection = useCallback(
+    async (
+      section: 'ideas' | 'tasks' | 'ledger' | 'audit',
+      user: FirebaseUser,
+      meProfile: MemberProfile,
+      force = false
+    ) => {
+      const now = Date.now();
+      const last = sectionFetchedAtRef.current[section] || 0;
+      if (!force && now - last < SECTION_TTL_MS) {
+        trackCacheHit(1);
+        return;
+      }
+      if (sectionInFlightRef.current.has(section)) {
+        trackDeduped();
+        return;
+      }
+      sectionInFlightRef.current.add(section);
+      const isAdminRole = meProfile.role === 'admin';
+      const isIdeasHead = isAdminRole || meProfile.headDepartmentIds.includes('ideas');
 
       try {
-        // Bootstrap core departments if missing (Admin only)
-        if (isAdmin) {
-          const deptCheck = await getDocs(query(collection(db, 'departments'), limit(10)));
-          if (deptCheck.empty) {
-            const batch = writeBatch(db);
-            for (const d of INITIAL_DEPARTMENTS) {
-              batch.set(doc(db, 'departments', d.id), {
-                id: d.id,
-                slug: d.slug,
-                name: d.name,
-                description: d.description,
-                headIds: [],
-                updatedAt: serverTimestamp(),
-              });
-            }
-            await batch.commit();
+        if (section === 'ideas') {
+          if (!isAdminRole && !meProfile.departmentIds.includes('ideas')) {
+            setIdeas([]);
+            setIdeasHasMore(false);
+            ideasLastDocRef.current = null;
+            sectionFetchedAtRef.current.ideas = Date.now();
+            return;
           }
+          const ideasQuery = query(
+            collection(db, 'ideas'),
+            orderBy('createdAt', 'desc'),
+            limit(IDEAS_PAGE_SIZE)
+          );
+          const ideasSnap = await getDocs(ideasQuery);
+          trackRead(ideasSnap.size || 1, 'ideas');
+          ideasLastDocRef.current =
+            ideasSnap.docs.length > 0 ? ideasSnap.docs[ideasSnap.docs.length - 1] : null;
+          setIdeasHasMore(ideasSnap.size === IDEAS_PAGE_SIZE);
+          setIdeas(
+            ideasSnap.docs
+              .map((d) => mapIdeaDoc(d.id, d.data()))
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          );
+          sectionFetchedAtRef.current.ideas = Date.now();
+        } else if (section === 'tasks') {
+          const tasksQuery =
+            isAdminRole || meProfile.departmentIds.includes('planning')
+              ? query(collection(db, 'tasks'), limit(40))
+              : query(
+                  collection(db, 'tasks'),
+                  where('assigneeId', '==', user.uid),
+                  orderBy('createdAt', 'desc'),
+                  limit(30)
+                );
+          const tasksSnap = await getDocs(tasksQuery);
+          trackRead(tasksSnap.size || 1, 'tasks');
+          setTasks(
+            tasksSnap.docs.map((d) => {
+              const data = d.data();
+              return {
+                ...(data as DepartmentTask),
+                createdAt: normalizeTimestamp(data.createdAt),
+                updatedAt: normalizeTimestamp(data.updatedAt),
+              };
+            })
+          );
+          sectionFetchedAtRef.current.tasks = Date.now();
+        } else if (section === 'ledger') {
+          const ledgerQuery = isAdminRole
+            ? query(collection(db, 'points_ledger'), orderBy('createdAt', 'desc'), limit(35))
+            : query(
+                collection(db, 'points_ledger'),
+                where('targetUserId', '==', user.uid),
+                orderBy('createdAt', 'desc'),
+                limit(30)
+              );
+          const ledgerSnap = await getDocs(ledgerQuery);
+          trackRead(ledgerSnap.size || 1, 'points_ledger');
+          setPointsLedger(
+            ledgerSnap.docs
+              .map((d) => {
+                const data = d.data();
+                return {
+                  ...(data as PointsLedgerEntry),
+                  createdAt: normalizeTimestamp(data.createdAt),
+                };
+              })
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          );
+          sectionFetchedAtRef.current.ledger = Date.now();
+        } else if (section === 'audit') {
+          if (!isAdminRole) {
+            setAuditLogs([]);
+            sectionFetchedAtRef.current.audit = Date.now();
+            return;
+          }
+          const auditSnap = await getDocs(
+            query(collection(db, 'audit_logs'), orderBy('createdAt', 'desc'), limit(35))
+          );
+          trackRead(auditSnap.size || 1, 'audit_logs');
+          setAuditLogs(
+            auditSnap.docs
+              .map((d) => {
+                const data = d.data();
+                return {
+                  ...(data as AuditLogEntry),
+                  createdAt: normalizeTimestamp(data.createdAt),
+                };
+              })
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          );
+          sectionFetchedAtRef.current.audit = Date.now();
         }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, section);
+      } finally {
+        sectionInFlightRef.current.delete(section);
+      }
+    },
+    []
+  );
 
-        const membersSnap = await getDocs(query(collection(db, 'members'), limit(100)));
-        const loadedMembers = membersSnap.docs
-          .map((d) => mapMemberDoc(d.data() as Record<string, unknown>))
-          .filter((m) => m.approvalStatus === 'approved' || isAdmin);
-        setMembers(loadedMembers);
+  const loadApprovedAgencyData = useCallback(
+    async (user: FirebaseUser, meProfile: MemberProfile) => {
+      const isAdminRole = meProfile.role === 'admin';
 
-        let freshMe = loadedMembers.find((m) => m.uid === user.uid) || meProfile;
-        // Preserve private PII fields (email/phone) attached to the signed-in user
-        freshMe = {
-          ...freshMe,
-          email: meProfile.email ?? freshMe.email ?? user.email ?? undefined,
-          phone: meProfile.phone ?? freshMe.phone,
-          phoneCountryCode: meProfile.phoneCountryCode ?? freshMe.phoneCountryCode,
-        };
-        setCurrentUser(freshMe);
-
+      try {
+        // Single departments read (reused for bootstrap check if missing!)
         const deptsSnap = await getDocs(query(collection(db, 'departments'), limit(10)));
-        if (!deptsSnap.empty) {
+        trackRead(deptsSnap.size || 1, 'departments');
+        if (deptsSnap.empty && isAdminRole) {
+          const batch = writeBatch(db);
+          for (const d of INITIAL_DEPARTMENTS) {
+            batch.set(doc(db, 'departments', d.id), {
+              id: d.id,
+              slug: d.slug,
+              name: d.name,
+              description: d.description,
+              headIds: [],
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+          trackWrite(INITIAL_DEPARTMENTS.length);
+          setDepartments(INITIAL_DEPARTMENTS);
+        } else if (!deptsSnap.empty) {
           setDepartments(
             deptsSnap.docs.map((d) => {
               const data = d.data();
@@ -397,56 +665,30 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           );
         }
 
-        if (isAdmin || freshMe.departmentIds.includes('ideas')) {
-          const ideasQuery = isIdeasHead
-            ? query(collection(db, 'ideas'), orderBy('createdAt', 'desc'), limit(80))
-            : query(collection(db, 'ideas'), where('authorId', '==', user.uid), limit(60));
-          const ideasSnap = await getDocs(ideasQuery);
-          setIdeas(
-            ideasSnap.docs
-              .map((d) => {
-                const data = d.data();
-                return {
-                  ...(data as IdeaSubmission),
-                  createdAt: normalizeTimestamp(data.createdAt),
-                  updatedAt: normalizeTimestamp(data.updatedAt),
-                };
-              })
-              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-          );
-        } else {
-          setIdeas([]);
-        }
+        // Core members + recent announcements (bounded)
+        const [membersSnap, annSnap] = await Promise.all([
+          getDocs(query(collection(db, 'members'), limit(50))),
+          getDocs(query(collection(db, 'announcements'), orderBy('createdAt', 'desc'), limit(20))),
+        ]);
+        trackRead((membersSnap.size || 1) + (annSnap.size || 1), 'core_workspace');
 
-        if (isAdmin || freshMe.departmentIds.includes('planning')) {
-          const tasksSnap = await getDocs(query(collection(db, 'tasks'), limit(80)));
-          setTasks(
-            tasksSnap.docs.map((d) => {
-              const data = d.data();
-              return {
-                ...(data as DepartmentTask),
-                createdAt: normalizeTimestamp(data.createdAt),
-                updatedAt: normalizeTimestamp(data.updatedAt),
-              };
-            })
-          );
-        } else {
-          const myTasksSnap = await getDocs(
-            query(collection(db, 'tasks'), where('assigneeId', '==', user.uid), limit(40))
-          );
-          setTasks(
-            myTasksSnap.docs.map((d) => {
-              const data = d.data();
-              return {
-                ...(data as DepartmentTask),
-                createdAt: normalizeTimestamp(data.createdAt),
-                updatedAt: normalizeTimestamp(data.updatedAt),
-              };
-            })
-          );
-        }
+        const loadedMembers = membersSnap.docs
+          .map((d) => mapMemberDoc(d.data() as Record<string, unknown>))
+          .filter((m) => m.approvalStatus === 'approved' || isAdminRole);
+        setMembers(loadedMembers);
 
-        const annSnap = await getDocs(query(collection(db, 'announcements'), limit(30)));
+        let freshMe = loadedMembers.find((m) => m.uid === user.uid) || meProfile;
+        freshMe = {
+          ...freshMe,
+          email: meProfile.email ?? freshMe.email ?? user.email ?? undefined,
+          phone: meProfile.phone ?? freshMe.phone,
+          phoneCountryCode: meProfile.phoneCountryCode ?? freshMe.phoneCountryCode,
+          emergencyPhone: meProfile.emergencyPhone ?? freshMe.emergencyPhone,
+          emergencyPhoneCountryCode:
+            meProfile.emergencyPhoneCountryCode ?? freshMe.emergencyPhoneCountryCode,
+        };
+        setCurrentUser(freshMe);
+
         setAnnouncements(
           annSnap.docs
             .map((d) => {
@@ -459,38 +701,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         );
 
-        const ledgerQuery = isAdmin
-          ? query(collection(db, 'points_ledger'), limit(80))
-          : query(collection(db, 'points_ledger'), where('targetUserId', '==', user.uid), limit(80));
-        const ledgerSnap = await getDocs(ledgerQuery);
-        setPointsLedger(
-          ledgerSnap.docs
-            .map((d) => {
-              const data = d.data();
-              return {
-                ...(data as PointsLedgerEntry),
-                createdAt: normalizeTimestamp(data.createdAt),
-              };
-            })
-            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        );
-
-        if (isAdmin) {
-          const auditSnap = await getDocs(query(collection(db, 'audit_logs'), limit(80)));
-          setAuditLogs(
-            auditSnap.docs
-              .map((d) => {
-                const data = d.data();
-                return {
-                  ...(data as AuditLogEntry),
-                  createdAt: normalizeTimestamp(data.createdAt),
-                };
-              })
-              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-          );
-        } else {
-          setAuditLogs([]);
-        }
+        // Reset lazy section TTLs on explicit workspace bootstrap
+        sectionFetchedAtRef.current = {};
       } catch (err) {
         handleFirestoreError(err, OperationType.LIST, 'workspace');
       }
@@ -500,6 +712,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const bootstrapSignedInUser = useCallback(
     async (user: FirebaseUser) => {
+      if (bootstrapInFlightRef.current) {
+        trackDeduped();
+        return bootstrapInFlightRef.current;
+      }
+      const task = (async () => {
       setWorkspaceLoading(true);
       try {
         const isBootstrapAdmin =
@@ -510,6 +727,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         let profileSnap;
         try {
           profileSnap = await getDoc(memberRef);
+          trackRead(1, `members/${user.uid}`);
         } catch (err) {
           handleFirestoreError(err, OperationType.GET, `members/${user.uid}`);
         }
@@ -520,6 +738,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             pendingTitleRef.current || (isBootstrapAdmin ? 'المدير العام' : 'عضو جديد')
           ).slice(0, 80);
           pendingTitleRef.current = null;
+          const regPhones = pendingPhoneRef.current;
+          pendingPhoneRef.current = null;
 
           const safeName = sanitizePlainText(user.displayName || user.email?.split('@')[0] || 'عضو ساجب').slice(0, 80);
 
@@ -549,11 +769,22 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const batch = writeBatch(db);
           batch.set(memberRef, initialData);
           if (user.email) {
-            batch.set(doc(db, 'users', user.uid, 'private', 'info'), {
+            const privatePayload: Record<string, unknown> = {
               uid: user.uid,
               email: user.email,
               updatedAt: serverTimestamp(),
-            });
+            };
+            if (regPhones?.phone) privatePayload.phone = regPhones.phone;
+            if (regPhones?.phoneCountryCode) {
+              privatePayload.phoneCountryCode = regPhones.phoneCountryCode;
+            }
+            if (regPhones?.emergencyPhone) {
+              privatePayload.emergencyPhone = regPhones.emergencyPhone;
+            }
+            if (regPhones?.emergencyPhoneCountryCode) {
+              privatePayload.emergencyPhoneCountryCode = regPhones.emergencyPhoneCountryCode;
+            }
+            batch.set(doc(db, 'users', user.uid, 'private', 'info'), privatePayload);
           }
           if (isBootstrapAdmin) {
             batch.set(doc(db, 'admins', user.uid), {
@@ -563,7 +794,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             });
           } else {
             // Create initial join request for Admin tracking (onboardingCompleted stays false until wizard completes)
-            batch.set(doc(db, 'join_requests', user.uid), {
+            const jrPayload: Record<string, unknown> = {
               uid: user.uid,
               displayName: initialData.displayName,
               email: user.email || 'no-email@pending.local',
@@ -576,7 +807,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               status: 'pending',
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
-            });
+            };
+            if (regPhones?.phone) jrPayload.phone = regPhones.phone;
+            if (regPhones?.phoneCountryCode) jrPayload.phoneCountryCode = regPhones.phoneCountryCode;
+            if (regPhones?.emergencyPhone) jrPayload.emergencyPhone = regPhones.emergencyPhone;
+            if (regPhones?.emergencyPhoneCountryCode) {
+              jrPayload.emergencyPhoneCountryCode = regPhones.emergencyPhoneCountryCode;
+            }
+            batch.set(doc(db, 'join_requests', user.uid), jrPayload);
           }
           try {
             await batch.commit();
@@ -587,6 +825,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           profile = {
             ...initialData,
             email: user.email || undefined,
+            phone: regPhones?.phone,
+            phoneCountryCode: regPhones?.phoneCountryCode,
+            emergencyPhone: regPhones?.emergencyPhone,
+            emergencyPhoneCountryCode: regPhones?.emergencyPhoneCountryCode,
             achievements: isBootstrapAdmin ? ['قيادة ساجب', 'صلاحيات الإدارة الكاملة'] : [],
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
@@ -647,6 +889,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 typeof pData.phoneCountryCode === 'string'
                   ? pData.phoneCountryCode
                   : profile.phoneCountryCode,
+              emergencyPhone:
+                typeof pData.emergencyPhone === 'string'
+                  ? pData.emergencyPhone
+                  : profile.emergencyPhone,
+              emergencyPhoneCountryCode:
+                typeof pData.emergencyPhoneCountryCode === 'string'
+                  ? pData.emergencyPhoneCountryCode
+                  : profile.emergencyPhoneCountryCode,
             };
           } else if (user.email) {
             profile = { ...profile, email: user.email };
@@ -674,7 +924,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       } finally {
         setWorkspaceLoading(false);
+        bootstrapInFlightRef.current = null;
       }
+      })();
+      bootstrapInFlightRef.current = task;
+      return task;
     },
     [loadApprovedAgencyData]
   );
@@ -703,15 +957,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [bootstrapSignedInUser, clearWorkspaceState, showToast]);
 
   // Live listener on current user's member document (so Pending -> Approved unlocks instantly!)
-  const uid = fbUser?.uid;
+  const uid = fbUser?.uid || '';
   const approvalStatus = currentUser?.approvalStatus;
   useEffect(() => {
-    if (!authReady || !uid || !fbUser) return;
+    if (!authReady || !uid || !fbUser || !pageVisible) return;
     if (approvalStatus === 'approved') return;
 
+    const stopTrack = registerListener(`my_member:${uid}`, 'pending');
     const unsub = onSnapshot(
       doc(db, 'members', uid),
       (snap) => {
+        trackRead(1, `members/${uid}`);
         if (!snap.exists()) return;
         const updated = mapMemberDoc(snap.data() as Record<string, unknown>);
         setCurrentUser(updated);
@@ -724,18 +980,50 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         handleFirestoreError(error, OperationType.GET, `members/${uid}`);
       }
     );
-    return unsub;
-  }, [authReady, uid, fbUser, approvalStatus, loadApprovedAgencyData, showToast]);
+    return () => {
+      unsub();
+      stopTrack();
+    };
+  }, [authReady, uid, fbUser, approvalStatus, pageVisible, loadApprovedAgencyData, showToast]);
 
-  // Live listener on join_requests for Admin (so new user logins pop up immediately!)
+  // Lazy route-scoped data loading (fetches ideas/tasks/ledger/audit only when visiting those views)
+  const currentRole = currentUser?.role;
+  useEffect(() => {
+    if (!authReady || !fbUser || !currentUser || currentUser.approvalStatus !== 'approved') return;
+    if (activeRoute === 'dashboard') {
+      void loadSection('ideas', fbUser, currentUser);
+      void loadSection('tasks', fbUser, currentUser);
+    } else if (activeRoute === 'dept-ideas') {
+      void loadSection('ideas', fbUser, currentUser);
+    } else if (activeRoute === 'dept-planning') {
+      void loadSection('tasks', fbUser, currentUser);
+    } else if (activeRoute === 'admin-points' || activeRoute === 'profile') {
+      void loadSection('ledger', fbUser, currentUser);
+    } else if (
+      currentRole === 'admin' &&
+      (activeRoute === 'dept-management' || activeRoute === 'admin-requests' || activeRoute === 'admin-roles')
+    ) {
+      void loadSection('audit', fbUser, currentUser);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRoute, authReady, uid, approvalStatus, currentRole]);
+
+  // Live listener on PENDING join_requests only for Admin (historical reviewed requests excluded)
   const isAdmin = currentUser?.role === 'admin' && currentUser?.approvalStatus === 'approved';
   useEffect(() => {
-    if (!authReady || !uid || !isAdmin) return;
+    if (!authReady || !uid || !isAdmin || !pageVisible) return;
 
-    const q = query(collection(db, 'join_requests'), limit(80));
+    const stopTrack = registerListener('admin_join_requests_pending', 'admin-requests');
+    const q = query(
+      collection(db, 'join_requests'),
+      where('status', '==', 'pending'),
+      orderBy('createdAt', 'desc'),
+      limit(30)
+    );
     const unsub = onSnapshot(
       q,
       (snap) => {
+        trackRead(snap.docChanges().length || snap.size, 'join_requests_pending');
         const list = snap.docs
           .map((d) => mapJoinRequestDoc(d.data() as Record<string, unknown>))
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -745,20 +1033,26 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         handleFirestoreError(error, OperationType.LIST, 'join_requests');
       }
     );
-    return unsub;
-  }, [authReady, uid, isAdmin]);
+    return () => {
+      unsub();
+      stopTrack();
+    };
+  }, [authReady, uid, isAdmin, pageVisible]);
 
-  // Live listener on notifications for current user
+  // Live listener on recent notifications for current user (paused when tab hidden)
   useEffect(() => {
-    if (!authReady || !uid || currentUser?.approvalStatus !== 'approved') return;
+    if (!authReady || !uid || approvalStatus !== 'approved' || !pageVisible) return;
+    const stopTrack = registerListener(`notifications:${uid}`, activeRoute);
     const q = query(
       collection(db, 'notifications'),
       where('recipientId', '==', uid),
-      limit(40)
+      orderBy('createdAt', 'desc'),
+      limit(25)
     );
     const unsub = onSnapshot(
       q,
       (snap) => {
+        trackRead(snap.docChanges().length || snap.size, 'notifications');
         setNotifications(
           snap.docs.map((d) => {
             const data = d.data();
@@ -774,23 +1068,41 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         handleFirestoreError(error, OperationType.LIST, 'notifications');
       }
     );
-    return unsub;
-  }, [authReady, uid, currentUser?.approvalStatus]);
+    return () => {
+      unsub();
+      stopTrack();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authReady, uid, approvalStatus, pageVisible]);
 
-  // Trigger ON_USER_ONBOARDED in-app notification for Admins (with Phase-2 email adapter hook)
+  // Single-shot ON_USER_ONBOARDED notification trigger for Admins (persisted dedupe in localStorage)
+  const pendingOnboardKey = useMemo(
+    () =>
+      joinRequests
+        .filter((r) => r.status === 'pending' && r.onboardingCompleted === true)
+        .map((r) => r.uid)
+        .sort()
+        .join(','),
+    [joinRequests]
+  );
+
   useEffect(() => {
-    if (!isAdmin || !uid || !notificationsLoaded) return;
+    if (!isAdmin || !uid || !notificationsLoaded || !pendingOnboardKey) return;
+    const existingIds = new Set(notifications.map((n) => n.id));
     const newlyOnboarded = joinRequests.filter(
       (r) => r.status === 'pending' && r.onboardingCompleted === true
     );
+    let persistedDirty = false;
     for (const req of newlyOnboarded) {
       const dedupeId = `onboard_${req.uid}_${uid}`;
       if (onboardNotifiedRef.current.has(dedupeId)) continue;
-      if (notifications.some((n) => n.id === dedupeId)) {
+      if (existingIds.has(dedupeId)) {
         onboardNotifiedRef.current.add(dedupeId);
+        persistedDirty = true;
         continue;
       }
       onboardNotifiedRef.current.add(dedupeId);
+      persistedDirty = true;
       const deptName =
         departments.find((d) => d.id === req.requestedDepartmentId)?.name || 'غير محدد';
       void dispatchNotificationEvent(
@@ -813,17 +1125,36 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             link: 'admin-roles',
             createdAt: serverTimestamp(),
           });
+          trackWrite(1);
         }
       ).catch(() => {
         onboardNotifiedRef.current.delete(dedupeId);
       });
     }
-  }, [departments, isAdmin, joinRequests, notifications, notificationsLoaded, uid]);
+    if (persistedDirty && typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(
+          'sagb_onboard_notified_v1',
+          JSON.stringify(Array.from(onboardNotifiedRef.current).slice(-100))
+        );
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, uid, notificationsLoaded, pendingOnboardKey]);
 
   const refreshWorkspace = useCallback(async () => {
     if (!fbUser || !currentUser) return;
+    const now = Date.now();
+    if (now - lastRefreshAtRef.current < 10_000) {
+      showToast('تم التحديث للتو، انتظر بضع ثوانٍ قبل إعادة المحاولة.', 'info');
+      trackDeduped();
+      return;
+    }
+    lastRefreshAtRef.current = now;
     await bootstrapSignedInUser(fbUser);
-  }, [bootstrapSignedInUser, currentUser, fbUser]);
+  }, [bootstrapSignedInUser, currentUser, fbUser, showToast]);
 
   const loginWithGoogle = useCallback(async () => {
     await signInWithPopup(auth, googleProvider);
@@ -834,10 +1165,38 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const registerWithEmail = useCallback(
-    async (displayName: string, title: string, email: string, password: string) => {
+    async (
+      displayName: string,
+      title: string,
+      email: string,
+      password: string,
+      phones?: RegisterPhoneInput
+    ) => {
       registeringRef.current = true;
       try {
         pendingTitleRef.current = sanitizePlainText(title);
+        if (phones?.phoneCountryCode && phones?.phoneLocal) {
+          const fullPhone = formatFullPhone(phones.phoneCountryCode, phones.phoneLocal).slice(0, 24);
+          const hasEmergency = Boolean(
+            phones.emergencyPhoneCountryCode && phones.emergencyPhoneLocal?.trim()
+          );
+          const fullEmergency = hasEmergency
+            ? formatFullPhone(
+                phones.emergencyPhoneCountryCode!,
+                phones.emergencyPhoneLocal!
+              ).slice(0, 24)
+            : undefined;
+          pendingPhoneRef.current = {
+            phone: fullPhone,
+            phoneCountryCode: phones.phoneCountryCode.slice(0, 8),
+            emergencyPhone: fullEmergency,
+            emergencyPhoneCountryCode: hasEmergency
+              ? phones.emergencyPhoneCountryCode!.slice(0, 8)
+              : undefined,
+          };
+        } else {
+          pendingPhoneRef.current = null;
+        }
         const cred = await createUserWithEmailAndPassword(auth, email, password);
         await updateProfile(cred.user, { displayName: sanitizePlainText(displayName) });
         await bootstrapSignedInUser(cred.user);
@@ -955,8 +1314,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
 
         const jrRef = doc(db, 'join_requests', fbUser.uid);
-        const jrSnap = await getDoc(jrRef);
-        if (jrSnap.exists()) {
+        const jrExists = Boolean(myJoinRequest) || (await getDoc(jrRef)).exists();
+        if (jrExists) {
           batch.update(jrRef, {
             displayName: cleanFullName,
             email: cleanEmail,
@@ -1032,7 +1391,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       }
     },
-    [currentUser, fbUser, showToast]
+    [currentUser, fbUser, myJoinRequest, showToast]
   );
 
   const updateMyProfile = useCallback(
@@ -1142,9 +1501,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       try {
         const jrRef = doc(db, 'join_requests', fbUser.uid);
-        const jrSnap = await getDoc(jrRef);
+        const jrExists = Boolean(myJoinRequest) || (await getDoc(jrRef)).exists();
         const batch = writeBatch(db);
-        if (jrSnap.exists()) {
+        if (jrExists) {
           batch.update(jrRef, {
             displayName: currentUser.displayName,
             title: cleanTitle,
@@ -1193,7 +1552,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return false;
       }
     },
-    [currentUser, fbUser, showToast]
+    [currentUser, fbUser, myJoinRequest, showToast]
   );
 
   const approveJoinRequest = useCallback(
@@ -1202,8 +1561,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('اعتماد الطلبات مخصص للأدمن فقط.', 'error');
         return false;
       }
+      const lockKey = `approve:${input.uid}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return false;
+      }
       const req = joinRequests.find((r) => r.uid === input.uid);
       if (!req) return false;
+      inFlightMutationsRef.current.add(lockKey);
 
       // Enforce max 2 heads per department (admins have implicit authority without occupying head slots)
       const finalHeadDepts: DepartmentSlug[] =
@@ -1310,10 +1675,50 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
 
         await batch.commit();
+        trackWrite(3 + finalDepts.length);
 
-        // Reload members & departments optimistically
-        if (fbUser) {
-          await loadApprovedAgencyData(fbUser, currentUser);
+        // Optimistic local sync (eliminates full ~560-doc reloadApprovedAgencyData re-fetch!)
+        const nowIso = new Date().toISOString();
+        setJoinRequests((prev) =>
+          prev.map((r) =>
+            r.uid === input.uid
+              ? { ...r, status: 'approved', adminNote: cleanAdminNote, reviewedBy: currentUser.displayName, updatedAt: nowIso }
+              : r
+          )
+        );
+        setMembers((prev) => {
+          const exists = prev.some((m) => m.uid === input.uid);
+          const approvedProfile: MemberProfile = {
+            uid: input.uid,
+            displayName: req.displayName,
+            title: cleanTitle,
+            photoURL: req.photoURL,
+            role: effectiveRole,
+            approvalStatus: 'approved',
+            onboardingCompleted: true,
+            onboardingStatus: 'approved',
+            requestedDepartmentId: req.requestedDepartmentId,
+            secondaryDepartmentId: req.secondaryDepartmentId,
+            points: input.initialPoints,
+            departmentIds: finalDepts,
+            headDepartmentIds: finalHeadDepts,
+            writeDepartmentIds: finalDepts,
+            achievements: effectiveRole === 'admin' ? ['قيادة ساجب', 'صلاحيات الإدارة الكاملة'] : ['عضو معتمد'],
+            createdAt: req.createdAt,
+            updatedAt: nowIso,
+          };
+          return exists
+            ? prev.map((m) => (m.uid === input.uid ? approvedProfile : m))
+            : [approvedProfile, ...prev];
+        });
+        if (finalHeadDepts.length > 0) {
+          setDepartments((prev) =>
+            prev.map((d) =>
+              finalHeadDepts.includes(d.id) && !d.headIds.includes(input.uid)
+                ? { ...d, headIds: [...d.headIds, input.uid], updatedAt: nowIso }
+                : d
+            )
+          );
         }
 
         await appendAuditLog({
@@ -1338,16 +1743,24 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {
         showToast('تعذّر اعتماد طلب الانضمام. تحقق من الصلاحيات وحاول مجدداً.', 'error');
         return false;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
       }
     },
-    [appendAuditLog, currentUser, departments, fbUser, joinRequests, loadApprovedAgencyData, pushNotificationEvent, showToast]
+    [appendAuditLog, currentUser, departments, joinRequests, pushNotificationEvent, showToast]
   );
 
   const rejectJoinRequest = useCallback(
     async (uid: string, adminNote: string): Promise<boolean> => {
       if (!currentUser || currentUser.role !== 'admin') return false;
+      const lockKey = `reject:${uid}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return false;
+      }
       const req = joinRequests.find((r) => r.uid === uid);
       if (!req) return false;
+      inFlightMutationsRef.current.add(lockKey);
       const cleanNote = sanitizePlainText(adminNote).slice(0, 400);
 
       try {
@@ -1364,6 +1777,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt: serverTimestamp(),
         });
         await batch.commit();
+        trackWrite(2);
 
         await appendAuditLog({
           actorId: currentUser.uid,
@@ -1378,6 +1792,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {
         showToast('تعذّر رفض الطلب حالياً. حاول مجدداً.', 'error');
         return false;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
       }
     },
     [appendAuditLog, currentUser, joinRequests, showToast]
@@ -1389,9 +1805,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('هذه الصلاحية مخصصة لمديري النظام (الأدمن) فقط.', 'error');
         return;
       }
+      const lockKey = `grant:${targetUid}:${deptId}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return;
+      }
       const target = members.find((m) => m.uid === targetUid);
       const dept = departments.find((d) => d.id === deptId);
-      if (!target || !dept || target.departmentIds.includes(deptId)) return;
+      if (!target || !dept || target.departmentIds.includes(deptId)) {
+        trackSkippedNoOp();
+        return;
+      }
+      inFlightMutationsRef.current.add(lockKey);
 
       const wasPending = target.approvalStatus !== 'approved';
       const updatedDepts = [...target.departmentIds, deptId];
@@ -1462,6 +1887,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setMembers((prev) => prev.map((m) => (m.uid === targetUid ? target : m)));
         showToast('تعذّر منح الصلاحية في السحابة. تم التراجع عن التغيير.', 'error');
         return;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
       }
 
       await appendAuditLog({
@@ -1498,9 +1925,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('هذه الصلاحية مخصصة للأدمن فقط.', 'error');
         return;
       }
+      const lockKey = `remove:${targetUid}:${deptId}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return;
+      }
       const target = members.find((m) => m.uid === targetUid);
       const dept = departments.find((d) => d.id === deptId);
-      if (!target || !dept) return;
+      if (!target || !dept || !target.departmentIds.includes(deptId)) {
+        trackSkippedNoOp();
+        return;
+      }
+      inFlightMutationsRef.current.add(lockKey);
 
       const updatedDepts = target.departmentIds.filter((d) => d !== deptId);
       const updatedHeadDepts = target.headDepartmentIds.filter((d) => d !== deptId);
@@ -1544,11 +1980,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt: serverTimestamp(),
         });
         await batch.commit();
+        trackWrite(3);
       } catch {
         setMembers((prev) => prev.map((m) => (m.uid === targetUid ? target : m)));
         setDepartments((prev) => prev.map((d) => (d.id === deptId ? dept : d)));
         showToast('تعذّر إزالة العضو من القسم. تم التراجع عن التغيير.', 'error');
         return;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
       }
 
       await appendAuditLog({
@@ -1570,14 +2009,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('ترقية مديري الأقسام مخصصة للأدمن فقط.', 'error');
         return;
       }
+      const lockKey = `head:${targetUid}:${deptId}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return;
+      }
       const target = members.find((m) => m.uid === targetUid);
       const dept = departments.find((d) => d.id === deptId);
       if (!target || !dept) return;
+      inFlightMutationsRef.current.add(lockKey);
 
       const isAlreadyHead = dept.headIds.includes(targetUid);
       if (!isAlreadyHead) {
         const check = canPromoteToHead(dept, targetUid);
         if (!check.allowed) {
+          inFlightMutationsRef.current.delete(lockKey);
           showToast(check.reason || 'بلغ القسم الحد الأقصى للمديرين.', 'error');
           return;
         }
@@ -1633,11 +2079,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt: serverTimestamp(),
         });
         await batch.commit();
+        trackWrite(3);
       } catch {
         setDepartments((prev) => prev.map((d) => (d.id === deptId ? dept : d)));
         setMembers((prev) => prev.map((m) => (m.uid === targetUid ? target : m)));
         showToast('تعذّر تحديث صلاحية مدير القسم. تم التراجع عن التغيير.', 'error');
         return;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
       }
 
       const actionLabel = isAlreadyHead
@@ -1666,8 +2115,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const toggleDepartmentWrite = useCallback(
     async (targetUid: string, deptId: DepartmentSlug) => {
       if (!currentUser || currentUser.role !== 'admin') return;
+      const lockKey = `write:${targetUid}:${deptId}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return;
+      }
       const target = members.find((m) => m.uid === targetUid);
       if (!target) return;
+      inFlightMutationsRef.current.add(lockKey);
       const hasWrite = target.writeDepartmentIds.includes(deptId);
       const nextWrite = hasWrite
         ? target.writeDepartmentIds.filter((d) => d !== deptId)
@@ -1688,10 +2143,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt: serverTimestamp(),
         });
         await batch.commit();
+        trackWrite(2);
       } catch {
         setMembers((prev) => prev.map((m) => (m.uid === targetUid ? target : m)));
         showToast('تعذّر تحديث صلاحية الكتابة. تم التراجع عن التغيير.', 'error');
         return;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
       }
       showToast(
         !hasWrite
@@ -1714,11 +2172,23 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('منح أو خصم النقاط مخصص للأدمن فقط.', 'error');
         return false;
       }
+      const lockKey = `points:${input.targetUserId}:${input.delta}:${input.reason.trim()}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return false;
+      }
       const target = members.find((m) => m.uid === input.targetUserId);
-      if (!target) return false;
+      if (!target || input.delta === 0) return false;
+      inFlightMutationsRef.current.add(lockKey);
+
+      const nowIso = new Date().toISOString();
+      const entryId = generateSafeId('pts');
+      const logId = generateSafeId('log');
+      const notifId = generateSafeId('notif');
+      const sign = input.delta > 0 ? `+${input.delta}` : `${input.delta}`;
 
       const entry: PointsLedgerEntry = {
-        id: generateSafeId('pts'),
+        id: entryId,
         targetUserId: target.uid,
         targetUserName: target.displayName,
         delta: input.delta,
@@ -1726,14 +2196,26 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         reason: sanitizePlainText(input.reason),
         actorId: currentUser.uid,
         actorName: currentUser.displayName,
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
+      };
+
+      const logEntry: AuditLogEntry = {
+        id: logId,
+        actorId: currentUser.uid,
+        actorName: currentUser.displayName,
+        targetId: target.uid,
+        targetName: target.displayName,
+        action: input.delta > 0 ? 'POINTS_AWARDED' : 'POINTS_DEDUCTED',
+        summary: `${sign} نقطة — ${entry.reason}`,
+        createdAt: nowIso,
       };
 
       setPointsLedger((prev) => [entry, ...prev]);
+      setAuditLogs((prev) => [logEntry, ...prev]);
       setMembers((prev) =>
         prev.map((m) =>
           m.uid === target.uid
-            ? { ...m, points: m.points + input.delta, updatedAt: new Date().toISOString() }
+            ? { ...m, points: m.points + input.delta, updatedAt: nowIso }
             : m
         )
       );
@@ -1742,62 +2224,203 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       try {
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'points_ledger', entry.id), {
-          ...entry,
-          createdAt: serverTimestamp(),
+        // Atomic transaction commits ledger + member increment + audit log + notification together
+        await runTransaction(db, async (tx) => {
+          const memberRef = doc(db, 'members', target.uid);
+          const mSnap = await tx.get(memberRef);
+          if (!mSnap.exists()) throw new Error('target_missing');
+          tx.set(doc(db, 'points_ledger', entry.id), {
+            ...entry,
+            createdAt: serverTimestamp(),
+          });
+          tx.update(memberRef, {
+            points: increment(input.delta),
+            updatedAt: serverTimestamp(),
+          });
+          tx.set(doc(db, 'audit_logs', logId), {
+            ...logEntry,
+            createdAt: serverTimestamp(),
+          });
+          tx.set(doc(db, 'notifications', notifId), {
+            id: notifId,
+            recipientId: target.uid,
+            type: 'ON_POINTS_AWARDED',
+            title: input.delta > 0 ? 'تم منحك نقاط جديدة' : 'تم تحديث رصيد نقاطك',
+            message: `${sign} نقطة (${entry.category}): ${entry.reason}`,
+            read: false,
+            link: 'profile',
+            createdAt: serverTimestamp(),
+          });
         });
-        batch.update(doc(db, 'members', target.uid), {
-          points: increment(input.delta),
-          updatedAt: serverTimestamp(),
-        });
-        await batch.commit();
+        trackRead(1, `tx_member/${target.uid}`);
+        trackWrite(4);
       } catch {
         setPointsLedger((prev) => prev.filter((p) => p.id !== entry.id));
+        setAuditLogs((prev) => prev.filter((l) => l.id !== logId));
         setMembers((prev) => prev.map((m) => (m.uid === target.uid ? target : m)));
         if (currentUser.uid === target.uid) {
           setCurrentUser((prev) => (prev ? { ...prev, points: target.points } : prev));
         }
         showToast('تعذّر حفظ حركة النقاط. تم التراجع عن التغيير.', 'error');
         return false;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
       }
 
-      const sign = input.delta > 0 ? `+${input.delta}` : `${input.delta}`;
-      await appendAuditLog({
-        actorId: currentUser.uid,
-        actorName: currentUser.displayName,
-        targetId: target.uid,
-        targetName: target.displayName,
-        action: input.delta > 0 ? 'POINTS_AWARDED' : 'POINTS_DEDUCTED',
-        summary: `${sign} نقطة — ${entry.reason}`,
-      });
-      await pushNotificationEvent(
-        'ON_POINTS_AWARDED',
-        [target.uid],
-        input.delta > 0 ? 'تم منحك نقاط جديدة' : 'تم تحديث رصيد نقاطك',
-        `${sign} نقطة (${entry.category}): ${entry.reason}`,
-        'profile'
-      );
       showToast(`تم تسجيل ${sign} نقطة لـ ${target.displayName}`);
       return true;
     },
-    [appendAuditLog, currentUser, members, pushNotificationEvent, showToast]
+    [currentUser, members, showToast]
+  );
+
+  const loadMoreIdeas = useCallback(async () => {
+    if (!currentUser) return;
+    const hasAccess =
+      currentUser.role === 'admin' || currentUser.departmentIds.includes('ideas');
+    if (!hasAccess || !ideasLastDocRef.current || ideasLoadingMore || !ideasHasMore) return;
+    if (inFlightMutationsRef.current.has('ideas:loadMore')) {
+      trackDeduped();
+      return;
+    }
+    inFlightMutationsRef.current.add('ideas:loadMore');
+    setIdeasLoadingMore(true);
+    try {
+      const nextQuery = query(
+        collection(db, 'ideas'),
+        orderBy('createdAt', 'desc'),
+        startAfter(ideasLastDocRef.current),
+        limit(IDEAS_PAGE_SIZE)
+      );
+      const snap = await getDocs(nextQuery);
+      trackRead(snap.size || 1, 'ideas-page');
+      if (snap.docs.length > 0) {
+        ideasLastDocRef.current = snap.docs[snap.docs.length - 1];
+      }
+      setIdeasHasMore(snap.size === IDEAS_PAGE_SIZE);
+      const nextItems = snap.docs.map((d) => mapIdeaDoc(d.id, d.data()));
+      setIdeas((prev) => {
+        const seen = new Set(prev.map((i) => i.id));
+        const merged = [...prev];
+        for (const item of nextItems) {
+          if (!seen.has(item.id)) {
+            merged.push(item);
+            seen.add(item.id);
+          }
+        }
+        return merged.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      });
+    } catch {
+      showToast('تعذّر تحميل المزيد من الأفكار حالياً.', 'error');
+    } finally {
+      setIdeasLoadingMore(false);
+      inFlightMutationsRef.current.delete('ideas:loadMore');
+    }
+  }, [currentUser, ideasHasMore, ideasLoadingMore, showToast]);
+
+  const loadFeaturedIdeas = useCallback(
+    async (force = false) => {
+      if (!currentUser) return;
+      const hasAccess =
+        currentUser.role === 'admin' || currentUser.departmentIds.includes('ideas');
+      if (!hasAccess) {
+        setFeaturedIdeas([]);
+        setFeaturedLoaded(true);
+        return;
+      }
+      const now = Date.now();
+      if (!force && featuredLoaded && now - featuredFetchedAtRef.current < SECTION_TTL_MS) {
+        trackCacheHit(1);
+        return;
+      }
+      if (featuredInFlightRef.current) {
+        trackDeduped();
+        return;
+      }
+      featuredInFlightRef.current = true;
+      setFeaturedLoading(true);
+      try {
+        let items: IdeaSubmission[] = [];
+        try {
+          const featuredQuery = query(
+            collection(db, 'ideas'),
+            where('isFeatured', '==', true),
+            orderBy('featuredAt', 'desc'),
+            limit(FEATURED_IDEAS_LIMIT)
+          );
+          const snap = await getDocs(featuredQuery);
+          trackRead(snap.size || 1, 'ideas-featured');
+          items = snap.docs.map((d) => mapIdeaDoc(d.id, d.data()));
+        } catch (err) {
+          const code =
+            err && typeof err === 'object' && 'code' in err
+              ? String((err as { code?: unknown }).code)
+              : '';
+          if (code === 'failed-precondition') {
+            // Fallback while composite index is being deployed
+            const fallbackQuery = query(
+              collection(db, 'ideas'),
+              where('isFeatured', '==', true),
+              limit(FEATURED_IDEAS_LIMIT)
+            );
+            const snap = await getDocs(fallbackQuery);
+            trackRead(snap.size || 1, 'ideas-featured-fallback');
+            items = snap.docs.map((d) => mapIdeaDoc(d.id, d.data()));
+          } else {
+            throw err;
+          }
+        }
+        items.sort((a, b) => (b.featuredAt || b.createdAt).localeCompare(a.featuredAt || a.createdAt));
+        setFeaturedIdeas(items);
+        setFeaturedLoaded(true);
+        featuredFetchedAtRef.current = Date.now();
+      } catch {
+        showToast('تعذّر تحميل قائمة أبرز الأفكار.', 'error');
+      } finally {
+        setFeaturedLoading(false);
+        featuredInFlightRef.current = false;
+      }
+    },
+    [currentUser, featuredLoaded, showToast]
   );
 
   const submitIdea = useCallback(
     async (payload: Record<string, string>): Promise<boolean> => {
       if (!currentUser) return false;
+      const parsed = suggestIdeaSchema.safeParse({
+        title: sanitizePlainText(payload.title || ''),
+        description: sanitizePlainText(payload.description || ''),
+        category: payload.category || '',
+      });
+      if (!parsed.success) {
+        showToast(parsed.error.issues[0]?.message || 'تحقق من بيانات الفكرة المدخلة.', 'error');
+        return false;
+      }
+
+      const lockKey = `idea:${currentUser.uid}:${parsed.data.title.slice(0, 60)}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return false;
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
       const now = new Date().toISOString();
       const newIdea: IdeaSubmission = {
         id: generateSafeId('idea'),
-        title: sanitizePlainText(payload.title || ''),
-        category: sanitizePlainText(payload.category || ''),
-        description: sanitizePlainText(payload.description || ''),
+        title: parsed.data.title,
+        category: parsed.data.category,
+        description: parsed.data.description,
         goal: sanitizePlainText(payload.goal || ''),
         status: 'new',
         authorId: currentUser.uid,
         authorName: currentUser.displayName,
+        authorPhotoURL: currentUser.photoURL || '',
         feedback: '',
+        ratingSum: 0,
+        ratingCount: 0,
+        ratingAvg: 0,
+        isFeatured: false,
+        featuredAt: null,
+        featuredBy: null,
         createdAt: now,
         updatedAt: now,
       };
@@ -1810,10 +2433,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        trackWrite(1);
       } catch {
         setIdeas((prev) => prev.filter((i) => i.id !== newIdea.id));
-        showToast('تعذّر إرسال الفكرة. تحقق من صلاحية الوصول وحاول مجدداً.', 'error');
+        showToast('تعذّر نشر الفكرة. تحقق من صلاحية الوصول وحاول مجدداً.', 'error');
         return false;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
       }
 
       const ideasDept = departments.find((d) => d.id === 'ideas');
@@ -1829,14 +2455,194 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           'ON_IDEA_SUBMITTED',
           recipients,
           'فكرة جديدة في قسم الأفكار',
-          `أرسل ${currentUser.displayName} فكرة: "${newIdea.title}".`,
+          `نشر ${currentUser.displayName} فكرة: "${newIdea.title}".`,
           'dept-ideas'
         );
       }
-      showToast('تم إرسال الفكرة بنجاح إلى مدير قسم الأفكار');
+      showToast('تم نشر الفكرة بنجاح في قسم الأفكار');
       return true;
     },
     [currentUser, departments, members, pushNotificationEvent, showToast]
+  );
+
+  const rateIdea = useCallback(
+    async (ideaId: string, score: number): Promise<boolean> => {
+      if (!currentUser) return false;
+      const hasAccess =
+        currentUser.role === 'admin' || currentUser.departmentIds.includes('ideas');
+      if (!hasAccess) {
+        showToast('التقييم متاح لأعضاء قسم الأفكار فقط.', 'error');
+        return false;
+      }
+      const parsed = ideaRatingSchema.safeParse({ ideaId, score });
+      if (!parsed.success) {
+        showToast(parsed.error.issues[0]?.message || 'اختر تقييماً بين 1 و 10.', 'error');
+        return false;
+      }
+
+      const lockKey = `rate:${ideaId}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return false;
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
+      try {
+        const ideaRef = doc(db, 'ideas', ideaId);
+        const voteRef = doc(db, 'ideas', ideaId, 'votes', currentUser.uid);
+
+        const result = await runTransaction(db, async (tx) => {
+          const [ideaSnap, voteSnap] = await Promise.all([tx.get(ideaRef), tx.get(voteRef)]);
+          trackRead(2, 'ideas-vote');
+          if (!ideaSnap.exists()) {
+            throw new Error('IDEA_NOT_FOUND');
+          }
+          const ideaData = ideaSnap.data();
+          const oldSum =
+            typeof ideaData.ratingSum === 'number' && Number.isFinite(ideaData.ratingSum)
+              ? ideaData.ratingSum
+              : 0;
+          const oldCount =
+            typeof ideaData.ratingCount === 'number' && Number.isFinite(ideaData.ratingCount)
+              ? ideaData.ratingCount
+              : 0;
+
+          const existed = voteSnap.exists();
+          const oldScore =
+            existed && typeof voteSnap.data().score === 'number'
+              ? (voteSnap.data().score as number)
+              : 0;
+
+          if (existed && oldScore === parsed.data.score) {
+            return { skipped: true as const, ratingSum: oldSum, ratingCount: oldCount, ratingAvg: oldCount > 0 ? Math.round((oldSum / oldCount) * 10) / 10 : 0 };
+          }
+
+          const newCount = existed ? oldCount : oldCount + 1;
+          const newSum = existed ? oldSum - oldScore + parsed.data.score : oldSum + parsed.data.score;
+          const newAvg = Math.round((newSum / Math.max(1, newCount)) * 10) / 10;
+
+          tx.set(voteRef, {
+            uid: currentUser.uid,
+            score: parsed.data.score,
+            updatedAt: serverTimestamp(),
+          });
+          tx.update(ideaRef, {
+            ratingSum: newSum,
+            ratingCount: newCount,
+            ratingAvg: newAvg,
+            updatedAt: serverTimestamp(),
+          });
+          return { skipped: false as const, ratingSum: newSum, ratingCount: newCount, ratingAvg: newAvg };
+        });
+
+        if (result.skipped) {
+          trackSkippedNoOp();
+          return true;
+        }
+        trackWrite(2);
+
+        const nowIso = new Date().toISOString();
+        const applyRating = (item: IdeaSubmission): IdeaSubmission =>
+          item.id === ideaId
+            ? {
+                ...item,
+                ratingSum: result.ratingSum,
+                ratingCount: result.ratingCount,
+                ratingAvg: result.ratingAvg,
+                updatedAt: nowIso,
+              }
+            : item;
+
+        setIdeas((prev) => prev.map(applyRating));
+        setFeaturedIdeas((prev) => prev.map(applyRating));
+        setMyIdeaVotes((prev) => {
+          const next = { ...prev, [ideaId]: parsed.data.score };
+          writeMyVotesToStorage(currentUser.uid, next);
+          return next;
+        });
+
+        showToast(`تم تسجيل تقييمك: ${parsed.data.score} / 10`);
+        return true;
+      } catch {
+        showToast('تعذّر حفظ التقييم. حاول مرة أخرى.', 'error');
+        return false;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
+      }
+    },
+    [currentUser, showToast]
+  );
+
+  const toggleFeatureIdea = useCallback(
+    async (ideaId: string, nextFeatured: boolean): Promise<boolean> => {
+      if (!currentUser) return false;
+      const isAllowed =
+        currentUser.role === 'admin' || currentUser.headDepartmentIds.includes('ideas');
+      if (!isAllowed) {
+        showToast('حفظ الأفكار ضمن أبرز الأفكار مخصص لمدير قسم الأفكار أو الأدمن.', 'error');
+        return false;
+      }
+      const target =
+        ideas.find((i) => i.id === ideaId) || featuredIdeas.find((i) => i.id === ideaId);
+      if (!target) return false;
+
+      if (Boolean(target.isFeatured) === nextFeatured) {
+        trackSkippedNoOp();
+        return true;
+      }
+
+      const lockKey = `feature:${ideaId}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return false;
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
+      const nowIso = new Date().toISOString();
+      const updatedTarget: IdeaSubmission = {
+        ...target,
+        isFeatured: nextFeatured,
+        featuredAt: nextFeatured ? nowIso : null,
+        featuredBy: nextFeatured ? currentUser.uid : null,
+        updatedAt: nowIso,
+      };
+
+      const prevIdeas = ideas;
+      const prevFeatured = featuredIdeas;
+
+      setIdeas((prev) => prev.map((i) => (i.id === ideaId ? updatedTarget : i)));
+      setFeaturedIdeas((prev) => {
+        if (!nextFeatured) return prev.filter((i) => i.id !== ideaId);
+        const without = prev.filter((i) => i.id !== ideaId);
+        return [updatedTarget, ...without].sort((a, b) =>
+          (b.featuredAt || b.createdAt).localeCompare(a.featuredAt || a.createdAt)
+        );
+      });
+
+      try {
+        await updateDoc(doc(db, 'ideas', ideaId), {
+          isFeatured: nextFeatured,
+          featuredAt: nextFeatured ? serverTimestamp() : null,
+          featuredBy: nextFeatured ? currentUser.uid : null,
+          updatedAt: serverTimestamp(),
+        });
+        trackWrite(1);
+        showToast(
+          nextFeatured
+            ? 'تم حفظ الفكرة ضمن أبرز الأفكار'
+            : 'تمت إزالة الفكرة من قائمة أبرز الأفكار'
+        );
+        return true;
+      } catch {
+        setIdeas(prevIdeas);
+        setFeaturedIdeas(prevFeatured);
+        showToast('تعذّر تحديث حالة الحفظ. تم التراجع عن التغيير.', 'error');
+        return false;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
+      }
+    },
+    [currentUser, featuredIdeas, ideas, showToast]
   );
 
   const reviewIdea = useCallback(
@@ -1848,23 +2654,30 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('تغيير حالة الأفكار مخصص لمدير قسم الأفكار أو الأدمن.', 'error');
         return false;
       }
-      const targetIdea = ideas.find((i) => i.id === ideaId);
+      const targetIdea =
+        ideas.find((i) => i.id === ideaId) || featuredIdeas.find((i) => i.id === ideaId);
       if (!targetIdea) return false;
 
       const cleanFeedback = sanitizePlainText(feedback);
-      setIdeas((prev) =>
-        prev.map((i) =>
-          i.id === ideaId
-            ? {
-                ...i,
-                status,
-                feedback: cleanFeedback,
-                reviewedBy: currentUser.displayName,
-                updatedAt: new Date().toISOString(),
-              }
-            : i
-        )
-      );
+      // No-op guard: skip write & notification when status and feedback did not change
+      if (targetIdea.status === status && targetIdea.feedback === cleanFeedback) {
+        trackSkippedNoOp();
+        return true;
+      }
+      const nowIso = new Date().toISOString();
+      const applyReview = (i: IdeaSubmission): IdeaSubmission =>
+        i.id === ideaId
+          ? {
+              ...i,
+              status,
+              feedback: cleanFeedback,
+              reviewedBy: currentUser.displayName,
+              updatedAt: nowIso,
+            }
+          : i;
+
+      setIdeas((prev) => prev.map(applyReview));
+      setFeaturedIdeas((prev) => prev.map(applyReview));
 
       try {
         await updateDoc(doc(db, 'ideas', ideaId), {
@@ -1873,8 +2686,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           reviewedBy: currentUser.displayName,
           updatedAt: serverTimestamp(),
         });
+        trackWrite(1);
       } catch {
         setIdeas((prev) => prev.map((i) => (i.id === ideaId ? targetIdea : i)));
+        setFeaturedIdeas((prev) => prev.map((i) => (i.id === ideaId ? targetIdea : i)));
         showToast('تعذّر حفظ المراجعة. تم التراجع عن التغيير.', 'error');
         return false;
       }
@@ -1897,7 +2712,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(`تم تحديث حالة الفكرة إلى "${statusText}"`);
       return true;
     },
-    [currentUser, ideas, pushNotificationEvent, showToast]
+    [currentUser, featuredIdeas, ideas, pushNotificationEvent, showToast]
   );
 
   const createTask = useCallback(
@@ -1912,6 +2727,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!currentUser) return false;
       const assignee = members.find((m) => m.uid === input.assigneeId);
       if (!assignee) return false;
+
+      const lockKey = `task:${input.departmentId}:${sanitizePlainText(input.title).slice(0, 60)}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return false;
+      }
+      inFlightMutationsRef.current.add(lockKey);
 
       const now = new Date().toISOString();
       const newTask: DepartmentTask = {
@@ -1936,10 +2758,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        trackWrite(1);
       } catch {
         setTasks((prev) => prev.filter((t) => t.id !== newTask.id));
         showToast('تعذّر إنشاء المهمة. تأكد من امتلاك صلاحية إدارة التخطيط.', 'error');
         return false;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
       }
       showToast('تمت إضافة المهمة إلى لوحة التخطيط');
       return true;
@@ -1950,6 +2775,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const updateTaskStatus = useCallback(
     async (taskId: string, status: TaskStatus) => {
       const previous = tasks.find((t) => t.id === taskId);
+      if (previous && previous.status === status) {
+        trackSkippedNoOp();
+        return;
+      }
       setTasks((prev) =>
         prev.map((t) =>
           t.id === taskId ? { ...t, status, updatedAt: new Date().toISOString() } : t
@@ -1960,6 +2789,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           status,
           updatedAt: serverTimestamp(),
         });
+        trackWrite(1);
       } catch {
         if (previous) {
           setTasks((prev) => prev.map((t) => (t.id === taskId ? previous : t)));
@@ -1973,6 +2803,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const createAnnouncement = useCallback(
     async (title: string, body: string): Promise<boolean> => {
       if (!currentUser) return false;
+      const lockKey = `ann:${currentUser.uid}:${sanitizePlainText(title).slice(0, 60)}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return false;
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
       const newAnn: AgencyAnnouncement = {
         id: generateSafeId('ann'),
         title: sanitizePlainText(title),
@@ -1988,10 +2825,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ...newAnn,
           createdAt: serverTimestamp(),
         });
+        trackWrite(1);
       } catch {
         setAnnouncements((prev) => prev.filter((a) => a.id !== newAnn.id));
         showToast('تعذّر نشر التعميم الرسمي. تأكد من صلاحية الإدارة.', 'error');
         return false;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
       }
       showToast('تم نشر التعميم الرسمي');
       return true;
@@ -2000,34 +2840,43 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const markNotificationRead = useCallback(async (notifId: string) => {
+    const target = notifications.find((n) => n.id === notifId);
+    if (target?.read) {
+      trackSkippedNoOp();
+      return;
+    }
     setNotifications((prev) =>
       prev.map((n) => (n.id === notifId ? { ...n, read: true } : n))
     );
     try {
       await updateDoc(doc(db, 'notifications', notifId), { read: true });
+      trackWrite(1);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `notifications/${notifId}`);
     }
-  }, []);
+  }, [notifications]);
 
   const markAllNotificationsRead = useCallback(async () => {
     if (!currentUser?.uid) return;
     const unreadIds = notifications
       .filter((n) => n.recipientId === currentUser.uid && !n.read)
       .map((n) => n.id);
+    if (unreadIds.length === 0) {
+      trackSkippedNoOp();
+      return;
+    }
     setNotifications((prev) =>
       prev.map((n) => (n.recipientId === currentUser.uid ? { ...n, read: true } : n))
     );
-    if (unreadIds.length > 0) {
-      const batch = writeBatch(db);
-      for (const id of unreadIds) {
-        batch.update(doc(db, 'notifications', id), { read: true });
-      }
-      try {
-        await batch.commit();
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, 'notifications');
-      }
+    const batch = writeBatch(db);
+    for (const id of unreadIds) {
+      batch.update(doc(db, 'notifications', id), { read: true });
+    }
+    try {
+      await batch.commit();
+      trackWrite(unreadIds.length);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'notifications');
     }
   }, [currentUser?.uid, notifications]);
 
@@ -2049,6 +2898,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     members,
     departments,
     ideas,
+    ideasHasMore,
+    ideasLoadingMore,
+    featuredIdeas,
+    featuredLoaded,
+    featuredLoading,
+    myIdeaVotes,
     tasks,
     announcements,
     pointsLedger,
@@ -2073,6 +2928,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     toggleDepartmentWrite,
     awardPoints,
     submitIdea,
+    loadMoreIdeas,
+    loadFeaturedIdeas,
+    rateIdea,
+    toggleFeatureIdea,
     reviewIdea,
     createTask,
     updateTaskStatus,

@@ -99,6 +99,15 @@ export const ProfileView: React.FC = () => {
                     {currentUser.phone || 'لم تتم إضافة رقم هاتف'}
                   </span>
                 </div>
+                {currentUser.emergencyPhone && (
+                  <div className="flex items-center gap-1.5 min-w-0 sm:col-span-2">
+                    <Phone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="text-zinc-400">طوارئ احتياطي:</span>
+                    <span dir="ltr" className="font-mono truncate text-zinc-200">
+                      {currentUser.emergencyPhone}
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-zinc-300">

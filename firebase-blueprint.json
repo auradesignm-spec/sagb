@@ -39,9 +39,16 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
         "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "phoneCountryCode": { "type": "string", "maxLength": 8 },
+        "emergencyPhone": { "type": "string", "maxLength": 24 },
+        "emergencyPhoneCountryCode": { "type": "string", "maxLength": 8 },
         "photoURL": { "type": "string", "maxLength": 500 },
         "title": { "type": "string", "minLength": 2, "maxLength": 80 },
         "note": { "type": "string", "maxLength": 500 },
+        "requestedDepartmentId": { "type": "string", "enum": ["management", "planning", "ideas"] },
+        "secondaryDepartmentId": { "type": "string", "enum": ["management", "planning", "ideas"] },
+        "onboardingCompleted": { "type": "boolean" },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "adminNote": { "type": "string", "maxLength": 400 },
         "reviewedBy": { "type": "string", "maxLength": 80 },
@@ -57,6 +64,10 @@
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "phoneCountryCode": { "type": "string", "maxLength": 8 },
+        "emergencyPhone": { "type": "string", "maxLength": 24 },
+        "emergencyPhoneCountryCode": { "type": "string", "maxLength": 8 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "updatedAt"]
@@ -90,7 +101,7 @@
     },
     "Idea": {
       "title": "Idea Submission",
-      "description": "Submitted creative idea inside the Ideas Department.",
+      "description": "Submitted creative idea inside the Ideas Department with 1-10 voting and curation support.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -101,12 +112,30 @@
         "status": { "type": "string", "enum": ["new", "reviewing", "approved", "rejected"] },
         "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "authorPhotoURL": { "type": "string", "maxLength": 500 },
         "feedback": { "type": "string", "maxLength": 1200 },
         "reviewedBy": { "type": "string", "maxLength": 128 },
+        "ratingSum": { "type": "integer" },
+        "ratingCount": { "type": "integer" },
+        "ratingAvg": { "type": "number" },
+        "isFeatured": { "type": "boolean" },
+        "featuredAt": { "type": "string", "format": "date-time" },
+        "featuredBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "category", "description", "goal", "status", "authorId", "authorName", "feedback", "createdAt", "updatedAt"]
+    },
+    "IdeaVote": {
+      "title": "Idea Vote",
+      "description": "Per-user 1-10 rating keyed by userId under /ideas/{ideaId}/votes/{uid}.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "score": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "score", "updatedAt"]
     },
     "Task": {
       "title": "Department Task",
@@ -308,6 +337,7 @@
     "/departments/{deptId}": { "schema": { "$ref": "#/entities/Department" }, "description": "Agency departments metadata" },
     "/departments/{deptId}/members/{uid}": { "schema": { "$ref": "#/entities/DepartmentMembership" }, "description": "Department RBAC membership records" },
     "/ideas/{ideaId}": { "schema": { "$ref": "#/entities/Idea" }, "description": "Ideas submitted to the Ideas Department" },
+    "/ideas/{ideaId}/votes/{uid}": { "schema": { "$ref": "#/entities/IdeaVote" }, "description": "Per-user 1-10 ratings keyed by userId" },
     "/tasks/{taskId}": { "schema": { "$ref": "#/entities/Task" }, "description": "Planning and management tasks" },
     "/announcements/{announcementId}": { "schema": { "$ref": "#/entities/Announcement" }, "description": "Management announcements" },
     "/points_ledger/{entryId}": { "schema": { "$ref": "#/entities/PointsLedgerEntry" }, "description": "Immutable points ledger" },

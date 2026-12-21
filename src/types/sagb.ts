@@ -8,6 +8,8 @@ export type DepartmentSlug = 'management' | 'planning' | 'ideas';
 
 export type IdeaStatus = 'new' | 'reviewing' | 'approved' | 'rejected';
 
+export type IdeaCategoryId = 'marketing' | 'entertainment' | 'advertising' | 'educational';
+
 export type TaskStatus = 'todo' | 'in_progress' | 'done';
 
 export type TaskPriority = 'high' | 'medium' | 'low';
@@ -146,6 +148,8 @@ export interface MemberProfile {
   email?: string;
   phone?: string;
   phoneCountryCode?: string;
+  emergencyPhone?: string;
+  emergencyPhoneCountryCode?: string;
   photoURL?: string;
   role: UserRole;
   approvalStatus: ApprovalStatus;
@@ -168,6 +172,8 @@ export interface JoinRequest {
   email: string;
   phone?: string;
   phoneCountryCode?: string;
+  emergencyPhone?: string;
+  emergencyPhoneCountryCode?: string;
   photoURL?: string;
   title: string;
   note: string;
@@ -200,8 +206,15 @@ export interface IdeaSubmission {
   status: IdeaStatus;
   authorId: string;
   authorName: string;
+  authorPhotoURL?: string;
   feedback: string;
   reviewedBy?: string;
+  ratingSum?: number;
+  ratingCount?: number;
+  ratingAvg?: number;
+  isFeatured?: boolean;
+  featuredAt?: string | null;
+  featuredBy?: string | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -29,13 +29,127 @@ const uploadBodySchema = z.object({
   dataBase64: z.string().min(16).max(1_000_000),
 });
 
+// --- Quota & Abuse Defense Primitives (bounded in-memory maps) ---
+interface RateLimitBucket {
+  hits: number[];
+}
+
+class SlidingWindowRateLimiter {
+  private buckets = new Map<string, RateLimitBucket>();
+  private readonly maxEntries: number;
+  private readonly windowMs: number;
+  private readonly maxHits: number;
+
+  constructor(maxHits: number, windowMs: number, maxEntries = 2000) {
+    this.maxHits = maxHits;
+    this.windowMs = windowMs;
+    this.maxEntries = maxEntries;
+  }
+
+  check(key: string): { allowed: boolean; retryAfterSec: number } {
+    const now = Date.now();
+    const cutoff = now - this.windowMs;
+    const entry = this.buckets.get(key) || { hits: [] };
+    entry.hits = entry.hits.filter((ts) => ts > cutoff);
+
+    if (entry.hits.length >= this.maxHits) {
+      const oldest = entry.hits[0] ?? now;
+      const retryAfterSec = Math.max(1, Math.ceil((oldest + this.windowMs - now) / 1000));
+      this.buckets.set(key, entry);
+      return { allowed: false, retryAfterSec };
+    }
+
+    entry.hits.push(now);
+    this.buckets.delete(key); // refresh insertion order for simple LRU eviction
+    this.buckets.set(key, entry);
+
+    if (this.buckets.size > this.maxEntries) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey) this.buckets.delete(oldestKey);
+    }
+    return { allowed: true, retryAfterSec: 0 };
+  }
+}
+
+class BoundedTtlCache<T> {
+  private store = new Map<string, { value: T; expiresAt: number }>();
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+
+  constructor(ttlMs: number, maxEntries: number) {
+    this.ttlMs = ttlMs;
+    this.maxEntries = maxEntries;
+  }
+
+  get(key: string): T | undefined {
+    const entry = this.store.get(key);
+    if (!entry) return undefined;
+    if (Date.now() > entry.expiresAt) {
+      this.store.delete(key);
+      return undefined;
+    }
+    // touch insertion order
+    this.store.delete(key);
+    this.store.set(key, entry);
+    return entry.value;
+  }
+
+  set(key: string, value: T): void {
+    this.store.delete(key);
+    this.store.set(key, { value, expiresAt: Date.now() + this.ttlMs });
+    if (this.store.size > this.maxEntries) {
+      const oldestKey = this.store.keys().next().value;
+      if (oldestKey) this.store.delete(oldestKey);
+    }
+  }
+}
+
+const uploadIpLimiter = new SlidingWindowRateLimiter(12, 60_000, 1000);
+const uploadUserLimiter = new SlidingWindowRateLimiter(6, 60_000, 1000);
+const stickerFileIpLimiter = new SlidingWindowRateLimiter(120, 60_000, 2000);
+
 interface VerifiedAuthUser {
   uid: string;
   email: string;
   emailVerified: boolean;
 }
 
+interface StoredStickerMeta {
+  url: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+}
+
+const authTokenCache = new BoundedTtlCache<VerifiedAuthUser>(30_000, 200);
+const channelDocCache = new BoundedTtlCache<Record<string, unknown> | null>(30_000, 10);
+const memberDocCache = new BoundedTtlCache<Record<string, unknown> | null>(15_000, 200);
+const contentHashCache = new BoundedTtlCache<StoredStickerMeta>(24 * 60 * 60_000, 500);
+const idempotencyCache = new BoundedTtlCache<StoredStickerMeta>(10 * 60_000, 500);
+
+function getClientIp(req: express.Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim();
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
+function sha256Hex(input: string | Buffer): string {
+  return crypto.createHash('sha256').update(input).digest('hex');
+}
+
+function extractBearerToken(req: express.Request): string {
+  const authHeader = req.headers.authorization || '';
+  return authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+}
+
 async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedAuthUser | null> {
+  const cacheKey = sha256Hex(idToken);
+  const cached = authTokenCache.get(cacheKey);
+  if (cached) return cached;
+
   try {
     const res = await fetch(
       `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
@@ -51,11 +165,13 @@ async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedAuthUser 
     };
     const u = data.users?.[0];
     if (!u?.localId) return null;
-    return {
+    const verified: VerifiedAuthUser = {
       uid: u.localId,
       email: (u.email || '').toLowerCase(),
       emailVerified: Boolean(u.emailVerified),
     };
+    authTokenCache.set(cacheKey, verified);
+    return verified;
   } catch {
     return null;
   }
@@ -82,6 +198,22 @@ async function fetchFirestoreDoc(docPath: string, idToken: string): Promise<Reco
   return out;
 }
 
+async function getCachedMemberDoc(uid: string, idToken: string): Promise<Record<string, unknown> | null> {
+  const cached = memberDocCache.get(uid);
+  if (cached !== undefined) return cached;
+  const docData = await fetchFirestoreDoc(`members/${uid}`, idToken);
+  if (docData !== null) memberDocCache.set(uid, docData);
+  return docData;
+}
+
+async function getCachedChannelDoc(channelId: string, idToken: string): Promise<Record<string, unknown> | null> {
+  const cached = channelDocCache.get(channelId);
+  if (cached !== undefined) return cached;
+  const docData = await fetchFirestoreDoc(`chat_channels/${channelId}`, idToken);
+  if (docData !== null) channelDocCache.set(channelId, docData);
+  return docData;
+}
+
 const app = express();
 app.disable('x-powered-by');
 app.use((_req, res, next) => {
@@ -89,8 +221,21 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Serve validated custom stickers with strict MIME, nosniff, and CDN-ready immutable caching
+// Lightweight zero-DB health check
+app.get('/api/health', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({ status: 'ok', uptimeSec: Math.round(process.uptime()) });
+});
+
+// Serve validated custom stickers with strict MIME, nosniff, rate limit, and CDN-ready immutable caching
 app.get('/api/stickers/file/:filename', (req, res) => {
+  const ipCheck = stickerFileIpLimiter.check(getClientIp(req));
+  if (!ipCheck.allowed) {
+    res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
+    res.status(429).json({ error: 'تم تجاوز الحد المسموح للطلبات مؤقتاً.' });
+    return;
+  }
+
   const filename = req.params.filename;
   if (!/^[a-f0-9\-]{8,64}\.(png|webp)$/.test(filename)) {
     res.status(400).json({ error: 'Invalid sticker filename.' });
@@ -115,111 +260,158 @@ app.get('/api/stickers/file/:filename', (req, res) => {
   res.sendFile(filePath);
 });
 
-// Server-side validated sticker upload endpoint
-app.post('/api/stickers/upload', express.json({ limit: '1mb' }), async (req, res) => {
-  try {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    if (!token) {
-      res.status(401).json({ error: 'يلزم تسجيل الدخول لرفع الملصقات.' });
-      return;
-    }
-
-    const authUser = await verifyFirebaseIdToken(token);
-    if (!authUser) {
-      res.status(401).json({ error: 'جلسة الدخول غير صالحة أو منتهية.' });
-      return;
-    }
-
-    const parsed = uploadBodySchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'بيانات الرفع غير صالحة.' });
-      return;
-    }
-
-    const { channelId, dataBase64 } = parsed.data;
-
-    // Enforce channel & RBAC permissions server-side against Firestore
-    const [memberDoc, channelDoc] = await Promise.all([
-      fetchFirestoreDoc(`members/${authUser.uid}`, token),
-      fetchFirestoreDoc(`chat_channels/${channelId}`, token),
-    ]);
-
-    const isBootstrapAdmin =
-      authUser.emailVerified && authUser.email === 'auradesignm@gmail.com';
-    const role = isBootstrapAdmin ? 'admin' : String(memberDoc?.role || 'member');
-    const approvalStatus = isBootstrapAdmin
-      ? 'approved'
-      : String(memberDoc?.approvalStatus || 'pending');
-    const headDepts = Array.isArray(memberDoc?.headDepartmentIds)
-      ? (memberDoc?.headDepartmentIds as string[])
-      : [];
-
-    if (approvalStatus !== 'approved' && role !== 'admin') {
-      res.status(403).json({ error: 'حسابك غير معتمد لرفع الملصقات.' });
-      return;
-    }
-
-    if (role !== 'admin') {
-      const allowStickers =
-        channelDoc && typeof channelDoc.allowStickers === 'boolean'
-          ? channelDoc.allowStickers
-          : true;
-      const locked = Boolean(channelDoc?.locked);
-      const uploadPerm = String(channelDoc?.stickerUploadPermission || 'admins_and_heads');
-      const isHead =
-        channelId === 'general' ? role === 'head' : headDepts.includes(channelId);
-
-      if (locked) {
-        res.status(403).json({ error: 'القناة مقفلة حالياً.' });
-        return;
-      }
-      if (!allowStickers) {
-        res.status(403).json({ error: 'الملصقات معطّلة حالياً في هذه القناة.' });
-        return;
-      }
-      if (uploadPerm === 'admins_only') {
-        res.status(403).json({ error: 'رفع الملصقات المخصصة متاح للأدمن فقط.' });
-        return;
-      }
-      if (uploadPerm === 'admins_and_heads' && !isHead) {
-        res.status(403).json({ error: 'رفع الملصقات متاح للإدارة ومديري الأقسام فقط.' });
-        return;
-      }
-    }
-
-    // Strip optional data URL prefix safely before base64 decoding
-    const rawBase64 = dataBase64.replace(/^data:image\/(png|webp);base64,/i, '');
-    const buffer = Buffer.from(rawBase64, 'base64');
-    if (buffer.byteLength > STICKER_MAX_BYTES) {
-      res.status(413).json({
-        error: `حجم الملصق يتجاوز الحد المسموح (${Math.round(STICKER_MAX_BYTES / 1024)} KB).`,
-      });
-      return;
-    }
-
-    const inspection = validateStickerBuffer(new Uint8Array(buffer));
-    if (!inspection.valid || !inspection.mimeType || !inspection.extension) {
-      res.status(400).json({ error: inspection.error || 'ملف الملصق غير صالح.' });
-      return;
-    }
-
-    const storageName = `${crypto.randomUUID()}.${inspection.extension}`;
-    const destPath = path.join(UPLOAD_DIR, storageName);
-    await fs.promises.writeFile(destPath, buffer);
-
-    res.status(201).json({
-      url: `/api/stickers/file/${storageName}`,
-      mimeType: inspection.mimeType,
-      width: inspection.width,
-      height: inspection.height,
-      sizeBytes: inspection.sizeBytes,
-    });
-  } catch (err) {
-    console.error('Sticker upload error:', err);
-    res.status(500).json({ error: 'تعذّر حفظ الملصق على الخادم.' });
+// Pre-auth + per-IP rate-limit gate BEFORE parsing up to 1MB JSON payload
+const preAuthUploadGate: express.RequestHandler = (req, res, next) => {
+  const ipCheck = uploadIpLimiter.check(getClientIp(req));
+  if (!ipCheck.allowed) {
+    res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
+    res.status(429).json({ error: 'تم تجاوز الحد المسموح لرفع الملصقات. حاول لاحقاً.' });
+    return;
   }
-});
+  if (!extractBearerToken(req)) {
+    res.status(401).json({ error: 'يلزم تسجيل الدخول لرفع الملصقات.' });
+    return;
+  }
+  next();
+};
+
+// Server-side validated sticker upload endpoint
+app.post(
+  '/api/stickers/upload',
+  preAuthUploadGate,
+  express.json({ limit: '1mb' }),
+  async (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      const authUser = await verifyFirebaseIdToken(token);
+      if (!authUser) {
+        res.status(401).json({ error: 'جلسة الدخول غير صالحة أو منتهية.' });
+        return;
+      }
+
+      const userCheck = uploadUserLimiter.check(authUser.uid);
+      if (!userCheck.allowed) {
+        res.setHeader('Retry-After', String(userCheck.retryAfterSec));
+        res.status(429).json({ error: 'وصلت للحد الأقصى المؤقت لرفع الملصقات. انتظر دقيقة.' });
+        return;
+      }
+
+      const rawIdemKey = req.headers['idempotency-key'];
+      const idemKey =
+        typeof rawIdemKey === 'string' && rawIdemKey.trim().length > 0 && rawIdemKey.length <= 128
+          ? `${authUser.uid}:${rawIdemKey.trim()}`
+          : '';
+      if (idemKey) {
+        const cachedResp = idempotencyCache.get(idemKey);
+        if (cachedResp) {
+          res.status(200).json(cachedResp);
+          return;
+        }
+      }
+
+      const parsed = uploadBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'بيانات الرفع غير صالحة.' });
+        return;
+      }
+
+      const { channelId, dataBase64 } = parsed.data;
+
+      // Enforce channel & RBAC permissions server-side against cached Firestore docs
+      const [memberDoc, channelDoc] = await Promise.all([
+        getCachedMemberDoc(authUser.uid, token),
+        getCachedChannelDoc(channelId, token),
+      ]);
+
+      const isBootstrapAdmin =
+        authUser.emailVerified && authUser.email === 'auradesignm@gmail.com';
+      const role = isBootstrapAdmin ? 'admin' : String(memberDoc?.role || 'member');
+      const approvalStatus = isBootstrapAdmin
+        ? 'approved'
+        : String(memberDoc?.approvalStatus || 'pending');
+      const headDepts = Array.isArray(memberDoc?.headDepartmentIds)
+        ? (memberDoc?.headDepartmentIds as string[])
+        : [];
+
+      if (approvalStatus !== 'approved' && role !== 'admin') {
+        res.status(403).json({ error: 'حسابك غير معتمد لرفع الملصقات.' });
+        return;
+      }
+
+      if (role !== 'admin') {
+        const allowStickers =
+          channelDoc && typeof channelDoc.allowStickers === 'boolean'
+            ? channelDoc.allowStickers
+            : true;
+        const locked = Boolean(channelDoc?.locked);
+        const uploadPerm = String(channelDoc?.stickerUploadPermission || 'admins_and_heads');
+        const isHead =
+          channelId === 'general' ? role === 'head' : headDepts.includes(channelId);
+
+        if (locked) {
+          res.status(403).json({ error: 'القناة مقفلة حالياً.' });
+          return;
+        }
+        if (!allowStickers) {
+          res.status(403).json({ error: 'الملصقات معطّلة حالياً في هذه القناة.' });
+          return;
+        }
+        if (uploadPerm === 'admins_only') {
+          res.status(403).json({ error: 'رفع الملصقات المخصصة متاح للأدمن فقط.' });
+          return;
+        }
+        if (uploadPerm === 'admins_and_heads' && !isHead) {
+          res.status(403).json({ error: 'رفع الملصقات متاح للإدارة ومديري الأقسام فقط.' });
+          return;
+        }
+      }
+
+      // Strip optional data URL prefix safely before base64 decoding
+      const rawBase64 = dataBase64.replace(/^data:image\/(png|webp);base64,/i, '');
+      const buffer = Buffer.from(rawBase64, 'base64');
+      if (buffer.byteLength > STICKER_MAX_BYTES) {
+        res.status(413).json({
+          error: `حجم الملصق يتجاوز الحد المسموح (${Math.round(STICKER_MAX_BYTES / 1024)} KB).`,
+        });
+        return;
+      }
+
+      const inspection = validateStickerBuffer(new Uint8Array(buffer));
+      if (!inspection.valid || !inspection.mimeType || !inspection.extension) {
+        res.status(400).json({ error: inspection.error || 'ملف الملصق غير صالح.' });
+        return;
+      }
+
+      // Content-hash deduplication avoids rewriting identical sticker binaries to disk
+      const digest = sha256Hex(buffer);
+      const existingByHash = contentHashCache.get(digest);
+      if (existingByHash) {
+        if (idemKey) idempotencyCache.set(idemKey, existingByHash);
+        res.status(200).json(existingByHash);
+        return;
+      }
+
+      const storageName = `${crypto.randomUUID()}.${inspection.extension}`;
+      const destPath = path.join(UPLOAD_DIR, storageName);
+      await fs.promises.writeFile(destPath, buffer);
+
+      const responsePayload: StoredStickerMeta = {
+        url: `/api/stickers/file/${storageName}`,
+        mimeType: inspection.mimeType,
+        width: inspection.width || 0,
+        height: inspection.height || 0,
+        sizeBytes: inspection.sizeBytes || buffer.byteLength,
+      };
+      contentHashCache.set(digest, responsePayload);
+      if (idemKey) idempotencyCache.set(idemKey, responsePayload);
+
+      res.status(201).json(responsePayload);
+    } catch (err) {
+      console.error('Sticker upload error:', err);
+      res.status(500).json({ error: 'تعذّر حفظ الملصق على الخادم.' });
+    }
+  }
+);
 
 const VITE_CLIENT_STUB = `const styles = new Map();
 

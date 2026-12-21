@@ -1,5 +1,12 @@
 import { z } from 'zod';
 import { IDEA_FORM_FIELDS } from '../config/ideaFormFields';
+import {
+  formatFullPhone,
+  hasUnsafeMarkup,
+  normalizePhoneDigits,
+  phoneCountryCodeSchema,
+  phoneLocalSchema,
+} from './onboarding';
 import type { IdeaFormFieldConfig } from '../types/sagb';
 
 export function buildIdeaSchema(fields: IdeaFormFieldConfig[] = IDEA_FORM_FIELDS) {
@@ -20,6 +27,31 @@ export function buildIdeaSchema(fields: IdeaFormFieldConfig[] = IDEA_FORM_FIELDS
 }
 
 export const ideaSubmissionSchema = buildIdeaSchema(IDEA_FORM_FIELDS);
+
+export const suggestIdeaSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(3, 'عنوان الفكرة مطلوب (3 أحرف على الأقل)')
+    .max(140, 'يجب ألا يتجاوز عنوان الفكرة 140 حرفاً'),
+  description: z
+    .string()
+    .trim()
+    .min(10, 'شرح الفكرة مطلوب (10 أحرف على الأقل)')
+    .max(2500, 'يجب ألا يتجاوز شرح الفكرة 2500 حرف'),
+  category: z.enum(['marketing', 'entertainment', 'advertising', 'educational'], {
+    error: 'اختر نوع الفكرة من الخيارات الأربعة',
+  }),
+});
+
+export const ideaRatingSchema = z.object({
+  ideaId: z.string().trim().min(1).max(128),
+  score: z
+    .number({ error: 'اختر تقييماً بين 1 و 10' })
+    .int('التقييم يجب أن يكون رقماً صحيحاً')
+    .min(1, 'التقييم يجب أن يكون بين 1 و 10')
+    .max(10, 'التقييم يجب أن يكون بين 1 و 10'),
+});
 
 export const ideaReviewSchema = z.object({
   status: z.enum(['new', 'reviewing', 'approved', 'rejected']),
@@ -59,10 +91,65 @@ export const loginSchema = z.object({
   password: z.string().min(6, 'كلمة المرور يجب أن تكون 6 أحرف على الأقل'),
 });
 
-export const registerSchema = loginSchema.extend({
-  displayName: z.string().trim().min(2, 'الاسم الكامل مطلوب').max(80),
-  title: z.string().trim().min(2, 'المسمى الوظيفي مطلوب').max(80),
-});
+export const registerSchema = loginSchema
+  .extend({
+    displayName: z.string().trim().min(2, 'الاسم الكامل مطلوب').max(80),
+    title: z.string().trim().min(2, 'المسمى الوظيفي مطلوب').max(80),
+    phoneCountryCode: phoneCountryCodeSchema,
+    phoneLocal: phoneLocalSchema,
+    emergencyPhoneCountryCode: z.string().trim().max(8).optional().default(''),
+    emergencyPhoneLocal: z.string().trim().max(24).optional().default(''),
+  })
+  .superRefine((val, ctx) => {
+    const primaryDigits = normalizePhoneDigits(
+      formatFullPhone(val.phoneCountryCode, val.phoneLocal)
+    );
+    if (primaryDigits.length < 8 || primaryDigits.length > 15) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['phoneLocal'],
+        message: 'إجمالي أرقام الهاتف مع رمز الدولة يجب أن يكون بين 8 و 15 رقماً',
+      });
+    }
+
+    const rawEmergency = val.emergencyPhoneLocal.trim();
+    if (rawEmergency.length > 0) {
+      if (hasUnsafeMarkup(rawEmergency)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['emergencyPhoneLocal'],
+          message: 'رقم هاتف الطوارئ يحتوي على رموز غير صالحة',
+        });
+        return;
+      }
+      const cleanedLocal = rawEmergency.replace(/[\s\-()]/g, '');
+      if (!/^\d{6,14}$/.test(cleanedLocal)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['emergencyPhoneLocal'],
+          message: 'أدخل رقم هاتف طوارئ صالحاً (6 إلى 14 رقماً بدون رموز)',
+        });
+        return;
+      }
+      const dial = val.emergencyPhoneCountryCode.trim();
+      if (!/^\+\d{1,4}$/.test(dial)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['emergencyPhoneCountryCode'],
+          message: 'اختر رمز الدولة لرقم هاتف الطوارئ الاحتياطي',
+        });
+        return;
+      }
+      const emergencyDigits = normalizePhoneDigits(formatFullPhone(dial, cleanedLocal));
+      if (emergencyDigits.length < 8 || emergencyDigits.length > 15) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['emergencyPhoneLocal'],
+          message: 'إجمالي أرقام هاتف الطوارئ مع رمز الدولة يجب أن يكون بين 8 و 15 رقماً',
+        });
+      }
+    }
+  });
 
 export const joinRequestUpdateSchema = z.object({
   title: z.string().trim().min(2, 'أدخل المسمى الوظيفي المطلوب').max(80),

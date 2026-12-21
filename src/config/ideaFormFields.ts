@@ -1,4 +1,67 @@
-import type { IdeaFormFieldConfig } from '../types/sagb';
+import type { IdeaCategoryId, IdeaFormFieldConfig } from '../types/sagb';
+
+export interface IdeaCategoryMeta {
+  id: IdeaCategoryId;
+  label: string;
+  textClass: string;
+  borderClass: string;
+  bgClass: string;
+  pdfBg: string;
+  pdfText: string;
+}
+
+export const IDEA_CATEGORIES: readonly IdeaCategoryMeta[] = [
+  {
+    id: 'marketing',
+    label: 'الأفكار التسويقية',
+    textClass: 'text-[#FF4D58]',
+    borderClass: 'border-[#E50914]/45',
+    bgClass: 'bg-[#E50914]/12',
+    pdfBg: '#FEE2E2',
+    pdfText: '#B91C1C',
+  },
+  {
+    id: 'entertainment',
+    label: 'الأفكار الترفيهية',
+    textClass: 'text-amber-300',
+    borderClass: 'border-amber-500/40',
+    bgClass: 'bg-amber-500/12',
+    pdfBg: '#FEF3C7',
+    pdfText: '#92400E',
+  },
+  {
+    id: 'advertising',
+    label: 'الأفكار الإعلانية',
+    textClass: 'text-sky-300',
+    borderClass: 'border-sky-500/40',
+    bgClass: 'bg-sky-500/12',
+    pdfBg: '#E0F2FE',
+    pdfText: '#075985',
+  },
+  {
+    id: 'educational',
+    label: 'الأفكار التعليمية',
+    textClass: 'text-emerald-300',
+    borderClass: 'border-emerald-500/40',
+    bgClass: 'bg-emerald-500/12',
+    pdfBg: '#D1FAE5',
+    pdfText: '#065F46',
+  },
+] as const;
+
+export function getIdeaCategoryMeta(category: string): IdeaCategoryMeta {
+  const byId = IDEA_CATEGORIES.find((c) => c.id === category || c.label === category);
+  if (byId) return byId;
+  return {
+    id: 'marketing',
+    label: category || 'غير مصنّف',
+    textClass: 'text-zinc-300',
+    borderClass: 'border-white/[0.14]',
+    bgClass: 'bg-white/[0.05]',
+    pdfBg: '#F4F4F5',
+    pdfText: '#3F3F46',
+  };
+}
 
 /**
  * Modular, schema-ready configuration for the Ideas Department submission form.
@@ -19,25 +82,18 @@ export const IDEA_FORM_FIELDS: IdeaFormFieldConfig[] = [
   },
   {
     id: 'category',
-    label: 'القسم أو النوع',
+    label: 'نوع الفكرة',
     placeholder: 'اختر تصنيف الفكرة',
     type: 'select',
     required: true,
     minLength: 2,
     maxLength: 60,
-    options: [
-      { value: 'حملة إعلانية', label: 'حملة إعلانية' },
-      { value: 'محتوى رقمي', label: 'محتوى رقمي' },
-      { value: 'هوية بصرية', label: 'هوية بصرية' },
-      { value: 'تجربة تفاعلية', label: 'تجربة تفاعلية' },
-      { value: 'إنتاج مرئي', label: 'إنتاج مرئي' },
-      { value: 'شراكات ورعايات', label: 'شراكات ورعايات' },
-    ],
+    options: IDEA_CATEGORIES.map((c) => ({ value: c.id, label: c.label })),
     showInPdf: true,
   },
   {
     id: 'description',
-    label: 'وصف الفكرة',
+    label: 'شرح الفكرة',
     placeholder: 'اشرح الفكرة بالتفصيل، آلية التنفيذ، والجمهور المستهدف...',
     type: 'textarea',
     required: true,

@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { getIdeaCategoryMeta, IDEA_CATEGORIES } from '../config/ideaFormFields';
 import {
   approveJoinRequestSchema,
   awardPointsSchema,
   chatChannelSettingsSchema,
   chatMessageSchema,
   chatMuteSchema,
+  ideaRatingSchema,
   ideaSubmissionSchema,
+  registerSchema,
   sanitizePlainText,
+  suggestIdeaSchema,
 } from './validation';
 
 test('ideaSubmissionSchema validates required fields and rejects short content', () => {
@@ -166,4 +170,110 @@ test('chatChannelSettingsSchema and chatMuteSchema validate WhatsApp-style contr
     }).success,
     false
   );
+});
+
+test('registerSchema requires primary phone and validates optional emergency phone', () => {
+  assert.equal(
+    registerSchema.safeParse({
+      displayName: 'قصي نادر النبراوي',
+      title: 'مدير قسم الأفكار',
+      email: 'user@sagb.agency',
+      password: 'password123',
+      phoneCountryCode: '+966',
+      phoneLocal: '50 123 4567',
+      emergencyPhoneCountryCode: '',
+      emergencyPhoneLocal: '',
+    }).success,
+    true
+  );
+
+  assert.equal(
+    registerSchema.safeParse({
+      displayName: 'قصي نادر النبراوي',
+      title: 'مدير قسم الأفكار',
+      email: 'user@sagb.agency',
+      password: 'password123',
+      phoneCountryCode: '+966',
+      phoneLocal: '501234567',
+      emergencyPhoneCountryCode: '+962',
+      emergencyPhoneLocal: '791234567',
+    }).success,
+    true
+  );
+
+  assert.equal(
+    registerSchema.safeParse({
+      displayName: 'قصي نادر النبراوي',
+      title: 'مدير قسم الأفكار',
+      email: 'user@sagb.agency',
+      password: 'password123',
+      phoneCountryCode: '+966',
+      phoneLocal: '',
+    }).success,
+    false
+  );
+
+  assert.equal(
+    registerSchema.safeParse({
+      displayName: 'قصي نادر النبراوي',
+      title: 'مدير قسم الأفكار',
+      email: 'user@sagb.agency',
+      password: 'password123',
+      phoneCountryCode: '+966',
+      phoneLocal: '501234567',
+      emergencyPhoneCountryCode: '+966',
+      emergencyPhoneLocal: '12',
+    }).success,
+    false
+  );
+});
+
+test('suggestIdeaSchema enforces title, description, and exact 4 category options', () => {
+  for (const cat of ['marketing', 'entertainment', 'advertising', 'educational'] as const) {
+    assert.equal(
+      suggestIdeaSchema.safeParse({
+        title: 'حملة إطلاق جديدة',
+        description: 'شرح واضح ومفصل للفكرة الإبداعية وخطة تنفيذها على المنصات.',
+        category: cat,
+      }).success,
+      true
+    );
+  }
+
+  assert.equal(
+    suggestIdeaSchema.safeParse({
+      title: 'حملة إطلاق جديدة',
+      description: 'شرح واضح ومفصل للفكرة الإبداعية وخطة تنفيذها على المنصات.',
+      category: 'other_category',
+    }).success,
+    false
+  );
+
+  assert.equal(
+    suggestIdeaSchema.safeParse({
+      title: 'أ',
+      description: 'قصير',
+      category: 'marketing',
+    }).success,
+    false
+  );
+});
+
+test('ideaRatingSchema enforces integer scores from 1 to 10', () => {
+  assert.equal(ideaRatingSchema.safeParse({ ideaId: 'idea_1', score: 1 }).success, true);
+  assert.equal(ideaRatingSchema.safeParse({ ideaId: 'idea_1', score: 10 }).success, true);
+  assert.equal(ideaRatingSchema.safeParse({ ideaId: 'idea_1', score: 0 }).success, false);
+  assert.equal(ideaRatingSchema.safeParse({ ideaId: 'idea_1', score: 11 }).success, false);
+  assert.equal(ideaRatingSchema.safeParse({ ideaId: 'idea_1', score: 7.5 }).success, false);
+  assert.equal(ideaRatingSchema.safeParse({ ideaId: '', score: 5 }).success, false);
+});
+
+test('getIdeaCategoryMeta maps exact 4 IDs and preserves legacy labels gracefully', () => {
+  assert.equal(IDEA_CATEGORIES.length, 4);
+  assert.equal(getIdeaCategoryMeta('marketing').label, 'الأفكار التسويقية');
+  assert.equal(getIdeaCategoryMeta('entertainment').label, 'الأفكار الترفيهية');
+  assert.equal(getIdeaCategoryMeta('advertising').label, 'الأفكار الإعلانية');
+  assert.equal(getIdeaCategoryMeta('educational').label, 'الأفكار التعليمية');
+  assert.equal(getIdeaCategoryMeta('الأفكار التعليمية').id, 'educational');
+  assert.equal(getIdeaCategoryMeta('فئة قديمة').label, 'فئة قديمة');
 });

@@ -85,7 +85,21 @@
 @media print {
   @page {
     size: A4 portrait;
-    margin: 14mm 12mm;
+    margin: 14mm 12mm 18mm 12mm;
+
+    @bottom-center {
+      content: "صفحة " counter(page) " من " counter(pages);
+      font-family: "Cairo", ui-sans-serif, sans-serif;
+      font-size: 10px;
+      color: #52525b;
+    }
+
+    @bottom-right {
+      content: "وكالة ساجب (SAGB) — تقرير داخلي";
+      font-family: "Cairo", ui-sans-serif, sans-serif;
+      font-size: 9px;
+      color: #71717a;
+    }
   }
 
   html,
@@ -128,6 +142,8 @@
   .print-header-bar {
     background: #070709 !important;
     color: #ffffff !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   .print-accent-stripe {
@@ -135,14 +151,12 @@
   }
 
   .print-page-footer {
-    position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
+    position: static !important;
     border-top: 1px solid #e4e4e7;
-    padding-top: 6px;
+    padding-top: 8px;
     font-size: 11px;
     color: #52525b !important;
     background: #ffffff !important;
+    break-inside: avoid;
   }
 }

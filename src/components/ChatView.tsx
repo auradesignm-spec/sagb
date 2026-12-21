@@ -5,15 +5,19 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   writeBatch,
+  type DocumentData,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import {
   Building2,
@@ -57,7 +61,18 @@ import {
   type SeenReader,
 } from '../lib/chat';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { createEphemeralTypingBus } from '../lib/ephemeralPresence';
+import { usePageVisible } from '../hooks/useQuotaGuards';
 import { dispatchNotificationEvent } from '../lib/notifications';
+import { getCached, invalidateCache, setCached } from '../lib/queryCache';
+import {
+  registerListener,
+  trackCacheHit,
+  trackDelete,
+  trackRead,
+  trackSkippedNoOp,
+  trackWrite,
+} from '../lib/quotaTelemetry';
 import { formatArabicDateTime, generateSafeId, roleLabelArabic } from '../lib/rbac';
 import { isSafeStickerUrl } from '../lib/stickers';
 import {
@@ -155,6 +170,38 @@ function renderMessageText(text: string): React.ReactNode {
 }
 
 const VOICE_BARS = [35, 65, 45, 85, 55, 95, 40, 75, 60, 90, 50, 70, 35, 80, 55, 65, 45, 75];
+const CHAT_INITIAL_WINDOW = 30;
+const CHAT_HISTORY_PAGE_SIZE = 25;
+const STICKER_CACHE_KEY = 'custom_stickers';
+const STICKER_CACHE_TTL_MS = 30 * 60 * 1000;
+
+function mapChatMessageDoc(d: QueryDocumentSnapshot<DocumentData>, fallbackChannel: ChatChannelId): ChatMessage {
+  const data = d.data();
+  return {
+    id: String(data.id || d.id),
+    channelId: (data.channelId as ChatChannelId) || fallbackChannel,
+    authorId: String(data.authorId || ''),
+    authorName: String(data.authorName || 'عضو ساجب'),
+    authorRole: (data.authorRole as ChatMessage['authorRole']) || 'member',
+    authorPhotoURL:
+      typeof data.authorPhotoURL === 'string' && data.authorPhotoURL ? data.authorPhotoURL : undefined,
+    type: (data.type as ChatMessageType) || 'text',
+    text: String(data.text || ''),
+    mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
+    mediaName: typeof data.mediaName === 'string' ? data.mediaName : undefined,
+    voiceDurationSec: typeof data.voiceDurationSec === 'number' ? data.voiceDurationSec : undefined,
+    stickerUrl: typeof data.stickerUrl === 'string' ? data.stickerUrl : undefined,
+    stickerLabel: typeof data.stickerLabel === 'string' ? data.stickerLabel : undefined,
+    stickerPackId: (data.stickerPackId as StickerPackId | undefined) || undefined,
+    replyTo: data.replyTo && typeof data.replyTo === 'object' ? (data.replyTo as ChatReplyRef) : null,
+    mentions: Array.isArray(data.mentions) ? (data.mentions as string[]) : [],
+    pinned: Boolean(data.pinned),
+    deleted: Boolean(data.deleted),
+    readBy: Array.isArray(data.readBy) ? (data.readBy as string[]) : [],
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
 
 const MediaBubble: React.FC<{ url: string; name?: string }> = ({ url, name }) => {
   const [imgFailed, setImgFailed] = useState(false);
@@ -239,16 +286,9 @@ const MiniSeenAvatar: React.FC<{ reader: SeenReader }> = ({ reader }) => {
 };
 
 export const ChatView: React.FC = () => {
-  const { currentUser, members: contextMembers, showToast } = usePortal();
-  const [liveMembers, setLiveMembers] = useState<MemberProfile[]>([]);
+  const { currentUser, members, showToast } = usePortal();
+  const pageVisible = usePageVisible();
   const [seenModalMsgId, setSeenModalMsgId] = useState<string | null>(null);
-
-  const members = useMemo<MemberProfile[]>(() => {
-    const byUid = new Map<string, MemberProfile>();
-    for (const m of contextMembers) byUid.set(m.uid, m);
-    for (const m of liveMembers) byUid.set(m.uid, m);
-    return Array.from(byUid.values());
-  }, [contextMembers, liveMembers]);
 
   const [channelsMap, setChannelsMap] = useState<Record<ChatChannelId, ChatChannel>>(() => {
     const map = {} as Record<ChatChannelId, ChatChannel>;
@@ -260,6 +300,9 @@ export const ChatView: React.FC = () => {
   const [controlsOpen, setControlsOpen] = useState(false);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [olderMessages, setOlderMessages] = useState<ChatMessage[]>([]);
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [messagesLoading, setMessagesLoading] = useState(true);
   const [pendingMessages, setPendingMessages] = useState<ChatMessage[]>([]);
   const [mutes, setMutes] = useState<ChatMute[]>([]);
@@ -289,15 +332,23 @@ export const ChatView: React.FC = () => {
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const recentSentRef = useRef<number[]>([]);
-  const lastTypingWriteRef = useRef<number>(0);
   const markedReadRef = useRef<Set<string>>(new Set());
+  const readReceiptTimerRef = useRef<number | null>(null);
+  const oldestDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const typingBusRef = useRef<ReturnType<typeof createEphemeralTypingBus> | null>(null);
   const voiceTimerRef = useRef<number | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const bootstrappedRef = useRef(false);
+  const bootstrappedChannelsRef = useRef<Set<ChatChannelId>>(new Set());
 
   const activeChannel = channelsMap[activeChannelId] || DEFAULT_CHAT_CHANNELS[0];
   const isModerator = isChannelModerator(currentUser, activeChannelId);
   const isAdmin = currentUser?.role === 'admin';
+
+  const userId = currentUser?.uid || '';
+  const userRole = currentUser?.role || 'member';
+  const userApproval = currentUser?.approvalStatus || 'pending';
+  const isApproved = userApproval === 'approved' || userRole === 'admin';
+  const canAccessActive = Boolean(currentUser && canUserAccessChannel(currentUser, activeChannelId));
 
   // Ensure active channel stays valid if permissions change
   useEffect(() => {
@@ -306,212 +357,147 @@ export const ChatView: React.FC = () => {
     }
   }, [activeChannelId, currentUser]);
 
-  // Live listener on members so newly approved members' photos appear immediately in seen receipts
+  // Scoped listener on ACTIVE channel metadata doc only (never lists restricted department channels)
   useEffect(() => {
-    if (!currentUser) return;
+    if (!userId || !isApproved || !canAccessActive || !pageVisible) return;
+    const stopTrack = registerListener(`chat_channel:${activeChannelId}`, 'chat');
     const unsub = onSnapshot(
-      query(collection(db, 'members'), limit(100)),
+      doc(db, 'chat_channels', activeChannelId),
       (snap) => {
-        const list: MemberProfile[] = snap.docs
-          .map((d) => {
-            const data = d.data();
-            const deptIds = Array.isArray(data.departmentIds) ? data.departmentIds : [];
-            return {
-              uid: String(data.uid || d.id),
-              displayName: String(data.displayName || 'عضو ساجب'),
-              title: String(data.title || 'عضو الفريق'),
-              photoURL:
-                typeof data.photoURL === 'string' && data.photoURL ? data.photoURL : undefined,
-              role: (data.role as MemberProfile['role']) || 'member',
-              approvalStatus: (data.approvalStatus as MemberProfile['approvalStatus']) || 'pending',
-              onboardingCompleted:
-                typeof data.onboardingCompleted === 'boolean'
-                  ? data.onboardingCompleted
-                  : data.role === 'admin' || data.approvalStatus === 'approved',
-              onboardingStatus:
-                (data.onboardingStatus as MemberProfile['onboardingStatus']) ||
-                (data.role === 'admin' || data.approvalStatus === 'approved'
-                  ? 'approved'
-                  : 'incomplete'),
-              points: typeof data.points === 'number' ? data.points : 0,
-              departmentIds: deptIds,
-              headDepartmentIds: Array.isArray(data.headDepartmentIds) ? data.headDepartmentIds : [],
-              writeDepartmentIds: Array.isArray(data.writeDepartmentIds)
-                ? data.writeDepartmentIds
-                : deptIds,
-              achievements: [],
-              createdAt: tsToIso(data.createdAt),
-              updatedAt: tsToIso(data.updatedAt),
-            };
-          })
-          .filter((m) => m.approvalStatus === 'approved' || currentUser.role === 'admin');
-        setLiveMembers(list);
-      },
-      () => {
-        // Silently keep contextMembers fallback
-      }
-    );
-    return unsub;
-  }, [currentUser]);
-
-  // Listen to chat_channels metadata & bootstrap missing docs if Admin
-  useEffect(() => {
-    if (!currentUser) return;
-    const unsub = onSnapshot(
-      query(collection(db, 'chat_channels'), limit(10)),
-      (snap) => {
-        const next: Record<ChatChannelId, ChatChannel> = {} as Record<ChatChannelId, ChatChannel>;
-        for (const c of DEFAULT_CHAT_CHANNELS) next[c.id] = c;
-
-        const existingIds = new Set<string>();
-        for (const d of snap.docs) {
-          const data = d.data();
-          const id = data.id as ChatChannelId;
-          if (!next[id]) continue;
-          existingIds.add(id);
-          next[id] = {
-            ...next[id],
-            name: String(data.name || next[id].name),
-            description: String(data.description || next[id].description),
+        trackRead(1, `chat_channels/${activeChannelId}`);
+        const base =
+          DEFAULT_CHAT_CHANNELS.find((c) => c.id === activeChannelId) || DEFAULT_CHAT_CHANNELS[0];
+        if (!snap.exists()) {
+          if (userRole === 'admin' && !bootstrappedChannelsRef.current.has(activeChannelId)) {
+            bootstrappedChannelsRef.current.add(activeChannelId);
+            setDoc(doc(db, 'chat_channels', base.id), {
+              id: base.id,
+              name: base.name,
+              description: base.description,
+              departmentSlug: base.departmentSlug,
+              sendPermission: base.sendPermission,
+              allowMedia: base.allowMedia,
+              allowLinks: base.allowLinks,
+              allowVoiceNotes: base.allowVoiceNotes,
+              allowStickers: base.allowStickers,
+              stickerUploadPermission: base.stickerUploadPermission,
+              locked: base.locked,
+              updatedAt: serverTimestamp(),
+              updatedBy: userId,
+            })
+              .then(() => trackWrite(1))
+              .catch(() => {
+                bootstrappedChannelsRef.current.delete(activeChannelId);
+              });
+          }
+          return;
+        }
+        const data = snap.data();
+        setChannelsMap((prev) => ({
+          ...prev,
+          [activeChannelId]: {
+            ...base,
+            name: String(data.name || base.name),
+            description: String(data.description || base.description),
             sendPermission: (data.sendPermission as ChatSendPermission) || 'all',
             allowMedia: Boolean(data.allowMedia),
             allowLinks: Boolean(data.allowLinks),
             allowVoiceNotes: Boolean(data.allowVoiceNotes),
-            allowStickers:
-              typeof data.allowStickers === 'boolean' ? data.allowStickers : true,
+            allowStickers: typeof data.allowStickers === 'boolean' ? data.allowStickers : true,
             stickerUploadPermission:
               (data.stickerUploadPermission as StickerUploadPermission) ||
-              next[id].stickerUploadPermission,
+              base.stickerUploadPermission,
             locked: Boolean(data.locked),
             updatedAt: tsToIso(data.updatedAt),
             updatedBy: String(data.updatedBy || 'system'),
-          };
-        }
-        setChannelsMap(next);
-
-        if (currentUser.role === 'admin' && !bootstrappedRef.current) {
-          const missing = DEFAULT_CHAT_CHANNELS.filter((c) => !existingIds.has(c.id));
-          if (missing.length > 0) {
-            bootstrappedRef.current = true;
-            const batch = writeBatch(db);
-            for (const c of missing) {
-              batch.set(doc(db, 'chat_channels', c.id), {
-                id: c.id,
-                name: c.name,
-                description: c.description,
-                departmentSlug: c.departmentSlug,
-                sendPermission: c.sendPermission,
-                allowMedia: c.allowMedia,
-                allowLinks: c.allowLinks,
-                allowVoiceNotes: c.allowVoiceNotes,
-                allowStickers: c.allowStickers,
-                stickerUploadPermission: c.stickerUploadPermission,
-                locked: c.locked,
-                updatedAt: serverTimestamp(),
-                updatedBy: currentUser.uid,
-              });
-            }
-            batch.commit().catch(() => {
-              bootstrappedRef.current = false;
-            });
-          } else {
-            bootstrappedRef.current = true;
-          }
-        }
+          },
+        }));
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'chat_channels');
+        handleFirestoreError(err, OperationType.GET, `chat_channels/${activeChannelId}`);
       }
     );
-    return unsub;
-  }, [currentUser]);
+    return () => {
+      unsub();
+      stopTrack();
+    };
+  }, [activeChannelId, canAccessActive, isApproved, pageVisible, userId, userRole]);
 
-  // Listen to custom uploaded stickers across the agency
-  useEffect(() => {
-    if (!currentUser) return;
-    const unsub = onSnapshot(
-      query(collection(db, 'custom_stickers'), orderBy('createdAt', 'desc'), limit(60)),
-      (snap) => {
-        const list: CustomSticker[] = snap.docs
-          .map((d) => {
-            const data = d.data();
-            return {
-              id: String(data.id || d.id),
-              packId: (data.packId as StickerPackId) || 'sagb-brand',
-              label: String(data.label || 'ملصق مخصص'),
-              url: String(data.url || ''),
-              mimeType: (data.mimeType as 'image/png' | 'image/webp') || 'image/png',
-              width: typeof data.width === 'number' ? data.width : 256,
-              height: typeof data.height === 'number' ? data.height : 256,
-              sizeBytes: typeof data.sizeBytes === 'number' ? data.sizeBytes : 0,
-              uploadedBy: String(data.uploadedBy || ''),
-              uploadedByName: String(data.uploadedByName || 'عضو'),
-              createdAt: tsToIso(data.createdAt),
-            };
-          })
-          .filter((s) => isSafeStickerUrl(s.url));
-        setCustomStickers(list);
-      },
-      () => {
-        setCustomStickers([]);
+  // TTL-cached one-time fetch for custom stickers (eliminates live pack-catalog re-downloads)
+  const loadCustomStickers = useCallback(async (force = false) => {
+    if (!userId || !isApproved) return;
+    if (!force) {
+      const cached = getCached<CustomSticker[]>(STICKER_CACHE_KEY, { persist: true });
+      if (cached) {
+        trackCacheHit(1);
+        setCustomStickers(cached);
+        return;
       }
-    );
-    return unsub;
-  }, [currentUser]);
+    }
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'custom_stickers'), orderBy('createdAt', 'desc'), limit(50))
+      );
+      trackRead(snap.size || 1, 'custom_stickers');
+      const list: CustomSticker[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: String(data.id || d.id),
+            packId: (data.packId as StickerPackId) || 'sagb-brand',
+            label: String(data.label || 'ملصق مخصص'),
+            url: String(data.url || ''),
+            mimeType: (data.mimeType as 'image/png' | 'image/webp') || 'image/png',
+            width: typeof data.width === 'number' ? data.width : 256,
+            height: typeof data.height === 'number' ? data.height : 256,
+            sizeBytes: typeof data.sizeBytes === 'number' ? data.sizeBytes : 0,
+            uploadedBy: String(data.uploadedBy || ''),
+            uploadedByName: String(data.uploadedByName || 'عضو'),
+            createdAt: tsToIso(data.createdAt),
+          };
+        })
+        .filter((s) => isSafeStickerUrl(s.url));
+      setCustomStickers(list);
+      setCached(STICKER_CACHE_KEY, list, STICKER_CACHE_TTL_MS, { persist: true });
+    } catch {
+      setCustomStickers([]);
+    }
+  }, [isApproved, userId]);
 
-  // Listen to messages in active channel
   useEffect(() => {
-    if (!currentUser || !canUserAccessChannel(currentUser, activeChannelId)) return;
+    void loadCustomStickers(false);
+  }, [loadCustomStickers]);
+
+  // Listen to latest 30 messages in active channel (pauses when tab hidden)
+  useEffect(() => {
+    if (!userId || !canAccessActive || !pageVisible) return;
     setMessagesLoading(true);
     setPendingMessages([]);
+    setOlderMessages([]);
+    setHasMoreHistory(false);
+    oldestDocRef.current = null;
     setReplyTo(null);
     setMediaOpen(false);
     setStickerOpen(false);
     markedReadRef.current = new Set();
 
+    const stopTrack = registerListener(`chat_messages:${activeChannelId}`, 'chat');
     const msgQuery = query(
       collection(db, 'chat_channels', activeChannelId, 'messages'),
       orderBy('createdAt', 'desc'),
-      limit(80)
+      limit(CHAT_INITIAL_WINDOW)
     );
 
     const unsub = onSnapshot(
       msgQuery,
       (snap) => {
+        trackRead(snap.docChanges().length || snap.size, `messages/${activeChannelId}`);
+        if (snap.docs.length > 0 && !oldestDocRef.current) {
+          oldestDocRef.current = snap.docs[snap.docs.length - 1];
+          setHasMoreHistory(snap.docs.length >= CHAT_INITIAL_WINDOW);
+        }
         const list: ChatMessage[] = snap.docs
-          .map((d) => {
-            const data = d.data();
-            return {
-              id: String(data.id || d.id),
-              channelId: (data.channelId as ChatChannelId) || activeChannelId,
-              authorId: String(data.authorId || ''),
-              authorName: String(data.authorName || 'عضو ساجب'),
-              authorRole: (data.authorRole as ChatMessage['authorRole']) || 'member',
-              authorPhotoURL:
-                typeof data.authorPhotoURL === 'string' && data.authorPhotoURL
-                  ? data.authorPhotoURL
-                  : undefined,
-              type: (data.type as ChatMessageType) || 'text',
-              text: String(data.text || ''),
-              mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
-              mediaName: typeof data.mediaName === 'string' ? data.mediaName : undefined,
-              voiceDurationSec:
-                typeof data.voiceDurationSec === 'number' ? data.voiceDurationSec : undefined,
-              stickerUrl: typeof data.stickerUrl === 'string' ? data.stickerUrl : undefined,
-              stickerLabel: typeof data.stickerLabel === 'string' ? data.stickerLabel : undefined,
-              stickerPackId: (data.stickerPackId as StickerPackId | undefined) || undefined,
-              replyTo:
-                data.replyTo && typeof data.replyTo === 'object'
-                  ? (data.replyTo as ChatReplyRef)
-                  : null,
-              mentions: Array.isArray(data.mentions) ? (data.mentions as string[]) : [],
-              pinned: Boolean(data.pinned),
-              deleted: Boolean(data.deleted),
-              readBy: Array.isArray(data.readBy) ? (data.readBy as string[]) : [],
-              createdAt: tsToIso(data.createdAt),
-              updatedAt: tsToIso(data.updatedAt),
-            };
-          })
+          .map((d) => mapChatMessageDoc(d, activeChannelId))
           .reverse();
 
         setMessages(list);
@@ -525,17 +511,53 @@ export const ChatView: React.FC = () => {
       }
     );
 
-    return unsub;
-  }, [activeChannelId, currentUser]);
+    return () => {
+      unsub();
+      stopTrack();
+    };
+  }, [activeChannelId, canAccessActive, pageVisible, userId]);
 
-  // Listen to mute status (full list for moderators, own doc only for members)
+  // Cursor-paginated "load older messages" (one-time fetch, never widens live listener)
+  const handleLoadOlderMessages = useCallback(async () => {
+    if (!oldestDocRef.current || loadingOlder || !hasMoreHistory) return;
+    setLoadingOlder(true);
+    try {
+      const olderQuery = query(
+        collection(db, 'chat_channels', activeChannelId, 'messages'),
+        orderBy('createdAt', 'desc'),
+        startAfter(oldestDocRef.current),
+        limit(CHAT_HISTORY_PAGE_SIZE)
+      );
+      const snap = await getDocs(olderQuery);
+      trackRead(snap.size || 1, `messages_history/${activeChannelId}`);
+      if (snap.empty) {
+        setHasMoreHistory(false);
+        return;
+      }
+      oldestDocRef.current = snap.docs[snap.docs.length - 1];
+      setHasMoreHistory(snap.docs.length >= CHAT_HISTORY_PAGE_SIZE);
+      const fetched = snap.docs.map((d) => mapChatMessageDoc(d, activeChannelId)).reverse();
+      setOlderMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        return [...fetched.filter((m) => !seen.has(m.id)), ...prev];
+      });
+    } catch {
+      showToast('تعذّر تحميل الرسائل الأقدم.', 'error');
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [activeChannelId, hasMoreHistory, loadingOlder, showToast]);
+
+  // Listen to mute status (scoped to own doc for members; moderator list only when drawer open or channel moderator)
   useEffect(() => {
-    if (!currentUser || !canUserAccessChannel(currentUser, activeChannelId)) return;
+    if (!userId || !canAccessActive || !pageVisible) return;
 
-    if (isModerator) {
+    if (isModerator && controlsOpen) {
+      const stopTrack = registerListener(`chat_mutes:${activeChannelId}`, 'chat');
       const unsub = onSnapshot(
-        query(collection(db, 'chat_channels', activeChannelId, 'mutes'), limit(50)),
+        query(collection(db, 'chat_channels', activeChannelId, 'mutes'), limit(30)),
         (snap) => {
+          trackRead(snap.docChanges().length || snap.size, `mutes/${activeChannelId}`);
           const list: ChatMute[] = snap.docs.map((d) => {
             const data = d.data();
             return {
@@ -549,26 +571,32 @@ export const ChatView: React.FC = () => {
             };
           });
           setMutes(list);
-          setMyMute(list.find((m) => m.uid === currentUser.uid) || null);
+          setMyMute(list.find((m) => m.uid === userId) || null);
         },
         () => {
           setMutes([]);
         }
       );
-      return unsub;
+      return () => {
+        unsub();
+        stopTrack();
+      };
     }
 
+    // Regular members (and moderators with drawer closed) only watch their own mute doc (1 read!)
+    const stopTrack = registerListener(`chat_my_mute:${activeChannelId}`, 'chat');
     const unsub = onSnapshot(
-      doc(db, 'chat_channels', activeChannelId, 'mutes', currentUser.uid),
+      doc(db, 'chat_channels', activeChannelId, 'mutes', userId),
       (snap) => {
+        trackRead(1, `my_mute/${activeChannelId}`);
         if (!snap.exists()) {
           setMyMute(null);
           return;
         }
         const data = snap.data();
         setMyMute({
-          uid: String(data.uid || currentUser.uid),
-          targetName: String(data.targetName || currentUser.displayName),
+          uid: String(data.uid || userId),
+          targetName: String(data.targetName || 'عضو'),
           reason: String(data.reason || ''),
           mutedBy: String(data.mutedBy || ''),
           permanent: Boolean(data.permanent),
@@ -580,60 +608,49 @@ export const ChatView: React.FC = () => {
         setMyMute(null);
       }
     );
-    return unsub;
-  }, [activeChannelId, currentUser, isModerator]);
-
-  // Listen to typing indicators (filtered to recent < 6s)
-  useEffect(() => {
-    if (!currentUser || !canUserAccessChannel(currentUser, activeChannelId)) return;
-
-    const unsub = onSnapshot(
-      query(collection(db, 'chat_channels', activeChannelId, 'typing'), limit(20)),
-      (snap) => {
-        const list: ChatTypingUser[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            uid: String(data.uid || d.id),
-            displayName: String(data.displayName || 'عضو'),
-            updatedAt: tsToIso(data.updatedAt),
-          };
-        });
-        setTypingUsers(list);
-      },
-      () => {
-        setTypingUsers([]);
-      }
-    );
-
     return () => {
       unsub();
-      deleteDoc(doc(db, 'chat_channels', activeChannelId, 'typing', currentUser.uid)).catch(() => {
-        // Ignore cleanup errors on channel switch
-      });
+      stopTrack();
     };
-  }, [activeChannelId, currentUser]);
+  }, [activeChannelId, canAccessActive, controlsOpen, isModerator, pageVisible, userId]);
 
-  // Tick to expire old typing indicators cleanly
-  const [clockNow, setClockNow] = useState(() => Date.now());
+  // Zero-DB ephemeral typing indicators via BroadcastChannel (0 Firestore reads/writes)
   useEffect(() => {
-    const id = window.setInterval(() => setClockNow(Date.now()), 2500);
-    return () => window.clearInterval(id);
-  }, []);
+    if (!userId || !canAccessActive) return;
+    const bus = createEphemeralTypingBus(activeChannelId, (list) => {
+      setTypingUsers(list.filter((t) => t.uid !== userId));
+    });
+    typingBusRef.current = bus;
+    return () => {
+      bus.sendStop(userId);
+      bus.dispose();
+      typingBusRef.current = null;
+      setTypingUsers([]);
+    };
+  }, [activeChannelId, canAccessActive, userId]);
 
-  const activeTyping = useMemo(
+  // Only run mute-expiry clock tick when a temporary mute is actually active
+  const [clockNow, setClockNow] = useState(() => Date.now());
+  const hasTimedMute = useMemo(
     () =>
-      typingUsers.filter(
-        (t) =>
-          t.uid !== currentUser?.uid &&
-          clockNow - new Date(t.updatedAt).getTime() < 6500
-      ),
-    [clockNow, currentUser?.uid, typingUsers]
+      Boolean(myMute && !myMute.permanent && myMute.mutedUntil) ||
+      mutes.some((m) => !m.permanent && m.mutedUntil),
+    [mutes, myMute]
   );
+  useEffect(() => {
+    if (!hasTimedMute || !pageVisible) return;
+    const id = window.setInterval(() => setClockNow(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, [hasTimedMute, pageVisible]);
+
+  const activeTyping = typingUsers;
 
   const displayedMessages = useMemo(() => {
-    const serverIds = new Set(messages.map((m) => m.id));
-    return [...messages, ...pendingMessages.filter((p) => !serverIds.has(p.id))];
-  }, [messages, pendingMessages]);
+    const liveIds = new Set(messages.map((m) => m.id));
+    const uniqueOlder = olderMessages.filter((m) => !liveIds.has(m.id));
+    const allIds = new Set([...uniqueOlder.map((m) => m.id), ...messages.map((m) => m.id)]);
+    return [...uniqueOlder, ...messages, ...pendingMessages.filter((p) => !allIds.has(p.id))];
+  }, [messages, olderMessages, pendingMessages]);
 
   const pinnedMessages = useMemo(
     () => messages.filter((m) => m.pinned && !m.deleted),
@@ -645,48 +662,67 @@ export const ChatView: React.FC = () => {
       computeSeenReceipts({
         messages: displayedMessages,
         members,
-        currentUserId: currentUser?.uid,
+        currentUserId: userId || undefined,
       }),
-    [currentUser?.uid, displayedMessages, members]
+    [displayedMessages, members, userId]
   );
 
   const activeSeenReaders = seenModalMsgId
     ? seenReceipts.readersByMessage[seenModalMsgId] || []
     : [];
 
-  // Auto-scroll only the messages container to latest message
+  // Auto-scroll only on new live message or channel switch (not when prepending history)
+  const lastLiveMsgId = messages[messages.length - 1]?.id || pendingMessages[pendingMessages.length - 1]?.id;
   useEffect(() => {
     const el = messagesScrollRef.current;
-    if (el) {
+    if (el && !loadingOlder) {
       el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     }
-  }, [displayedMessages.length, activeChannelId]);
+  }, [lastLiveMsgId, activeChannelId, loadingOlder]);
 
-  // Mark visible unread messages from others as read (throttled via ref Set, capped at 50 per Firestore rules)
+  // Batched, debounced read-receipt updates (single writeBatch, max 5 unread, visible tab only)
   useEffect(() => {
-    if (!currentUser) return;
+    if (!userId || !pageVisible) return;
     const unread = messages
       .filter(
         (m) =>
           !m.deleted &&
-          m.authorId !== currentUser.uid &&
+          m.authorId !== userId &&
           m.readBy.length < 50 &&
-          !m.readBy.includes(currentUser.uid) &&
+          !m.readBy.includes(userId) &&
           !markedReadRef.current.has(m.id)
       )
-      .slice(-8);
+      .slice(-5);
 
     if (unread.length === 0) return;
-    for (const m of unread) {
-      markedReadRef.current.add(m.id);
-      updateDoc(doc(db, 'chat_channels', activeChannelId, 'messages', m.id), {
-        readBy: arrayUnion(currentUser.uid),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {
-        markedReadRef.current.delete(m.id);
-      });
-    }
-  }, [activeChannelId, currentUser, messages]);
+    if (readReceiptTimerRef.current) window.clearTimeout(readReceiptTimerRef.current);
+
+    readReceiptTimerRef.current = window.setTimeout(() => {
+      const toMark = unread.filter((m) => !markedReadRef.current.has(m.id));
+      if (toMark.length === 0) return;
+      const batch = writeBatch(db);
+      for (const m of toMark) {
+        markedReadRef.current.add(m.id);
+        batch.update(doc(db, 'chat_channels', activeChannelId, 'messages', m.id), {
+          readBy: arrayUnion(userId),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      batch
+        .commit()
+        .then(() => trackWrite(toMark.length))
+        .catch(() => {
+          for (const m of toMark) markedReadRef.current.delete(m.id);
+        });
+    }, 1200);
+
+    return () => {
+      if (readReceiptTimerRef.current) {
+        window.clearTimeout(readReceiptTimerRef.current);
+        readReceiptTimerRef.current = null;
+      }
+    };
+  }, [activeChannelId, messages, pageVisible, userId]);
 
   const eligibleMembers = useMemo<MemberProfile[]>(
     () => members.filter((m) => m.approvalStatus === 'approved' && canUserAccessChannel(m, activeChannelId)),
@@ -736,24 +772,13 @@ export const ChatView: React.FC = () => {
 
   const emitTypingPing = useCallback(() => {
     if (!currentUser || !sendStatus.allowed) return;
-    const now = Date.now();
-    if (now - lastTypingWriteRef.current < 2200) return;
-    lastTypingWriteRef.current = now;
-    setDoc(doc(db, 'chat_channels', activeChannelId, 'typing', currentUser.uid), {
-      uid: currentUser.uid,
-      displayName: currentUser.displayName,
-      updatedAt: serverTimestamp(),
-    }).catch(() => {
-      // Non-critical presence update
-    });
-  }, [activeChannelId, currentUser, sendStatus.allowed]);
+    typingBusRef.current?.sendTyping(currentUser.uid, currentUser.displayName);
+  }, [currentUser, sendStatus.allowed]);
 
   const clearTypingPing = useCallback(() => {
     if (!currentUser) return;
-    deleteDoc(doc(db, 'chat_channels', activeChannelId, 'typing', currentUser.uid)).catch(() => {
-      // Non-critical presence cleanup
-    });
-  }, [activeChannelId, currentUser]);
+    typingBusRef.current?.sendStop(currentUser.uid);
+  }, [currentUser]);
 
   const handleDraftChange = (value: string) => {
     setDraft(value);
@@ -1000,6 +1025,7 @@ export const ChatView: React.FC = () => {
 
     try {
       await setDoc(doc(db, 'chat_channels', activeChannelId, 'messages', msgId), payload);
+      trackWrite(1);
       void dispatchChatNotifications(cleanText, opts.type);
     } catch (err) {
       // Rollback optimistic message
@@ -1066,6 +1092,7 @@ export const ChatView: React.FC = () => {
         pinned: !msg.pinned,
         updatedAt: serverTimestamp(),
       });
+      trackWrite(1);
       showToast(!msg.pinned ? 'تم تثبيت الرسالة' : 'تم إلغاء تثبيت الرسالة', 'info');
     } catch {
       showToast('تعذّر تحديث حالة التثبيت', 'error');
@@ -1073,7 +1100,10 @@ export const ChatView: React.FC = () => {
   };
 
   const handleDeleteMessage = async (msg: ChatMessage) => {
-    if (!currentUser) return;
+    if (!currentUser || msg.deleted) {
+      trackSkippedNoOp();
+      return;
+    }
     if (msg.authorId !== currentUser.uid && !isModerator) return;
     try {
       const updatePayload: Record<string, unknown> = {
@@ -1085,6 +1115,7 @@ export const ChatView: React.FC = () => {
         updatePayload.pinned = false;
       }
       await updateDoc(doc(db, 'chat_channels', activeChannelId, 'messages', msg.id), updatePayload);
+      trackWrite(1);
       showToast('تم حذف الرسالة', 'info');
     } catch {
       showToast('تعذّر حذف الرسالة', 'error');
@@ -1093,6 +1124,19 @@ export const ChatView: React.FC = () => {
 
   const updateChannelSettings = async (patch: Partial<ChatChannel>) => {
     if (!currentUser || !isModerator) return;
+
+    // No-op diff guard: only write fields that actually changed
+    const diffFields: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(patch)) {
+      if ((activeChannel as unknown as Record<string, unknown>)[k] !== v) {
+        diffFields[k] = v;
+      }
+    }
+    if (Object.keys(diffFields).length === 0) {
+      trackSkippedNoOp();
+      return;
+    }
+
     const nextState: ChatChannel = {
       ...activeChannel,
       ...patch,
@@ -1114,21 +1158,12 @@ export const ChatView: React.FC = () => {
     setChannelsMap((prev) => ({ ...prev, [activeChannelId]: nextState }));
 
     try {
-      await setDoc(doc(db, 'chat_channels', activeChannelId), {
-        id: activeChannelId,
-        name: activeChannel.name,
-        description: activeChannel.description,
-        departmentSlug: activeChannel.departmentSlug,
-        sendPermission: nextState.sendPermission,
-        allowMedia: nextState.allowMedia,
-        allowLinks: nextState.allowLinks,
-        allowVoiceNotes: nextState.allowVoiceNotes,
-        allowStickers: nextState.allowStickers,
-        stickerUploadPermission: nextState.stickerUploadPermission,
-        locked: nextState.locked,
+      await updateDoc(doc(db, 'chat_channels', activeChannelId), {
+        ...diffFields,
         updatedAt: serverTimestamp(),
         updatedBy: currentUser.uid,
       });
+      trackWrite(1);
       showToast('تم تحديث إعدادات القناة بنجاح.');
     } catch {
       setChannelsMap((prev) => ({ ...prev, [activeChannelId]: activeChannel }));
@@ -1174,6 +1209,7 @@ export const ChatView: React.FC = () => {
         mutedUntil: mutedUntilTs,
         createdAt: serverTimestamp(),
       });
+      trackWrite(1);
       setMuteTargetUid('');
       setMuteReason('');
       showToast(`تم كتم ${target.displayName} في #${activeChannel.name}`, 'info');
@@ -1186,6 +1222,7 @@ export const ChatView: React.FC = () => {
     if (!isModerator) return;
     try {
       await deleteDoc(doc(db, 'chat_channels', activeChannelId, 'mutes', uid));
+      trackDelete(1);
       showToast(`تم رفع الكتم عن ${name}`);
     } catch {
       showToast('تعذّر رفع الكتم', 'error');
@@ -1394,7 +1431,20 @@ export const ChatView: React.FC = () => {
               </p>
             </div>
           ) : (
-            displayedMessages.map((msg) => {
+            <>
+              {hasMoreHistory && (
+                <div className="flex justify-center pb-2">
+                  <button
+                    type="button"
+                    disabled={loadingOlder}
+                    onClick={() => void handleLoadOlderMessages()}
+                    className="px-4 py-1.5 rounded-lg bg-[#0F0F13] hover:bg-white/[0.06] border border-white/[0.1] text-xs font-semibold text-zinc-300 disabled:opacity-50 cursor-pointer transition-colors"
+                  >
+                    {loadingOlder ? 'جارٍ تحميل الرسائل الأقدم...' : 'تحميل الرسائل الأقدم'}
+                  </button>
+                </div>
+              )}
+              {displayedMessages.map((msg) => {
               const isMine = msg.authorId === currentUser?.uid;
               const readers = seenReceipts.readersByMessage[msg.id] || [];
               const inlineReaders = seenReceipts.inlineAvatarsByMessage[msg.id] || [];
@@ -1592,7 +1642,8 @@ export const ChatView: React.FC = () => {
                   )}
                 </div>
               );
-            })
+            })}
+            </>
           )}
           <div ref={endRef} />
         </div>
@@ -1654,6 +1705,10 @@ export const ChatView: React.FC = () => {
                 }}
                 onClose={() => setStickerOpen(false)}
                 onNotify={showToast}
+                onStickersChanged={() => {
+                  invalidateCache(STICKER_CACHE_KEY);
+                  void loadCustomStickers(true);
+                }}
               />
             )}
           </AnimatePresence>

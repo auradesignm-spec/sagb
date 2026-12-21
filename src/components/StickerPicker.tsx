@@ -17,6 +17,8 @@ import {
   validateStickerBuffer,
 } from '../lib/stickers';
 import { sanitizePlainText } from '../lib/validation';
+import { invalidateCache } from '../lib/queryCache';
+import { trackDelete, trackWrite } from '../lib/quotaTelemetry';
 import type {
   ChatChannel,
   ChatMute,
@@ -34,6 +36,7 @@ interface StickerPickerProps {
   onSelectSticker: (sticker: StickerItem) => void;
   onClose: () => void;
   onNotify: (text: string, tone?: 'success' | 'error' | 'info') => void;
+  onStickersChanged?: () => void;
 }
 
 type TabId = 'recent' | StickerPackId;
@@ -46,6 +49,7 @@ export const StickerPicker: React.FC<StickerPickerProps> = ({
   onSelectSticker,
   onClose,
   onNotify,
+  onStickersChanged,
 }) => {
   const [recentIds, setRecentIds] = useState<string[]>(() => loadRecentStickerIds());
   const [activeTab, setActiveTab] = useState<TabId>('sagb-brand');
@@ -207,6 +211,9 @@ export const StickerPicker: React.FC<StickerPickerProps> = ({
         uploadedByName: currentUser.displayName,
         createdAt: serverTimestamp(),
       });
+      trackWrite(1);
+      invalidateCache('custom_stickers');
+      onStickersChanged?.();
 
       setActiveTab(uploadPack);
       setUploadOpen(false);
@@ -225,6 +232,9 @@ export const StickerPicker: React.FC<StickerPickerProps> = ({
     if (currentUser.role !== 'admin' && sticker.uploadedBy !== currentUser.uid) return;
     try {
       await deleteDoc(doc(db, 'custom_stickers', sticker.id));
+      trackDelete(1);
+      invalidateCache('custom_stickers');
+      onStickersChanged?.();
       onNotify('تم حذف الملصق المخصص', 'info');
     } catch {
       onNotify('تعذّر حذف الملصق', 'error');

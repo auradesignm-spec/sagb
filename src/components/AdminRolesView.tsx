@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -23,6 +23,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
+import { useDebouncedValue } from '../hooks/useQuotaGuards';
 import { MAX_HEADS_PER_DEPARTMENT } from '../config/ideaFormFields';
 import { departmentLabelArabic } from '../lib/onboarding';
 import { formatMembersCount, isAdminUser, roleLabelArabic } from '../lib/rbac';
@@ -258,6 +259,8 @@ export const AdminRolesView: React.FC = () => {
 
   const [activeMember, setActiveMember] = useState<MemberProfile | null>(null);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
+  const inFlightDropRef = useRef<Set<string>>(new Set());
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -279,7 +282,7 @@ export const AdminRolesView: React.FC = () => {
   }
 
   const joinReqByUid = new Map(joinRequests.map((r) => [r.uid, r]));
-  const queryText = search.trim().toLowerCase();
+  const queryText = debouncedSearch.trim().toLowerCase();
   const filteredMembers = members.filter((m) => {
     const req = joinReqByUid.get(m.uid);
     const haystack = `${m.displayName} ${m.title} ${req?.email || ''} ${req?.phone || ''} ${departmentLabelArabic(
@@ -298,13 +301,22 @@ export const AdminRolesView: React.FC = () => {
     if (member) setActiveMember(member);
   };
 
+  const safeGrantMember = (uid: string, deptId: DepartmentSlug) => {
+    const key = `${uid}:${deptId}`;
+    if (inFlightDropRef.current.has(key)) return;
+    inFlightDropRef.current.add(key);
+    void grantMemberToDepartment(uid, deptId).finally(() => {
+      inFlightDropRef.current.delete(key);
+    });
+  };
+
   const handleDragEnd = (event: DragEndEvent) => {
     setActiveMember(null);
     const overId = event.over?.id as DepartmentSlug | undefined;
     const uid = event.active.data.current?.uid as string | undefined;
     if (!overId || !uid) return;
     if (departments.some((d) => d.id === overId)) {
-      void grantMemberToDepartment(uid, overId);
+      safeGrantMember(uid, overId);
     }
   };
 
@@ -351,7 +363,7 @@ export const AdminRolesView: React.FC = () => {
                       member={member}
                       joinReq={joinReqByUid.get(member.uid)}
                       departments={departments}
-                      onQuickAdd={(uid, deptId) => void grantMemberToDepartment(uid, deptId)}
+                      onQuickAdd={safeGrantMember}
                     />
                   ))}
                 </div>
@@ -372,7 +384,7 @@ export const AdminRolesView: React.FC = () => {
                     member={member}
                     joinReq={joinReqByUid.get(member.uid)}
                     departments={departments}
-                    onQuickAdd={(uid, deptId) => void grantMemberToDepartment(uid, deptId)}
+                    onQuickAdd={safeGrantMember}
                   />
                 ))}
                 {approvedMembers.length === 0 && (

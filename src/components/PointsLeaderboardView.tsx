@@ -22,11 +22,13 @@ export const PointsLeaderboardView: React.FC = () => {
   const [category, setCategory] = useState<string>(POINTS_CATEGORIES[0]);
   const [reason, setReason] = useState('');
   const [formError, setFormError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const leaderboard = [...members].sort((a, b) => b.points - a.points);
 
   const handleAwardSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setFormError('');
     const rawNum = Number.parseInt(amount, 10);
     const delta = mode === 'add' ? Math.abs(rawNum) : -Math.abs(rawNum);
@@ -43,10 +45,15 @@ export const PointsLeaderboardView: React.FC = () => {
       return;
     }
 
-    const ok = await awardPoints(parsed.data);
-    if (ok) {
-      setReason('');
-      setAmount('100');
+    setSubmitting(true);
+    try {
+      const ok = await awardPoints(parsed.data);
+      if (ok) {
+        setReason('');
+        setAmount('100');
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -227,9 +234,14 @@ export const PointsLeaderboardView: React.FC = () => {
 
               <button
                 type="submit"
-                className="w-full py-2.5 px-5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] text-white font-bold text-sm sagb-cta-glow transition-all cursor-pointer"
+                disabled={submitting}
+                className="w-full py-2.5 px-5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-sm sagb-cta-glow transition-all cursor-pointer"
               >
-                {mode === 'add' ? 'اعتماد ومنح النقاط' : 'اعتماد وخصم النقاط'}
+                {submitting
+                  ? 'جارٍ اعتماد الحركة...'
+                  : mode === 'add'
+                  ? 'اعتماد ومنح النقاط'
+                  : 'اعتماد وخصم النقاط'}
               </button>
             </form>
           </section>

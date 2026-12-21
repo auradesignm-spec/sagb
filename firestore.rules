@@ -150,12 +150,14 @@ service cloud.firestore {
 
     function isValidJoinRequest(data) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'title', 'note', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'phoneCountryCode', 'photoURL', 'title', 'note', 'requestedDepartmentId', 'secondaryDepartmentId', 'onboardingCompleted', 'status', 'adminNote', 'reviewedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'phoneCountryCode', 'emergencyPhone', 'emergencyPhoneCountryCode', 'photoURL', 'title', 'note', 'requestedDepartmentId', 'secondaryDepartmentId', 'onboardingCompleted', 'status', 'adminNote', 'reviewedBy', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         isStringBounded(data.displayName, 2, 80) &&
         isStringBounded(data.email, 3, 160) &&
         (!('phone' in data) || isStringBounded(data.phone, 0, 24)) &&
         (!('phoneCountryCode' in data) || isStringBounded(data.phoneCountryCode, 0, 8)) &&
+        (!('emergencyPhone' in data) || isStringBounded(data.emergencyPhone, 0, 24)) &&
+        (!('emergencyPhoneCountryCode' in data) || isStringBounded(data.emergencyPhoneCountryCode, 0, 8)) &&
         (!('photoURL' in data) || isStringBounded(data.photoURL, 0, 500)) &&
         isStringBounded(data.title, 2, 80) &&
         isStringBounded(data.note, 0, 500) &&
@@ -171,11 +173,13 @@ service cloud.firestore {
 
     function isValidPrivateInfo(data) {
       return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'phone', 'phoneCountryCode', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'phoneCountryCode', 'emergencyPhone', 'emergencyPhoneCountryCode', 'updatedAt']) &&
         isValidId(data.uid) &&
         isStringBounded(data.email, 3, 160) &&
         (!('phone' in data) || isStringBounded(data.phone, 0, 24)) &&
         (!('phoneCountryCode' in data) || isStringBounded(data.phoneCountryCode, 0, 8)) &&
+        (!('emergencyPhone' in data) || isStringBounded(data.emergencyPhone, 0, 24)) &&
+        (!('emergencyPhoneCountryCode' in data) || isStringBounded(data.emergencyPhoneCountryCode, 0, 8)) &&
         data.updatedAt is timestamp;
     }
 
@@ -202,7 +206,7 @@ service cloud.firestore {
 
     function isValidIdea(data) {
       return data.keys().hasAll(['id', 'title', 'category', 'description', 'goal', 'status', 'authorId', 'authorName', 'feedback', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'title', 'category', 'description', 'goal', 'status', 'authorId', 'authorName', 'feedback', 'reviewedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'category', 'description', 'goal', 'status', 'authorId', 'authorName', 'authorPhotoURL', 'feedback', 'reviewedBy', 'ratingSum', 'ratingCount', 'ratingAvg', 'isFeatured', 'featuredAt', 'featuredBy', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
         isStringBounded(data.title, 3, 140) &&
         isStringBounded(data.category, 2, 60) &&
@@ -211,10 +215,52 @@ service cloud.firestore {
         data.status in ['new', 'reviewing', 'approved', 'rejected'] &&
         isValidId(data.authorId) &&
         isStringBounded(data.authorName, 2, 80) &&
+        (!('authorPhotoURL' in data) || isStringBounded(data.authorPhotoURL, 0, 500)) &&
         isStringBounded(data.feedback, 0, 1200) &&
         (!('reviewedBy' in data) || isStringBounded(data.reviewedBy, 0, 128)) &&
+        (!('ratingSum' in data) || (data.ratingSum is int && data.ratingSum >= 0 && data.ratingSum <= 1000000)) &&
+        (!('ratingCount' in data) || (data.ratingCount is int && data.ratingCount >= 0 && data.ratingCount <= 100000)) &&
+        (!('ratingAvg' in data) || ((data.ratingAvg is int || data.ratingAvg is float) && data.ratingAvg >= 0 && data.ratingAvg <= 10)) &&
+        (!('isFeatured' in data) || data.isFeatured is bool) &&
+        (!('featuredAt' in data) || data.featuredAt == null || data.featuredAt is timestamp) &&
+        (!('featuredBy' in data) || data.featuredBy == null || isValidId(data.featuredBy)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidIdeaVote(data) {
+      return data.keys().hasAll(['uid', 'score', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'score', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.score is int &&
+        data.score >= 1 &&
+        data.score <= 10 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidIdeaVoteUpdate(ideaId) {
+      let votePath = /databases/$(database)/documents/ideas/$(ideaId)/votes/$(request.auth.uid);
+      let oldSum = 'ratingSum' in existing() ? existing().ratingSum : 0;
+      let oldCount = 'ratingCount' in existing() ? existing().ratingCount : 0;
+      return hasDeptAccess('ideas') &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['ratingSum', 'ratingCount', 'ratingAvg', 'updatedAt']) &&
+        existsAfter(votePath) &&
+        getAfter(votePath).data.uid == request.auth.uid &&
+        getAfter(votePath).data.updatedAt == request.time &&
+        getAfter(votePath).data.score is int &&
+        getAfter(votePath).data.score >= 1 &&
+        getAfter(votePath).data.score <= 10 &&
+        (
+          (!exists(votePath) &&
+            incoming().ratingCount == oldCount + 1 &&
+            incoming().ratingSum == oldSum + getAfter(votePath).data.score) ||
+          (exists(votePath) &&
+            incoming().ratingCount == oldCount &&
+            incoming().ratingSum == oldSum - get(votePath).data.score + getAfter(votePath).data.score)
+        ) &&
+        incoming().ratingCount > 0 &&
+        incoming().ratingAvg >= (incoming().ratingSum / incoming().ratingCount) - 0.11 &&
+        incoming().ratingAvg <= (incoming().ratingSum / incoming().ratingCount) + 0.11;
     }
 
     function isValidTask(data) {
@@ -356,14 +402,6 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
-    function isValidTyping(data) {
-      return data.keys().hasAll(['uid', 'displayName', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'updatedAt']) &&
-        isValidId(data.uid) &&
-        isStringBounded(data.displayName, 1, 80) &&
-        data.updatedAt is timestamp;
-    }
-
     // ---- Collections ----
 
     // 1. Admins marker collection
@@ -408,6 +446,10 @@ service cloud.firestore {
             incoming().points == existing().points &&
             incoming().departmentIds == existing().departmentIds &&
             incoming().headDepartmentIds == existing().headDepartmentIds &&
+            (
+              (!('writeDepartmentIds' in incoming()) && !('writeDepartmentIds' in existing())) ||
+              (incoming().writeDepartmentIds == existing().writeDepartmentIds)
+            ) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'photoURL', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt']) &&
             (
               !incoming().diff(existing()).affectedKeys().hasAny(['onboardingStatus']) ||
@@ -439,7 +481,7 @@ service cloud.firestore {
           isAdmin() || (
             isOwner(uid) &&
             incoming().status == 'pending' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'phoneCountryCode', 'title', 'note', 'requestedDepartmentId', 'secondaryDepartmentId', 'onboardingCompleted', 'status', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'phoneCountryCode', 'emergencyPhone', 'emergencyPhoneCountryCode', 'title', 'note', 'requestedDepartmentId', 'secondaryDepartmentId', 'onboardingCompleted', 'status', 'updatedAt'])
           )
         );
       allow delete: if isAdmin() && isValidId(uid);
@@ -473,13 +515,20 @@ service cloud.firestore {
 
     // 6. Ideas Department Submissions
     match /ideas/{ideaId} {
-      allow get: if isValidId(ideaId) && (isAdmin() || isDeptHead('ideas') || existing().authorId == request.auth.uid);
-      allow list: if isAdmin() || isDeptHead('ideas') || (isApprovedMember() && resource.data.authorId == request.auth.uid);
+      allow get: if isValidId(ideaId) && hasDeptAccess('ideas');
+      allow list: if hasDeptAccess('ideas');
       allow create: if isVerified() && isValidId(ideaId) && isValidIdea(incoming()) &&
         incoming().id == ideaId &&
         incoming().authorId == request.auth.uid &&
+        incoming().category in ['marketing', 'entertainment', 'advertising', 'educational'] &&
         incoming().status == 'new' &&
         incoming().feedback == '' &&
+        (!('ratingSum' in incoming()) || incoming().ratingSum == 0) &&
+        (!('ratingCount' in incoming()) || incoming().ratingCount == 0) &&
+        (!('ratingAvg' in incoming()) || incoming().ratingAvg == 0) &&
+        (!('isFeatured' in incoming()) || incoming().isFeatured == false) &&
+        (!('featuredAt' in incoming()) || incoming().featuredAt == null) &&
+        (!('featuredBy' in incoming()) || incoming().featuredBy == null) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         hasDeptAccess('ideas');
@@ -489,12 +538,34 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() || (
+          isAdmin() ||
+          (
             isDeptHead('ideas') &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'feedback', 'reviewedBy', 'updatedAt'])
-          )
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'feedback', 'reviewedBy', 'isFeatured', 'featuredAt', 'featuredBy', 'updatedAt']) &&
+            (
+              !incoming().diff(existing()).affectedKeys().hasAny(['isFeatured', 'featuredAt', 'featuredBy']) ||
+              (incoming().isFeatured == true && incoming().featuredAt == request.time && incoming().featuredBy == request.auth.uid) ||
+              (incoming().isFeatured == false && incoming().featuredAt == null && incoming().featuredBy == null)
+            )
+          ) ||
+          isValidIdeaVoteUpdate(ideaId)
         );
       allow delete: if isAdmin() && isValidId(ideaId);
+
+      // Per-user 1-10 ratings keyed by uid to prevent duplicate votes
+      match /votes/{uid} {
+        allow get: if isValidId(ideaId) && isValidId(uid) && hasDeptAccess('ideas') && (isOwner(uid) || isDeptHead('ideas'));
+        allow list: if isValidId(ideaId) && isDeptHead('ideas');
+        allow create: if isVerified() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && hasDeptAccess('ideas') &&
+          isValidIdeaVote(incoming()) &&
+          incoming().uid == uid &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && hasDeptAccess('ideas') &&
+          isValidIdeaVote(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time;
+        allow delete: if isAdmin() && isValidId(ideaId) && isValidId(uid);
+      }
     }
 
     // 7. Planning & Management Tasks
@@ -576,8 +647,8 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         (
           isAdmin() ||
-          (incoming().type == 'ON_IDEA_SUBMITTED' && hasDeptAccess('ideas')) ||
-          (incoming().type == 'ON_CHAT_MENTION' && isApprovedMember()) ||
+          (incoming().type == 'ON_IDEA_SUBMITTED' && hasDeptAccess('ideas') && incoming().recipientId != request.auth.uid && exists(/databases/$(database)/documents/members/$(incoming().recipientId))) ||
+          (incoming().type == 'ON_CHAT_MENTION' && isApprovedMember() && incoming().recipientId != request.auth.uid && exists(/databases/$(database)/documents/members/$(incoming().recipientId))) ||
           (incoming().type == 'ON_USER_ONBOARDED' && incoming().link == 'admin-roles' && exists(/databases/$(database)/documents/admins/$(incoming().recipientId)))
         );
       allow update: if isVerified() && isValidId(notifId) && isValidNotification(incoming()) &&
@@ -589,7 +660,7 @@ service cloud.firestore {
     // 12. Real-Time Internal Chat Channels (General + Department-Isolated)
     match /chat_channels/{channelId} {
       allow get: if isValidId(channelId) && canAccessChatChannel(channelId);
-      allow list: if isAdmin() || isApprovedMember();
+      allow list: if isAdmin();
       allow create: if isAdmin() && isValidId(channelId) && isValidChatChannel(incoming()) && incoming().id == channelId && incoming().updatedAt == request.time;
       allow update: if isValidId(channelId) && isValidChatChannel(incoming()) &&
         incoming().id == existing().id &&
@@ -607,6 +678,12 @@ service cloud.firestore {
           incoming().id == messageId &&
           incoming().channelId == channelId &&
           incoming().authorId == request.auth.uid &&
+          (
+            (isAdmin() && incoming().authorRole == 'admin') ||
+            (!isAdmin() && incoming().authorRole == get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role)
+          ) &&
+          incoming().readBy.size() <= 1 &&
+          (incoming().readBy.size() == 0 || incoming().readBy.hasAll([request.auth.uid])) &&
           incoming().pinned == false &&
           incoming().deleted == false &&
           incoming().createdAt == request.time &&
@@ -624,7 +701,13 @@ service cloud.firestore {
             isAdmin() ||
             (isChatModerator(channelId) && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'deleted', 'text', 'updatedAt'])) ||
             (existing().authorId == request.auth.uid && incoming().deleted == true && incoming().pinned == false && incoming().diff(existing()).affectedKeys().hasOnly(['deleted', 'pinned', 'text', 'updatedAt'])) ||
-            (incoming().diff(existing()).affectedKeys().hasOnly(['readBy', 'updatedAt']) && incoming().readBy.hasAll(existing().readBy))
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['readBy', 'updatedAt']) &&
+              !existing().readBy.hasAny([request.auth.uid]) &&
+              incoming().readBy.hasAll(existing().readBy) &&
+              incoming().readBy.size() == existing().readBy.size() + 1 &&
+              incoming().readBy.hasAll([request.auth.uid])
+            )
           );
         allow delete: if isAdmin() && isValidId(channelId) && isValidId(messageId);
       }
@@ -638,12 +721,9 @@ service cloud.firestore {
         allow delete: if isValidId(channelId) && isValidId(uid) && (isAdmin() || isChatModerator(channelId));
       }
 
-      // Ephemeral typing indicators
+      // Ephemeral typing indicators are handled client-side (BroadcastChannel); zero DB writes allowed
       match /typing/{uid} {
-        allow get: if isValidId(channelId) && isValidId(uid) && canAccessChatChannel(channelId);
-        allow list: if isValidId(channelId) && canAccessChatChannel(channelId);
-        allow create, update: if isVerified() && isValidId(channelId) && isValidId(uid) && isOwner(uid) && canAccessChatChannel(channelId) && isValidTyping(incoming()) && incoming().uid == uid && incoming().updatedAt == request.time;
-        allow delete: if isValidId(channelId) && isValidId(uid) && (isOwner(uid) || isAdmin());
+        allow read, write: if false;
       }
     }
 
