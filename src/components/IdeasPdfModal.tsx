@@ -22,7 +22,7 @@ export const IdeasPdfModal: React.FC<IdeasPdfModalProps> = ({
   exportedBy,
   onClose,
 }) => {
-  const { branding } = usePortal();
+  const { branding, resolvedLogoUrl } = usePortal();
   const exportTimestamp = new Date().toISOString();
   const cappedIdeas = ideas.slice(0, MAX_PDF_EXPORT_ITEMS);
   const originalCount = Math.max(totalAvailable ?? ideas.length, ideas.length);
@@ -88,7 +88,7 @@ export const IdeasPdfModal: React.FC<IdeasPdfModalProps> = ({
             <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-4">
                 <img
-                  src={branding.logoUrl || '/stickers/sagb-logo.svg'}
+                  src={resolvedLogoUrl || '/stickers/sagb-logo.svg'}
                   alt={branding.siteName}
                   referrerPolicy="no-referrer"
                   className="w-12 h-12 rounded-lg bg-white/[0.06] border border-white/[0.12] p-1 object-contain shrink-0"

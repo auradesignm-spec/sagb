@@ -492,7 +492,7 @@ const brandingJsonParser: express.RequestHandler = (req, res, next) => {
 
 // Super Admin-only validated branding logo upload endpoint (all image formats + animated GIF/WebP/APNG/SVG up to 15 MB)
 app.post(
-  '/api/branding/logo',
+  ['/api/branding/logo', '/api/branding/logo/'],
   preAuthUploadGate,
   brandingJsonParser,
   async (req, res) => {
@@ -533,7 +533,7 @@ app.post(
         return;
       }
 
-      const rawBase64 = parsed.data.dataBase64.replace(/^data:[^;]+;base64,/i, '');
+      const rawBase64 = parsed.data.dataBase64.replace(/^data:[^;]*;base64,/i, '');
       const buffer = Buffer.from(rawBase64, 'base64');
       if (buffer.byteLength > BRANDING_MAX_BYTES) {
         res.status(413).json({
@@ -560,6 +560,7 @@ app.post(
         inspection.extension === 'svg' && inspection.sanitizedSvg
           ? Buffer.from(inspection.sanitizedSvg, 'utf8')
           : buffer;
+      await fs.promises.mkdir(BRANDING_UPLOAD_DIR, { recursive: true });
       await fs.promises.writeFile(destPath, outputData);
 
       res.status(201).json({
@@ -624,6 +625,11 @@ export class ErrorOverlay {
 `;
 
 async function startServer() {
+  // Always return JSON 404 for unknown /api/* routes instead of SPA index.html
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'المسار المطلوب غير موجود على الخادم.' });
+  });
+
   if (!IS_PROD) {
     process.env.DISABLE_HMR = 'true';
     const { createServer: createViteServer } = await import('vite');

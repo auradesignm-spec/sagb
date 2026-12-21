@@ -69,6 +69,11 @@ import {
   siteBrandingSchema,
   type SiteBranding,
 } from '../lib/branding';
+import {
+  clearLocalBrandingLogo,
+  loadLocalBrandingLogo,
+  saveLocalBrandingLogo,
+} from '../lib/localLogoStore';
 import { ideaRatingSchema, sanitizePlainText, suggestIdeaSchema } from '../lib/validation';
 import type {
   AgencyAnnouncement,
@@ -196,7 +201,13 @@ interface PortalContextValue {
   loadMemberPrivateInfo: (uid: string) => Promise<MemberPrivateInfo | null>;
   adminUpdateMemberProfile: (input: AdminUpdateMemberInput) => Promise<{ ok: boolean; error?: string }>;
   branding: SiteBranding;
-  uploadBrandLogo: (dataBase64: string) => Promise<{ ok: boolean; url?: string; error?: string }>;
+  resolvedLogoUrl: string;
+  hasLocalLogo: boolean;
+  saveLocalLogo: (bytes: Uint8Array, mimeType: string) => Promise<boolean>;
+  clearLocalLogo: () => Promise<void>;
+  uploadBrandLogo: (
+    dataBase64: string
+  ) => Promise<{ ok: boolean; url?: string; error?: string; status?: number }>;
   updateSiteBranding: (input: { siteName: string; logoMark: string; logoUrl: string }) => Promise<{ ok: boolean; error?: string }>;
   updateMyJoinRequest: (title: string, note: string) => Promise<boolean>;
   approveJoinRequest: (input: ApproveJoinRequestInput) => Promise<boolean>;
@@ -466,6 +477,58 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [notificationsLoaded, setNotificationsLoaded] = useState(false);
   const [toast, setToast] = useState<PortalContextValue['toast']>(null);
   const [branding, setBranding] = useState<SiteBranding>(() => loadCachedBranding());
+  const [localLogoBlobUrl, setLocalLogoBlobUrl] = useState('');
+  const localLogoBlobUrlRef = useRef('');
+
+  useEffect(() => {
+    let active = true;
+    const hydrateLocalLogo = async () => {
+      const stored = await loadLocalBrandingLogo();
+      if (!active || !stored) return;
+      const nextUrl = URL.createObjectURL(stored.blob);
+      if (localLogoBlobUrlRef.current) {
+        URL.revokeObjectURL(localLogoBlobUrlRef.current);
+      }
+      localLogoBlobUrlRef.current = nextUrl;
+      setLocalLogoBlobUrl(nextUrl);
+    };
+    void hydrateLocalLogo();
+    return () => {
+      active = false;
+      if (localLogoBlobUrlRef.current) {
+        URL.revokeObjectURL(localLogoBlobUrlRef.current);
+        localLogoBlobUrlRef.current = '';
+      }
+    };
+  }, []);
+
+  const saveLocalLogo = useCallback(
+    async (bytes: Uint8Array, mimeType: string): Promise<boolean> => {
+      const ok = await saveLocalBrandingLogo(bytes, mimeType);
+      if (!ok) return false;
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const nextUrl = URL.createObjectURL(new Blob([copy], { type: mimeType }));
+      if (localLogoBlobUrlRef.current) {
+        URL.revokeObjectURL(localLogoBlobUrlRef.current);
+      }
+      localLogoBlobUrlRef.current = nextUrl;
+      setLocalLogoBlobUrl(nextUrl);
+      return true;
+    },
+    []
+  );
+
+  const clearLocalLogo = useCallback(async (): Promise<void> => {
+    await clearLocalBrandingLogo();
+    if (localLogoBlobUrlRef.current) {
+      URL.revokeObjectURL(localLogoBlobUrlRef.current);
+      localLogoBlobUrlRef.current = '';
+    }
+    setLocalLogoBlobUrl('');
+  }, []);
+
+  const resolvedLogoUrl = localLogoBlobUrl || branding.logoUrl;
 
   useEffect(() => {
     setQuotaRoute(activeRoute);
@@ -2082,7 +2145,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const uploadBrandLogo = useCallback(
-    async (dataBase64: string): Promise<{ ok: boolean; url?: string; error?: string }> => {
+    async (
+      dataBase64: string
+    ): Promise<{ ok: boolean; url?: string; error?: string; status?: number }> => {
       if (!fbUser || !currentUser || currentUser.role !== 'admin') {
         return { ok: false, error: 'تغيير شعار الموقع مخصص للسوبر أدمن فقط.' };
       }
@@ -2106,14 +2171,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (!res.ok || !data.url) {
           return {
             ok: false,
+            status: res.status,
             error:
               data.error ||
               (res.status === 413
                 ? 'حجم الشعار يتجاوز الحد المسموح (15 MB).'
-                : `تعذّر رفع صورة الشعار (رمز الاستجابة ${res.status}).`),
+                : res.status === 404
+                  ? 'خادم رفع الملفات غير متاح على هذا الرابط حالياً (404). حدّث رابط المعاينة أو الصق رابط https:// مباشر لصورة GIF بالأسفل.'
+                  : `تعذّر رفع صورة الشعار (رمز الاستجابة ${res.status}).`),
           };
         }
-        return { ok: true, url: data.url };
+        return { ok: true, url: data.url, status: res.status };
       } catch {
         return { ok: false, error: 'تعذّر الاتصال بالخادم لرفع الشعار.' };
       }
@@ -3660,6 +3728,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     loadMemberPrivateInfo,
     adminUpdateMemberProfile,
     branding,
+    resolvedLogoUrl,
+    hasLocalLogo: Boolean(localLogoBlobUrl),
+    saveLocalLogo,
+    clearLocalLogo,
     uploadBrandLogo,
     updateSiteBranding,
     updateMyJoinRequest,

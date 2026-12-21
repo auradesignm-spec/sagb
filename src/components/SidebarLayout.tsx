@@ -57,6 +57,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
   const {
     currentUser,
     branding,
+    resolvedLogoUrl,
     activeRoute,
     setActiveRoute,
     notifications,
@@ -121,7 +122,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               className="relative group rounded-lg shrink-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#E50914]/60"
             >
               <BrandLogo
-                logoUrl={branding.logoUrl}
+                logoUrl={resolvedLogoUrl}
                 logoMark={branding.logoMark}
                 siteName={branding.siteName}
                 size="sm"
@@ -151,7 +152,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
             className="flex items-center gap-3 px-1 cursor-pointer min-w-0"
           >
             <BrandLogo
-              logoUrl={branding.logoUrl}
+              logoUrl={resolvedLogoUrl}
               logoMark={branding.logoMark}
               siteName={branding.siteName}
               size="sm"

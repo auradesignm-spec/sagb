@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { isSafeLogoUrl } from '../lib/branding';
+import { isSameOriginBlobUrl } from '../lib/localLogoStore';
 
 interface BrandLogoProps {
   logoUrl?: string;
@@ -23,7 +24,9 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   className = '',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
-  const safeUrl = logoUrl && isSafeLogoUrl(logoUrl) ? logoUrl.trim() : '';
+  const trimmed = logoUrl.trim();
+  const safeUrl =
+    trimmed && (isSafeLogoUrl(trimmed) || isSameOriginBlobUrl(trimmed)) ? trimmed : '';
 
   useEffect(() => {
     setImgFailed(false);

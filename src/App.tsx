@@ -17,7 +17,7 @@ import { BrandLogo } from './components/BrandLogo';
 import { PortalProvider, usePortal } from './context/PortalContext';
 
 const PortalRouter: React.FC = () => {
-  const { branding, authReady, workspaceLoading, sessionMode, currentUser, activeRoute } = usePortal();
+  const { branding, resolvedLogoUrl, authReady, workspaceLoading, sessionMode, currentUser, activeRoute } = usePortal();
 
   if (!authReady || (sessionMode === 'firebase' && workspaceLoading && !currentUser)) {
     return (
@@ -28,7 +28,7 @@ const PortalRouter: React.FC = () => {
         <div className="space-y-3 text-center">
           <div className="flex justify-center">
             <BrandLogo
-              logoUrl={branding.logoUrl}
+              logoUrl={resolvedLogoUrl}
               logoMark={branding.logoMark}
               siteName={branding.siteName}
               size="lg"

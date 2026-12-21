@@ -8,7 +8,7 @@ import { BrandLogo } from './BrandLogo';
 import { ThemeToggle } from './ThemeToggle';
 
 export const PendingApprovalView: React.FC = () => {
-  const { branding, currentUser, myJoinRequest, updateMyJoinRequest, refreshWorkspace, logout } =
+  const { branding, resolvedLogoUrl, currentUser, myJoinRequest, updateMyJoinRequest, refreshWorkspace, logout } =
     usePortal();
 
   const [title, setTitle] = useState(myJoinRequest?.title || currentUser?.title || '');
@@ -72,7 +72,7 @@ export const PendingApprovalView: React.FC = () => {
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <BrandLogo
-                logoUrl={branding.logoUrl}
+                logoUrl={resolvedLogoUrl}
                 logoMark={branding.logoMark}
                 siteName={branding.siteName}
                 size="md"

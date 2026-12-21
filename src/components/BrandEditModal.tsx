@@ -7,6 +7,7 @@ import {
   DEFAULT_BRANDING,
   deriveLogoMark,
   siteBrandingSchema,
+  validateLogoBuffer,
 } from '../lib/branding';
 import { BrandLogo } from './BrandLogo';
 
@@ -14,6 +15,12 @@ interface BrandEditModalProps {
   open: boolean;
   initialFocus?: 'name' | 'logo';
   onClose: () => void;
+}
+
+interface PendingLocalLogo {
+  bytes: Uint8Array;
+  mimeType: string;
+  previewUrl: string;
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -30,23 +37,59 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
   initialFocus = 'name',
   onClose,
 }) => {
-  const { branding, uploadBrandLogo, updateSiteBranding } = usePortal();
+  const {
+    branding,
+    resolvedLogoUrl,
+    hasLocalLogo,
+    saveLocalLogo,
+    clearLocalLogo,
+    uploadBrandLogo,
+    updateSiteBranding,
+    showToast,
+  } = usePortal();
   const [siteName, setSiteName] = useState(branding.siteName);
   const [logoMark, setLogoMark] = useState(branding.logoMark);
   const [logoUrl, setLogoUrl] = useState(branding.logoUrl);
+  const [pendingLocal, setPendingLocal] = useState<PendingLocalLogo | null>(null);
+  const [dropLocalLogo, setDropLocalLogo] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [localNotice, setLocalNotice] = useState('');
   const [showUrlInput, setShowUrlInput] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pendingPreviewRef = useRef<string>('');
+
+  const replacePendingLocal = (next: PendingLocalLogo | null) => {
+    if (pendingPreviewRef.current) {
+      URL.revokeObjectURL(pendingPreviewRef.current);
+      pendingPreviewRef.current = '';
+    }
+    if (next) {
+      pendingPreviewRef.current = next.previewUrl;
+    }
+    setPendingLocal(next);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (pendingPreviewRef.current) {
+        URL.revokeObjectURL(pendingPreviewRef.current);
+        pendingPreviewRef.current = '';
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
     setSiteName(branding.siteName);
     setLogoMark(branding.logoMark);
     setLogoUrl(branding.logoUrl);
+    replacePendingLocal(null);
+    setDropLocalLogo(false);
     setError('');
+    setLocalNotice('');
     setShowUrlInput(Boolean(branding.logoUrl && /^https:\/\//.test(branding.logoUrl)));
     if (initialFocus === 'name') {
       const t = window.setTimeout(() => nameInputRef.current?.select(), 60);
@@ -63,11 +106,15 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, saving, uploading, onClose]);
 
+  const previewLogoUrl =
+    pendingLocal?.previewUrl || (!dropLocalLogo && hasLocalLogo ? resolvedLogoUrl : logoUrl);
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     setError('');
+    setLocalNotice('');
 
     if (file.size > BRANDING_MAX_BYTES) {
       setError(
@@ -81,11 +128,39 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
       // Read verbatim so animated GIF / WebP / APNG / SVG frames are preserved untouched
       const dataUrl = await readFileAsDataUrl(file);
       const res = await uploadBrandLogo(dataUrl);
-      if (!res.ok || !res.url) {
-        setError(res.error || 'تعذّر رفع صورة الشعار.');
+
+      if (res.ok && res.url) {
+        replacePendingLocal(null);
+        setDropLocalLogo(true);
+        setLogoUrl(res.url);
         return;
       }
-      setLogoUrl(res.url);
+
+      // On static/shared preview links where /api/branding/logo is unavailable (404),
+      // validate magic bytes + sanitize SVG locally and store in IndexedDB immediately.
+      if (res.status === 404) {
+        const rawBytes = new Uint8Array(await file.arrayBuffer());
+        const inspection = validateLogoBuffer(rawBytes);
+        if (!inspection.valid || !inspection.mimeType || !inspection.extension) {
+          setError(inspection.error || 'ملف الصورة المختار غير صالح.');
+          return;
+        }
+        const safeBytes =
+          inspection.extension === 'svg' && inspection.sanitizedSvg
+            ? new TextEncoder().encode(inspection.sanitizedSvg)
+            : rawBytes;
+        const copy = new Uint8Array(safeBytes.byteLength);
+        copy.set(safeBytes);
+        const previewUrl = URL.createObjectURL(new Blob([copy], { type: inspection.mimeType }));
+        replacePendingLocal({ bytes: copy, mimeType: inspection.mimeType, previewUrl });
+        setDropLocalLogo(false);
+        setLocalNotice(
+          'تم تحميل الشعار من جهازك بنجاح (بما في ذلك الحركة الأصلية). لأن رابط المعاينة الحالي لا يشغّل خادم الرفع، سيُحفظ في هذا المتصفح مباشرة؛ لمشاركته مع كل الأعضاء ارفعه من رابط التطوير (ais-dev).'
+        );
+        return;
+      }
+
+      setError(res.error || 'تعذّر رفع صورة الشعار.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذّر رفع صورة الشعار.');
     } finally {
@@ -94,9 +169,12 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
   };
 
   const handleResetDefault = () => {
+    replacePendingLocal(null);
+    setDropLocalLogo(true);
     setLogoUrl('');
     setLogoMark(deriveLogoMark(siteName, DEFAULT_BRANDING.logoMark));
     setError('');
+    setLocalNotice('');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -106,7 +184,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
     const parsed = siteBrandingSchema.safeParse({
       siteName,
       logoMark: nextMark,
-      logoUrl,
+      logoUrl: pendingLocal ? branding.logoUrl : logoUrl,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message || 'تحقق من بيانات الهوية.');
@@ -115,6 +193,33 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
 
     setSaving(true);
     try {
+      if (pendingLocal) {
+        const savedLocal = await saveLocalLogo(pendingLocal.bytes, pendingLocal.mimeType);
+        if (!savedLocal) {
+          setError('تعذّر حفظ صورة الشعار في ذاكرة المتصفح.');
+          return;
+        }
+        replacePendingLocal(null);
+        // Only write siteName / logoMark to Firestore if they changed (keeps Firestore valid & zero blobs)
+        if (
+          parsed.data.siteName !== branding.siteName ||
+          parsed.data.logoMark !== branding.logoMark
+        ) {
+          await updateSiteBranding({
+            siteName: parsed.data.siteName,
+            logoMark: parsed.data.logoMark,
+            logoUrl: branding.logoUrl,
+          });
+        }
+        showToast('تم حفظ الشعار المتحرك من جهازك في هذا المتصفح بنجاح.', 'info');
+        onClose();
+        return;
+      }
+
+      if (dropLocalLogo) {
+        await clearLocalLogo();
+      }
+
       const res = await updateSiteBranding(parsed.data);
       if (!res.ok) {
         setError(res.error || 'تعذّر حفظ تعديلات الهوية.');
@@ -176,7 +281,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
               <div className="p-4 rounded-xl bg-[#0F0F13] border border-white/[0.08] flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3 min-w-0">
                   <BrandLogo
-                    logoUrl={logoUrl}
+                    logoUrl={previewLogoUrl}
                     logoMark={logoMark || deriveLogoMark(siteName)}
                     siteName={siteName || DEFAULT_BRANDING.siteName}
                     size="lg"
@@ -189,7 +294,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                   </div>
                 </div>
 
-                {logoUrl && (
+                {previewLogoUrl && (
                   <button
                     type="button"
                     onClick={handleResetDefault}
@@ -262,7 +367,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     <>
                       <ImagePlus className="w-4 h-4 text-[#FF1E2D]" />
                       <span>
-                        {logoUrl
+                        {previewLogoUrl
                           ? 'تغيير صورة الشعار (ثابتة أو متحركة)'
                           : 'رفع صورة الشعار — كل الصيغ والمتحركة (حتى 15MB)'}
                       </span>
@@ -271,18 +376,28 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                 </button>
 
                 {showUrlInput && (
-                  <input
-                    type="url"
-                    dir="ltr"
-                    maxLength={500}
-                    value={logoUrl}
-                    onChange={(e) => setLogoUrl(e.target.value)}
-                    placeholder="https://example.com/logo.gif"
-                    className="w-full px-3.5 py-2 rounded-xl bg-[#070709] border border-white/[0.12] focus:border-[#E50914] focus:outline-none text-xs font-mono text-zinc-200 placeholder:text-zinc-600 transition-colors"
-                  />
+                  <div className="space-y-1.5">
+                    <input
+                      type="url"
+                      dir="ltr"
+                      maxLength={500}
+                      value={logoUrl}
+                      onChange={(e) => {
+                        replacePendingLocal(null);
+                        setDropLocalLogo(true);
+                        setLocalNotice('');
+                        setLogoUrl(e.target.value);
+                      }}
+                      placeholder="https://example.com/logo.gif"
+                      className="w-full px-3.5 py-2 rounded-xl bg-[#070709] border border-white/[0.12] focus:border-[#E50914] focus:outline-none text-xs font-mono text-zinc-200 placeholder:text-zinc-600 transition-colors"
+                    />
+                    <p className="text-[11px] text-[#A1A1AA]">
+                      يدعم روابط https:// المباشرة (بما في ذلك GIF وWebP المتحركة وPNG وSVG) وتعمل على جميع الأجهزة.
+                    </p>
+                  </div>
                 )}
 
-                {!logoUrl && (
+                {!previewLogoUrl && (
                   <div className="flex items-center justify-between gap-3 pt-1">
                     <label htmlFor="brand-logo-mark" className="text-xs text-[#A1A1AA]">
                       الحرف داخل الشعار الافتراضي
@@ -299,6 +414,12 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                   </div>
                 )}
               </div>
+
+              {localNotice && (
+                <div className="p-3 rounded-xl bg-[#0F0F13] border border-[#E50914]/50 text-xs font-semibold text-white leading-relaxed">
+                  {localNotice}
+                </div>
+              )}
 
               {error && (
                 <div className="p-3 rounded-xl bg-[#220B0E] border border-red-500/35 text-xs font-semibold text-red-200">

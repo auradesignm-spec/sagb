@@ -10,7 +10,7 @@ import { BrandLogo } from './BrandLogo';
 import { ThemeToggle } from './ThemeToggle';
 
 export const AuthPortal: React.FC = () => {
-  const { branding, loginWithGoogle, loginWithEmail, registerWithEmail } = usePortal();
+  const { branding, resolvedLogoUrl, loginWithGoogle, loginWithEmail, registerWithEmail } = usePortal();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [displayName, setDisplayName] = useState('');
   const [title, setTitle] = useState('');
@@ -121,7 +121,7 @@ export const AuthPortal: React.FC = () => {
         <div className="relative z-10 flex flex-col justify-between w-full p-12 xl:p-16">
           <div className="flex items-center gap-3">
             <BrandLogo
-              logoUrl={branding.logoUrl}
+              logoUrl={resolvedLogoUrl}
               logoMark={branding.logoMark}
               siteName={branding.siteName}
               size="lg"
@@ -155,7 +155,7 @@ export const AuthPortal: React.FC = () => {
           <div className="flex items-center justify-between gap-3 mb-8 lg:mb-6">
             <div className="flex lg:hidden items-center gap-3">
               <BrandLogo
-                logoUrl={branding.logoUrl}
+                logoUrl={resolvedLogoUrl}
                 logoMark={branding.logoMark}
                 siteName={branding.siteName}
                 size="md"

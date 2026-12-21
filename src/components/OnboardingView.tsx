@@ -15,7 +15,7 @@ import { BrandLogo } from './BrandLogo';
 import { ThemeToggle } from './ThemeToggle';
 
 export const OnboardingView: React.FC = () => {
-  const { branding, currentUser, myJoinRequest, authEmail, authEmailReadOnly, completeOnboarding, logout } =
+  const { branding, resolvedLogoUrl, currentUser, myJoinRequest, authEmail, authEmailReadOnly, completeOnboarding, logout } =
     usePortal();
 
   const initialPhone = useMemo(
@@ -99,7 +99,7 @@ export const OnboardingView: React.FC = () => {
           <div className="flex items-start justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <BrandLogo
-                logoUrl={branding.logoUrl}
+                logoUrl={resolvedLogoUrl}
                 logoMark={branding.logoMark}
                 siteName={branding.siteName}
                 size="lg"
