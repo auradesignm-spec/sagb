@@ -1,11 +1,29 @@
-import React from 'react';
-import { Award, CheckCircle2, Clock, Sparkles } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Award, CheckCircle2, Clock, Mail, Pencil, Phone, Save, Sparkles, X } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
+import {
+  COUNTRY_DIAL_OPTIONS,
+  departmentLabelArabic,
+  profileEditSchema,
+  splitStoredPhone,
+} from '../lib/onboarding';
 import { calculateTier, formatArabicDate, roleLabelArabic } from '../lib/rbac';
 import { Avatar } from './Avatar';
 
 export const ProfileView: React.FC = () => {
-  const { currentUser, departments, tasks, pointsLedger } = usePortal();
+  const { currentUser, departments, tasks, pointsLedger, updateMyProfile } = usePortal();
+
+  const initialPhone = useMemo(
+    () => splitStoredPhone(currentUser?.phone || '', currentUser?.phoneCountryCode || ''),
+    [currentUser?.phone, currentUser?.phoneCountryCode]
+  );
+
+  const [editing, setEditing] = useState(false);
+  const [fullName, setFullName] = useState('');
+  const [phoneCountryCode, setPhoneCountryCode] = useState('');
+  const [phoneLocal, setPhoneLocal] = useState('');
+  const [editError, setEditError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   if (!currentUser) return null;
 
@@ -16,35 +34,99 @@ export const ProfileView: React.FC = () => {
     (d) => currentUser.role === 'admin' || currentUser.departmentIds.includes(d.id)
   );
 
+  const startEdit = () => {
+    setFullName(currentUser.displayName);
+    setPhoneCountryCode(initialPhone.dialCode);
+    setPhoneLocal(initialPhone.localNumber);
+    setEditError('');
+    setEditing(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEditError('');
+    const parsed = profileEditSchema.safeParse({ fullName, phoneCountryCode, phoneLocal });
+    if (!parsed.success) {
+      setEditError(parsed.error.issues[0]?.message || 'تحقق من الحقول المدخلة.');
+      return;
+    }
+    setSaving(true);
+    const res = await updateMyProfile({
+      fullName: parsed.data.fullName,
+      phoneCountryCode: parsed.data.phoneCountryCode,
+      phoneLocal: parsed.data.phoneLocal,
+    });
+    setSaving(false);
+    if (!res.ok) {
+      setEditError(res.error || 'تعذّر حفظ التعديلات.');
+      return;
+    }
+    setEditing(false);
+  };
+
   return (
     <div className="space-y-6">
       {/* Futuristic Player Card */}
       <section className="sagb-panel rounded-xl overflow-hidden relative">
         <div className="h-1.5 w-full bg-gradient-to-l from-[#E50914] via-[#FF1E2D]/60 to-transparent" />
         <div className="p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+          <div className="flex flex-col sm:flex-row sm:items-start gap-5 flex-1 min-w-0">
             <Avatar
               name={currentUser.displayName}
               src={currentUser.photoURL}
               size="xl"
-              className="border-[#E50914]/40"
+              className="border-[#E50914]/40 shrink-0"
             />
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="text-xs font-semibold text-[#FF1E2D] mb-1">
                 {roleLabelArabic(currentUser.role)} · {tier.label}
               </div>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white mb-1">
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-white mb-1 truncate">
                 {currentUser.displayName}
               </h2>
               <p className="text-sm text-[#A1A1AA] mb-3">{currentUser.title}</p>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
+
+              <div className="grid sm:grid-cols-2 gap-x-6 gap-y-2 text-xs text-zinc-300 mb-3">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Mail className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                  <span dir="ltr" className="font-mono truncate">
+                    {currentUser.email || 'غير مسجّل'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Phone className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                  <span dir="ltr" className="font-mono truncate">
+                    {currentUser.phone || 'لم تتم إضافة رقم هاتف'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-zinc-300">
                 <span>الأقسام المتاحة:</span>
                 {myDepartments.length > 0 ? (
-                  <span>{myDepartments.map((d) => d.name).join(' · ')}</span>
+                  <span className="text-white font-semibold">
+                    {myDepartments.map((d) => d.name).join(' · ')}
+                  </span>
                 ) : (
                   <span className="text-zinc-500">لم يتم تعيين أقسام بعد</span>
                 )}
+                {currentUser.requestedDepartmentId && (
+                  <span className="text-zinc-400">
+                    (القسم المطلوب عند التسجيل: {departmentLabelArabic(currentUser.requestedDepartmentId)})
+                  </span>
+                )}
               </div>
+
+              {!editing && (
+                <button
+                  type="button"
+                  onClick={startEdit}
+                  className="mt-4 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-semibold text-zinc-200 cursor-pointer transition-colors"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>تعديل الاسم الثلاثي ورقم الهاتف</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -69,6 +151,94 @@ export const ProfileView: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {editing && (
+          <form
+            onSubmit={handleSave}
+            className="px-6 sm:px-8 pb-6 sm:pb-8 pt-5 border-t border-white/[0.08] bg-[#0B0B0F] space-y-4"
+            noValidate
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-sm font-bold text-white">
+                تعديل البيانات الشخصية (يُسجّل في سجل التدقيق)
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditing(false)}
+                className="text-xs text-zinc-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>إلغاء</span>
+              </button>
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="prof-fullname" className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                  الاسم الثلاثي الكامل
+                </label>
+                <input
+                  id="prof-fullname"
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  maxLength={80}
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white focus:border-[#E50914]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label htmlFor="prof-phone" className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                  رقم الهاتف
+                </label>
+                <div className="grid grid-cols-12 gap-2">
+                  <select
+                    aria-label="رمز الدولة"
+                    value={phoneCountryCode}
+                    onChange={(e) => setPhoneCountryCode(e.target.value)}
+                    className="col-span-5 px-2.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white focus:border-[#E50914]"
+                    required
+                  >
+                    <option value="">رمز الدولة</option>
+                    {COUNTRY_DIAL_OPTIONS.map((c) => (
+                      <option key={c.code} value={c.dialCode}>
+                        {c.labelAr}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    id="prof-phone"
+                    type="tel"
+                    dir="ltr"
+                    value={phoneLocal}
+                    onChange={(e) => setPhoneLocal(e.target.value)}
+                    placeholder="50 123 4567"
+                    className="col-span-7 px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white text-right font-mono focus:border-[#E50914]"
+                    required
+                  />
+                </div>
+              </div>
+            </div>
+
+            {editError && (
+              <div role="alert" className="text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3.5 py-2">
+                {editError}
+              </div>
+            )}
+
+            <div className="flex items-center gap-3">
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-60 text-white text-xs font-bold sagb-cta-glow cursor-pointer transition-colors"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{saving ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}</span>
+              </button>
+            </div>
+          </form>
+        )}
       </section>
 
       <div className="grid lg:grid-cols-12 gap-6">

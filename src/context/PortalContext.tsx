@@ -40,6 +40,11 @@ import {
   computeEffectiveRole,
   generateSafeId,
 } from '../lib/rbac';
+import {
+  formatFullPhone,
+  onboardingSubmissionSchema,
+  profileEditSchema,
+} from '../lib/onboarding';
 import { sanitizePlainText } from '../lib/validation';
 import type {
   AgencyAnnouncement,
@@ -54,6 +59,7 @@ import type {
   JoinRequest,
   MemberProfile,
   NotificationItem,
+  OnboardingStatus,
   TaskPriority,
   TaskStatus,
   UserRole,
@@ -72,10 +78,27 @@ export interface ApproveJoinRequestInput {
   adminNote: string;
 }
 
+export interface CompleteOnboardingInput {
+  fullName: string;
+  email: string;
+  phoneCountryCode: string;
+  phoneLocal: string;
+  requestedDepartmentId: DepartmentSlug;
+  secondaryDepartmentId?: DepartmentSlug | '';
+}
+
+export interface UpdateMyProfileInput {
+  fullName: string;
+  phoneCountryCode: string;
+  phoneLocal: string;
+}
+
 interface PortalContextValue {
   authReady: boolean;
   workspaceLoading: boolean;
   sessionMode: SessionMode;
+  authEmail: string;
+  authEmailReadOnly: boolean;
   currentUser: MemberProfile | null;
   myJoinRequest: JoinRequest | null;
   joinRequests: JoinRequest[];
@@ -103,6 +126,8 @@ interface PortalContextValue {
     password: string
   ) => Promise<void>;
   logout: () => Promise<void>;
+  completeOnboarding: (input: CompleteOnboardingInput) => Promise<{ ok: boolean; error?: string }>;
+  updateMyProfile: (input: UpdateMyProfileInput) => Promise<{ ok: boolean; error?: string }>;
   updateMyJoinRequest: (title: string, note: string) => Promise<boolean>;
   approveJoinRequest: (input: ApproveJoinRequestInput) => Promise<boolean>;
   rejectJoinRequest: (uid: string, adminNote: string) => Promise<boolean>;
@@ -163,6 +188,19 @@ function mapMemberDoc(data: Record<string, unknown>): MemberProfile {
   const pts = typeof data.points === 'number' ? data.points : 0;
   const role = (data.role as UserRole) || 'member';
   const approvalStatus = (data.approvalStatus as ApprovalStatus) || 'pending';
+  const hasExplicitOnboarding = typeof data.onboardingCompleted === 'boolean';
+  const onboardingCompleted = hasExplicitOnboarding
+    ? (data.onboardingCompleted as boolean)
+    : role === 'admin' || approvalStatus === 'approved';
+  const onboardingStatus: OnboardingStatus =
+    (data.onboardingStatus as OnboardingStatus) ||
+    (role === 'admin' || approvalStatus === 'approved'
+      ? 'approved'
+      : onboardingCompleted
+      ? approvalStatus === 'rejected'
+        ? 'rejected'
+        : 'pending_approval'
+      : 'incomplete');
 
   return {
     uid: String(data.uid || ''),
@@ -171,6 +209,16 @@ function mapMemberDoc(data: Record<string, unknown>): MemberProfile {
     photoURL: typeof data.photoURL === 'string' && data.photoURL ? data.photoURL : undefined,
     role,
     approvalStatus,
+    onboardingCompleted,
+    onboardingStatus,
+    requestedDepartmentId:
+      typeof data.requestedDepartmentId === 'string'
+        ? (data.requestedDepartmentId as DepartmentSlug)
+        : null,
+    secondaryDepartmentId:
+      typeof data.secondaryDepartmentId === 'string'
+        ? (data.secondaryDepartmentId as DepartmentSlug)
+        : null,
     points: pts,
     departmentIds: deptIds,
     headDepartmentIds: headIds,
@@ -193,9 +241,21 @@ function mapJoinRequestDoc(data: Record<string, unknown>): JoinRequest {
     uid: String(data.uid || ''),
     displayName: String(data.displayName || 'مستخدم جديد'),
     email: String(data.email || ''),
+    phone: typeof data.phone === 'string' ? data.phone : undefined,
+    phoneCountryCode: typeof data.phoneCountryCode === 'string' ? data.phoneCountryCode : undefined,
     photoURL: typeof data.photoURL === 'string' && data.photoURL ? data.photoURL : undefined,
     title: String(data.title || 'عضو جديد'),
     note: String(data.note || ''),
+    requestedDepartmentId:
+      typeof data.requestedDepartmentId === 'string'
+        ? (data.requestedDepartmentId as DepartmentSlug)
+        : null,
+    secondaryDepartmentId:
+      typeof data.secondaryDepartmentId === 'string'
+        ? (data.secondaryDepartmentId as DepartmentSlug)
+        : null,
+    onboardingCompleted:
+      typeof data.onboardingCompleted === 'boolean' ? data.onboardingCompleted : undefined,
     status: (data.status as ApprovalStatus) || 'pending',
     adminNote: typeof data.adminNote === 'string' ? data.adminNote : undefined,
     reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : undefined,
@@ -225,6 +285,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const pendingTitleRef = useRef<string | null>(null);
   const registeringRef = useRef<boolean>(false);
+  const onboardNotifiedRef = useRef<Set<string>>(new Set());
+  const [notificationsLoaded, setNotificationsLoaded] = useState(false);
   const [toast, setToast] = useState<PortalContextValue['toast']>(null);
 
   const showToast = useCallback(
@@ -269,6 +331,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPointsLedger([]);
     setAuditLogs([]);
     setNotifications([]);
+    setNotificationsLoaded(false);
+    onboardNotifiedRef.current.clear();
     setSessionMode('unauthenticated');
     setActiveRoute('dashboard');
   }, []);
@@ -304,7 +368,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           .filter((m) => m.approvalStatus === 'approved' || isAdmin);
         setMembers(loadedMembers);
 
-        const freshMe = loadedMembers.find((m) => m.uid === user.uid) || meProfile;
+        let freshMe = loadedMembers.find((m) => m.uid === user.uid) || meProfile;
+        // Preserve private PII fields (email/phone) attached to the signed-in user
+        freshMe = {
+          ...freshMe,
+          email: meProfile.email ?? freshMe.email ?? user.email ?? undefined,
+          phone: meProfile.phone ?? freshMe.phone,
+          phoneCountryCode: meProfile.phoneCountryCode ?? freshMe.phoneCountryCode,
+        };
         setCurrentUser(freshMe);
 
         const deptsSnap = await getDocs(query(collection(db, 'departments'), limit(10)));
@@ -459,6 +530,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             photoURL: (user.photoURL || '').slice(0, 500),
             role: (isBootstrapAdmin ? 'admin' : 'member') as UserRole,
             approvalStatus: (isBootstrapAdmin ? 'approved' : 'pending') as ApprovalStatus,
+            onboardingCompleted: isBootstrapAdmin,
+            onboardingStatus: (isBootstrapAdmin ? 'approved' : 'incomplete') as OnboardingStatus,
+            requestedDepartmentId: null as DepartmentSlug | null,
+            secondaryDepartmentId: null as DepartmentSlug | null,
             points: 0,
             departmentIds: isBootstrapAdmin
               ? (['management', 'planning', 'ideas'] as DepartmentSlug[])
@@ -487,7 +562,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               createdAt: serverTimestamp(),
             });
           } else {
-            // Create join request for Admin review
+            // Create initial join request for Admin tracking (onboardingCompleted stays false until wizard completes)
             batch.set(doc(db, 'join_requests', user.uid), {
               uid: user.uid,
               displayName: initialData.displayName,
@@ -495,6 +570,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               photoURL: (user.photoURL || '').slice(0, 500),
               title: initialData.title,
               note: '',
+              requestedDepartmentId: null,
+              secondaryDepartmentId: null,
+              onboardingCompleted: false,
               status: 'pending',
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
@@ -508,6 +586,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
           profile = {
             ...initialData,
+            email: user.email || undefined,
             achievements: isBootstrapAdmin ? ['قيادة ساجب', 'صلاحيات الإدارة الكاملة'] : [],
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
@@ -516,11 +595,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           profile = mapMemberDoc(profileSnap.data() as Record<string, unknown>);
 
           // Ensure bootstrap admin always has approved admin privileges
-          if (isBootstrapAdmin && (profile.role !== 'admin' || profile.approvalStatus !== 'approved')) {
+          if (
+            isBootstrapAdmin &&
+            (profile.role !== 'admin' ||
+              profile.approvalStatus !== 'approved' ||
+              !profile.onboardingCompleted)
+          ) {
             const batch = writeBatch(db);
             batch.update(memberRef, {
               role: 'admin',
               approvalStatus: 'approved',
+              onboardingCompleted: true,
+              onboardingStatus: 'approved',
               departmentIds: ['management', 'planning', 'ideas'],
               headDepartmentIds: ['management'],
               writeDepartmentIds: ['management', 'planning', 'ideas'],
@@ -536,11 +622,37 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               ...profile,
               role: 'admin',
               approvalStatus: 'approved',
+              onboardingCompleted: true,
+              onboardingStatus: 'approved',
               departmentIds: ['management', 'planning', 'ideas'],
               headDepartmentIds: ['management'],
               writeDepartmentIds: ['management', 'planning', 'ideas'],
             };
           }
+        }
+
+        // Load own isolated private PII (email & phone) strictly scoped to owner
+        try {
+          const privateSnap = await getDoc(doc(db, 'users', user.uid, 'private', 'info'));
+          if (privateSnap.exists()) {
+            const pData = privateSnap.data() as Record<string, unknown>;
+            profile = {
+              ...profile,
+              email:
+                (typeof pData.email === 'string' && pData.email) ||
+                user.email ||
+                profile.email,
+              phone: typeof pData.phone === 'string' ? pData.phone : profile.phone,
+              phoneCountryCode:
+                typeof pData.phoneCountryCode === 'string'
+                  ? pData.phoneCountryCode
+                  : profile.phoneCountryCode,
+            };
+          } else if (user.email) {
+            profile = { ...profile, email: user.email };
+          }
+        } catch {
+          if (user.email) profile = { ...profile, email: user.email };
         }
 
         setCurrentUser(profile);
@@ -656,6 +768,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             };
           })
         );
+        setNotificationsLoaded(true);
       },
       (error) => {
         handleFirestoreError(error, OperationType.LIST, 'notifications');
@@ -663,6 +776,49 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     );
     return unsub;
   }, [authReady, uid, currentUser?.approvalStatus]);
+
+  // Trigger ON_USER_ONBOARDED in-app notification for Admins (with Phase-2 email adapter hook)
+  useEffect(() => {
+    if (!isAdmin || !uid || !notificationsLoaded) return;
+    const newlyOnboarded = joinRequests.filter(
+      (r) => r.status === 'pending' && r.onboardingCompleted === true
+    );
+    for (const req of newlyOnboarded) {
+      const dedupeId = `onboard_${req.uid}_${uid}`;
+      if (onboardNotifiedRef.current.has(dedupeId)) continue;
+      if (notifications.some((n) => n.id === dedupeId)) {
+        onboardNotifiedRef.current.add(dedupeId);
+        continue;
+      }
+      onboardNotifiedRef.current.add(dedupeId);
+      const deptName =
+        departments.find((d) => d.id === req.requestedDepartmentId)?.name || 'غير محدد';
+      void dispatchNotificationEvent(
+        {
+          type: 'ON_USER_ONBOARDED',
+          recipientIds: [uid],
+          title: 'عضو جديد أكمل التسجيل الأولي',
+          message: `${req.displayName} يطلب الانضمام إلى ${deptName}${req.phone ? ` · ${req.phone}` : ''}.`,
+          link: 'admin-roles',
+          metadata: { uid: req.uid, requestedDepartmentId: req.requestedDepartmentId || '' },
+        },
+        async () => {
+          await setDoc(doc(db, 'notifications', dedupeId), {
+            id: dedupeId,
+            recipientId: uid,
+            type: 'ON_USER_ONBOARDED',
+            title: 'عضو جديد أكمل التسجيل الأولي',
+            message: `${req.displayName} يطلب الانضمام إلى ${deptName}${req.phone ? ` · ${req.phone}` : ''}.`,
+            read: false,
+            link: 'admin-roles',
+            createdAt: serverTimestamp(),
+          });
+        }
+      ).catch(() => {
+        onboardNotifiedRef.current.delete(dedupeId);
+      });
+    }
+  }, [departments, isAdmin, joinRequests, notifications, notificationsLoaded, uid]);
 
   const refreshWorkspace = useCallback(async () => {
     if (!fbUser || !currentUser) return;
@@ -746,6 +902,236 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
     },
     []
+  );
+
+  const completeOnboarding = useCallback(
+    async (input: CompleteOnboardingInput): Promise<{ ok: boolean; error?: string }> => {
+      if (!fbUser || !currentUser) {
+        return { ok: false, error: 'يجب تسجيل الدخول أولاً.' };
+      }
+
+      const authSyncedEmail = fbUser.email?.trim() || input.email.trim();
+      const parsed = onboardingSubmissionSchema.safeParse({
+        ...input,
+        email: authSyncedEmail,
+      });
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: parsed.error.issues[0]?.message || 'يرجى التحقق من جميع الحقول المطلوبة.',
+        };
+      }
+
+      const cleanFullName = sanitizePlainText(parsed.data.fullName).slice(0, 80);
+      const cleanEmail = parsed.data.email.toLowerCase().slice(0, 160);
+      const fullPhone = formatFullPhone(parsed.data.phoneCountryCode, parsed.data.phoneLocal).slice(0, 24);
+      const secondaryDept: DepartmentSlug | null = parsed.data.secondaryDepartmentId
+        ? (parsed.data.secondaryDepartmentId as DepartmentSlug)
+        : null;
+
+      try {
+        const batch = writeBatch(db);
+
+        // Zero privilege escalation: NEVER touch role, approvalStatus, points, or assigned departments
+        batch.update(doc(db, 'members', fbUser.uid), {
+          displayName: cleanFullName,
+          onboardingCompleted: true,
+          onboardingStatus: 'pending_approval',
+          requestedDepartmentId: parsed.data.requestedDepartmentId,
+          secondaryDepartmentId: secondaryDept,
+          updatedAt: serverTimestamp(),
+        });
+
+        batch.set(
+          doc(db, 'users', fbUser.uid, 'private', 'info'),
+          {
+            uid: fbUser.uid,
+            email: cleanEmail,
+            phone: fullPhone,
+            phoneCountryCode: parsed.data.phoneCountryCode,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+
+        const jrRef = doc(db, 'join_requests', fbUser.uid);
+        const jrSnap = await getDoc(jrRef);
+        if (jrSnap.exists()) {
+          batch.update(jrRef, {
+            displayName: cleanFullName,
+            email: cleanEmail,
+            phone: fullPhone,
+            phoneCountryCode: parsed.data.phoneCountryCode,
+            requestedDepartmentId: parsed.data.requestedDepartmentId,
+            secondaryDepartmentId: secondaryDept,
+            onboardingCompleted: true,
+            status: 'pending',
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(jrRef, {
+            uid: fbUser.uid,
+            displayName: cleanFullName,
+            email: cleanEmail,
+            phone: fullPhone,
+            phoneCountryCode: parsed.data.phoneCountryCode,
+            photoURL: (fbUser.photoURL || '').slice(0, 500),
+            title: currentUser.title || 'عضو جديد',
+            note: '',
+            requestedDepartmentId: parsed.data.requestedDepartmentId,
+            secondaryDepartmentId: secondaryDept,
+            onboardingCompleted: true,
+            status: 'pending',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        await batch.commit();
+
+        const nowIso = new Date().toISOString();
+        setCurrentUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                displayName: cleanFullName,
+                email: cleanEmail,
+                phone: fullPhone,
+                phoneCountryCode: parsed.data.phoneCountryCode,
+                onboardingCompleted: true,
+                onboardingStatus: 'pending_approval',
+                requestedDepartmentId: parsed.data.requestedDepartmentId,
+                secondaryDepartmentId: secondaryDept,
+                updatedAt: nowIso,
+              }
+            : prev
+        );
+        setMyJoinRequest((prev) => ({
+          uid: fbUser.uid,
+          displayName: cleanFullName,
+          email: cleanEmail,
+          phone: fullPhone,
+          phoneCountryCode: parsed.data.phoneCountryCode,
+          photoURL: prev?.photoURL || fbUser.photoURL || undefined,
+          title: prev?.title || currentUser.title || 'عضو جديد',
+          note: prev?.note || '',
+          requestedDepartmentId: parsed.data.requestedDepartmentId,
+          secondaryDepartmentId: secondaryDept,
+          onboardingCompleted: true,
+          status: 'pending',
+          createdAt: prev?.createdAt || nowIso,
+          updatedAt: nowIso,
+        }));
+
+        showToast('تم حفظ بياناتك وإرسال طلب الانضمام للإدارة بنجاح.');
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          error: 'تعذّر حفظ بيانات التسجيل حالياً. تحقق من الاتصال وحاول مجدداً.',
+        };
+      }
+    },
+    [currentUser, fbUser, showToast]
+  );
+
+  const updateMyProfile = useCallback(
+    async (input: UpdateMyProfileInput): Promise<{ ok: boolean; error?: string }> => {
+      if (!fbUser || !currentUser) {
+        return { ok: false, error: 'يجب تسجيل الدخول أولاً.' };
+      }
+
+      const parsed = profileEditSchema.safeParse(input);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: parsed.error.issues[0]?.message || 'تحقق من الحقول المدخلة.',
+        };
+      }
+
+      const cleanFullName = sanitizePlainText(parsed.data.fullName).slice(0, 80);
+      const fullPhone = formatFullPhone(parsed.data.phoneCountryCode, parsed.data.phoneLocal).slice(0, 24);
+      const emailToKeep = (currentUser.email || fbUser.email || 'no-email@pending.local').slice(0, 160);
+      const changedFields: string[] = [];
+      if (cleanFullName !== currentUser.displayName) changedFields.push('الاسم الثلاثي');
+      if (fullPhone !== (currentUser.phone || '')) changedFields.push('رقم الهاتف');
+      if (changedFields.length === 0) {
+        return { ok: true };
+      }
+
+      try {
+        const logId = generateSafeId('log');
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'members', fbUser.uid), {
+          displayName: cleanFullName,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(
+          doc(db, 'users', fbUser.uid, 'private', 'info'),
+          {
+            uid: fbUser.uid,
+            email: emailToKeep,
+            phone: fullPhone,
+            phoneCountryCode: parsed.data.phoneCountryCode,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        batch.set(doc(db, 'audit_logs', logId), {
+          id: logId,
+          actorId: fbUser.uid,
+          actorName: cleanFullName,
+          targetId: fbUser.uid,
+          targetName: cleanFullName,
+          action: 'PROFILE_UPDATED',
+          summary: `تحديث البيانات الشخصية (${changedFields.join('، ')})`,
+          createdAt: serverTimestamp(),
+        });
+        await batch.commit();
+
+        const nowIso = new Date().toISOString();
+        setCurrentUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                displayName: cleanFullName,
+                phone: fullPhone,
+                phoneCountryCode: parsed.data.phoneCountryCode,
+                updatedAt: nowIso,
+              }
+            : prev
+        );
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.uid === fbUser.uid ? { ...m, displayName: cleanFullName, updatedAt: nowIso } : m
+          )
+        );
+        if (currentUser.role === 'admin') {
+          setAuditLogs((prev) => [
+            {
+              id: logId,
+              actorId: fbUser.uid,
+              actorName: cleanFullName,
+              targetId: fbUser.uid,
+              targetName: cleanFullName,
+              action: 'PROFILE_UPDATED',
+              summary: `تحديث البيانات الشخصية (${changedFields.join('، ')})`,
+              createdAt: nowIso,
+            },
+            ...prev,
+          ]);
+        }
+
+        showToast('تم حفظ تحديثات الملف الشخصي وتسجيلها في سجل التدقيق.');
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          error: 'تعذّر حفظ التعديلات حالياً. يرجى المحاولة مجدداً.',
+        };
+      }
+    },
+    [currentUser, fbUser, showToast]
   );
 
   const updateMyJoinRequest = useCallback(
@@ -859,6 +1245,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           title: cleanTitle,
           role: effectiveRole,
           approvalStatus: 'approved',
+          onboardingCompleted: true,
+          onboardingStatus: 'approved',
           departmentIds: finalDepts,
           headDepartmentIds: finalHeadDepts,
           writeDepartmentIds: finalDepts,
@@ -972,6 +1360,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
         batch.update(doc(db, 'members', uid), {
           approvalStatus: 'rejected',
+          onboardingStatus: 'rejected',
           updatedAt: serverTimestamp(),
         });
         await batch.commit();
@@ -1004,6 +1393,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const dept = departments.find((d) => d.id === deptId);
       if (!target || !dept || target.departmentIds.includes(deptId)) return;
 
+      const wasPending = target.approvalStatus !== 'approved';
       const updatedDepts = [...target.departmentIds, deptId];
       const updatedWriteDepts = Array.from(new Set([...target.writeDepartmentIds, deptId]));
 
@@ -1012,6 +1402,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           m.uid === targetUid
             ? {
                 ...m,
+                approvalStatus: wasPending ? 'approved' : m.approvalStatus,
+                onboardingCompleted: wasPending ? true : m.onboardingCompleted,
+                onboardingStatus: wasPending ? 'approved' : m.onboardingStatus,
                 departmentIds: updatedDepts,
                 writeDepartmentIds: updatedWriteDepts,
                 updatedAt: new Date().toISOString(),
@@ -1022,11 +1415,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       try {
         const batch = writeBatch(db);
-        batch.update(doc(db, 'members', targetUid), {
+        const memberUpdate: Record<string, unknown> = {
           departmentIds: updatedDepts,
           writeDepartmentIds: updatedWriteDepts,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (wasPending) {
+          memberUpdate.approvalStatus = 'approved';
+          memberUpdate.onboardingCompleted = true;
+          memberUpdate.onboardingStatus = 'approved';
+        }
+        batch.update(doc(db, 'members', targetUid), memberUpdate);
         batch.set(doc(db, 'departments', deptId, 'members', targetUid), {
           uid: targetUid,
           isHead: false,
@@ -1034,7 +1433,31 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           grantedBy: currentUser.uid,
           grantedAt: serverTimestamp(),
         });
+        if (wasPending) {
+          const pendingReq = joinRequests.find((r) => r.uid === targetUid);
+          if (pendingReq) {
+            batch.update(doc(db, 'join_requests', targetUid), {
+              status: 'approved',
+              reviewedBy: currentUser.displayName,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
         await batch.commit();
+        if (wasPending) {
+          setJoinRequests((prev) =>
+            prev.map((r) =>
+              r.uid === targetUid
+                ? {
+                    ...r,
+                    status: 'approved',
+                    reviewedBy: currentUser.displayName,
+                    updatedAt: new Date().toISOString(),
+                  }
+                : r
+            )
+          );
+        }
       } catch {
         setMembers((prev) => prev.map((m) => (m.uid === targetUid ? target : m)));
         showToast('تعذّر منح الصلاحية في السحابة. تم التراجع عن التغيير.', 'error');
@@ -1046,19 +1469,27 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         actorName: currentUser.displayName,
         targetId: target.uid,
         targetName: target.displayName,
-        action: 'DEPARTMENT_GRANTED',
-        summary: `منح صلاحية الوصول إلى ${dept.name}`,
+        action: wasPending ? 'JOIN_APPROVED' : 'DEPARTMENT_GRANTED',
+        summary: wasPending
+          ? `اعتماد العضو بالسحب والإفلات وإضافته إلى ${dept.name}`
+          : `منح صلاحية الوصول إلى ${dept.name}`,
       });
       await pushNotificationEvent(
-        'ON_DEPARTMENT_ACCESS_GRANTED',
+        wasPending ? 'ON_JOIN_APPROVED' : 'ON_DEPARTMENT_ACCESS_GRANTED',
         [target.uid],
-        `تم منحك صلاحية دخول ${dept.name}`,
-        `أضافك ${currentUser.displayName} إلى ${dept.name}.`,
+        wasPending ? `تم اعتماد حسابك في ${dept.name}` : `تم منحك صلاحية دخول ${dept.name}`,
+        wasPending
+          ? `اعتمدك ${currentUser.displayName} ومنحك صلاحية الدخول إلى ${dept.name}.`
+          : `أضافك ${currentUser.displayName} إلى ${dept.name}.`,
         `dept-${deptId}` as AppRoute
       );
-      showToast(`تمت إضافة ${target.displayName} إلى ${dept.name}`);
+      showToast(
+        wasPending
+          ? `تم اعتماد ${target.displayName} وإضافته إلى ${dept.name}`
+          : `تمت إضافة ${target.displayName} إلى ${dept.name}`
+      );
     },
-    [appendAuditLog, currentUser, departments, members, pushNotificationEvent, showToast]
+    [appendAuditLog, currentUser, departments, joinRequests, members, pushNotificationEvent, showToast]
   );
 
   const removeMemberFromDepartment = useCallback(
@@ -1600,10 +2031,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [currentUser?.uid, notifications]);
 
+  const authEmail = fbUser?.email || currentUser?.email || '';
+  const authEmailReadOnly = Boolean(fbUser?.email);
+
   const value: PortalContextValue = {
     authReady,
     workspaceLoading,
     sessionMode,
+    authEmail,
+    authEmailReadOnly,
     currentUser,
     myJoinRequest,
     joinRequests,
@@ -1626,6 +2062,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     loginWithEmail,
     registerWithEmail,
     logout,
+    completeOnboarding,
+    updateMyProfile,
     updateMyJoinRequest,
     approveJoinRequest,
     rejectJoinRequest,

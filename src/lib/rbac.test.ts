@@ -19,6 +19,8 @@ const makeMember = (overrides: Partial<MemberProfile> = {}): MemberProfile => ({
   title: 'مصمم',
   role: 'member',
   approvalStatus: 'approved',
+  onboardingCompleted: true,
+  onboardingStatus: 'approved',
   points: 0,
   departmentIds: [],
   headDepartmentIds: [],

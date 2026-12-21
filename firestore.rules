@@ -128,13 +128,17 @@ service cloud.firestore {
 
     function isValidMember(data) {
       return data.keys().hasAll(['uid', 'displayName', 'title', 'role', 'approvalStatus', 'points', 'departmentIds', 'headDepartmentIds', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'role', 'approvalStatus', 'points', 'departmentIds', 'headDepartmentIds', 'writeDepartmentIds', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'points', 'departmentIds', 'headDepartmentIds', 'writeDepartmentIds', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         isStringBounded(data.displayName, 2, 80) &&
         isStringBounded(data.title, 2, 80) &&
         (!('photoURL' in data) || isStringBounded(data.photoURL, 0, 500)) &&
         data.role in ['admin', 'head', 'member'] &&
         data.approvalStatus in ['pending', 'approved', 'rejected'] &&
+        (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
+        (!('onboardingStatus' in data) || data.onboardingStatus in ['incomplete', 'pending_approval', 'approved', 'rejected']) &&
+        (!('requestedDepartmentId' in data) || data.requestedDepartmentId == null || data.requestedDepartmentId in ['management', 'planning', 'ideas']) &&
+        (!('secondaryDepartmentId' in data) || data.secondaryDepartmentId == null || data.secondaryDepartmentId in ['management', 'planning', 'ideas']) &&
         data.points is int &&
         data.points >= -100000 && data.points <= 1000000 &&
         isBoundedStringArray(data.departmentIds, 10) &&
@@ -146,13 +150,18 @@ service cloud.firestore {
 
     function isValidJoinRequest(data) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'title', 'note', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'title', 'note', 'status', 'adminNote', 'reviewedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'phoneCountryCode', 'photoURL', 'title', 'note', 'requestedDepartmentId', 'secondaryDepartmentId', 'onboardingCompleted', 'status', 'adminNote', 'reviewedBy', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         isStringBounded(data.displayName, 2, 80) &&
         isStringBounded(data.email, 3, 160) &&
+        (!('phone' in data) || isStringBounded(data.phone, 0, 24)) &&
+        (!('phoneCountryCode' in data) || isStringBounded(data.phoneCountryCode, 0, 8)) &&
         (!('photoURL' in data) || isStringBounded(data.photoURL, 0, 500)) &&
         isStringBounded(data.title, 2, 80) &&
         isStringBounded(data.note, 0, 500) &&
+        (!('requestedDepartmentId' in data) || data.requestedDepartmentId == null || data.requestedDepartmentId in ['management', 'planning', 'ideas']) &&
+        (!('secondaryDepartmentId' in data) || data.secondaryDepartmentId == null || data.secondaryDepartmentId in ['management', 'planning', 'ideas']) &&
+        (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
         data.status in ['pending', 'approved', 'rejected'] &&
         (!('adminNote' in data) || isStringBounded(data.adminNote, 0, 400)) &&
         (!('reviewedBy' in data) || isStringBounded(data.reviewedBy, 0, 80)) &&
@@ -162,9 +171,11 @@ service cloud.firestore {
 
     function isValidPrivateInfo(data) {
       return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'phoneCountryCode', 'updatedAt']) &&
         isValidId(data.uid) &&
         isStringBounded(data.email, 3, 160) &&
+        (!('phone' in data) || isStringBounded(data.phone, 0, 24)) &&
+        (!('phoneCountryCode' in data) || isStringBounded(data.phoneCountryCode, 0, 8)) &&
         data.updatedAt is timestamp;
     }
 
@@ -266,7 +277,7 @@ service cloud.firestore {
         data.keys().hasOnly(['id', 'recipientId', 'type', 'title', 'message', 'read', 'link', 'createdAt']) &&
         isValidId(data.id) &&
         isValidId(data.recipientId) &&
-        data.type in ['ON_ROLE_CHANGED', 'ON_DEPARTMENT_ACCESS_GRANTED', 'ON_POINTS_AWARDED', 'ON_IDEA_SUBMITTED', 'ON_IDEA_STATUS_UPDATED', 'ON_JOIN_REQUEST', 'ON_JOIN_APPROVED', 'ON_CHAT_MENTION', 'ON_CHAT_ANNOUNCEMENT'] &&
+        data.type in ['ON_ROLE_CHANGED', 'ON_DEPARTMENT_ACCESS_GRANTED', 'ON_POINTS_AWARDED', 'ON_IDEA_SUBMITTED', 'ON_IDEA_STATUS_UPDATED', 'ON_JOIN_REQUEST', 'ON_JOIN_APPROVED', 'ON_USER_ONBOARDED', 'ON_CHAT_MENTION', 'ON_CHAT_ANNOUNCEMENT'] &&
         isStringBounded(data.title, 2, 120) &&
         isStringBounded(data.message, 2, 400) &&
         data.read is bool &&
@@ -379,7 +390,10 @@ service cloud.firestore {
             incoming().approvalStatus == 'pending' &&
             incoming().points == 0 &&
             incoming().departmentIds.size() == 0 &&
-            incoming().headDepartmentIds.size() == 0
+            incoming().headDepartmentIds.size() == 0 &&
+            (!('writeDepartmentIds' in incoming()) || incoming().writeDepartmentIds.size() == 0) &&
+            (!('onboardingCompleted' in incoming()) || incoming().onboardingCompleted == false) &&
+            (!('onboardingStatus' in incoming()) || incoming().onboardingStatus == 'incomplete')
           )
         );
       allow update: if isVerified() && isValidId(uid) && isValidMember(incoming()) &&
@@ -389,7 +403,20 @@ service cloud.firestore {
         (
           isAdmin() || (
             isOwner(uid) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'photoURL', 'updatedAt'])
+            incoming().role == existing().role &&
+            incoming().approvalStatus == existing().approvalStatus &&
+            incoming().points == existing().points &&
+            incoming().departmentIds == existing().departmentIds &&
+            incoming().headDepartmentIds == existing().headDepartmentIds &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'photoURL', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt']) &&
+            (
+              !incoming().diff(existing()).affectedKeys().hasAny(['onboardingStatus']) ||
+              (existing().approvalStatus != 'approved' && incoming().onboardingStatus == 'pending_approval')
+            ) &&
+            (
+              !incoming().diff(existing()).affectedKeys().hasAny(['onboardingCompleted']) ||
+              (incoming().onboardingCompleted == true && (!('onboardingCompleted' in existing()) || existing().onboardingCompleted == false))
+            )
           )
         );
       allow delete: if isAdmin() && isValidId(uid);
@@ -412,7 +439,7 @@ service cloud.firestore {
           isAdmin() || (
             isOwner(uid) &&
             incoming().status == 'pending' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'note', 'status', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'phoneCountryCode', 'title', 'note', 'requestedDepartmentId', 'secondaryDepartmentId', 'onboardingCompleted', 'status', 'updatedAt'])
           )
         );
       allow delete: if isAdmin() && isValidId(uid);
@@ -523,14 +550,18 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 10. Immutable Audit Logs (Admin Only)
+    // 10. Immutable Audit Logs (Admin full access; members may log their own PROFILE_UPDATED)
     match /audit_logs/{logId} {
       allow get: if isValidId(logId) && isAdmin();
       allow list: if isAdmin();
-      allow create: if isAdmin() && isValidId(logId) && isValidAuditLog(incoming()) &&
+      allow create: if isValidId(logId) && isValidAuditLog(incoming()) &&
         incoming().id == logId &&
         incoming().actorId == request.auth.uid &&
-        incoming().createdAt == request.time;
+        incoming().createdAt == request.time &&
+        (
+          isAdmin() ||
+          (isVerified() && incoming().targetId == request.auth.uid && incoming().action == 'PROFILE_UPDATED')
+        );
       allow update: if false;
       allow delete: if false;
     }
@@ -546,7 +577,8 @@ service cloud.firestore {
         (
           isAdmin() ||
           (incoming().type == 'ON_IDEA_SUBMITTED' && hasDeptAccess('ideas')) ||
-          (incoming().type == 'ON_CHAT_MENTION' && isApprovedMember())
+          (incoming().type == 'ON_CHAT_MENTION' && isApprovedMember()) ||
+          (incoming().type == 'ON_USER_ONBOARDED' && incoming().link == 'admin-roles' && exists(/databases/$(database)/documents/admins/$(incoming().recipientId)))
         );
       allow update: if isVerified() && isValidId(notifId) && isValidNotification(incoming()) &&
         existing().recipientId == request.auth.uid &&

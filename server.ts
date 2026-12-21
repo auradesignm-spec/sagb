@@ -84,6 +84,10 @@ async function fetchFirestoreDoc(docPath: string, idToken: string): Promise<Reco
 
 const app = express();
 app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  next();
+});
 
 // Serve validated custom stickers with strict MIME, nosniff, and CDN-ready immutable caching
 app.get('/api/stickers/file/:filename', (req, res) => {

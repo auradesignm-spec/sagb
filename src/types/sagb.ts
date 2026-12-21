@@ -2,6 +2,8 @@ export type UserRole = 'admin' | 'head' | 'member';
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
+export type OnboardingStatus = 'incomplete' | 'pending_approval' | 'approved' | 'rejected';
+
 export type DepartmentSlug = 'management' | 'planning' | 'ideas';
 
 export type IdeaStatus = 'new' | 'reviewing' | 'approved' | 'rejected';
@@ -18,6 +20,7 @@ export type NotificationType =
   | 'ON_IDEA_STATUS_UPDATED'
   | 'ON_JOIN_REQUEST'
   | 'ON_JOIN_APPROVED'
+  | 'ON_USER_ONBOARDED'
   | 'ON_CHAT_MENTION'
   | 'ON_CHAT_ANNOUNCEMENT';
 
@@ -141,9 +144,15 @@ export interface MemberProfile {
   displayName: string;
   title: string;
   email?: string;
+  phone?: string;
+  phoneCountryCode?: string;
   photoURL?: string;
   role: UserRole;
   approvalStatus: ApprovalStatus;
+  onboardingCompleted: boolean;
+  onboardingStatus: OnboardingStatus;
+  requestedDepartmentId?: DepartmentSlug | null;
+  secondaryDepartmentId?: DepartmentSlug | null;
   points: number;
   departmentIds: DepartmentSlug[];
   headDepartmentIds: DepartmentSlug[];
@@ -157,9 +166,14 @@ export interface JoinRequest {
   uid: string;
   displayName: string;
   email: string;
+  phone?: string;
+  phoneCountryCode?: string;
   photoURL?: string;
   title: string;
   note: string;
+  requestedDepartmentId?: DepartmentSlug | null;
+  secondaryDepartmentId?: DepartmentSlug | null;
+  onboardingCompleted?: boolean;
   status: ApprovalStatus;
   adminNote?: string;
   reviewedBy?: string;

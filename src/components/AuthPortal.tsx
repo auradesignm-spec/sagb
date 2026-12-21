@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ExternalLink, ShieldCheck } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import { SEED_HERO_IMAGE } from '../data/seedData';
+import { formatAuthError, type AuthErrorDisplay } from '../lib/authErrors';
 import { loginSchema, registerSchema } from '../lib/validation';
 
 export const AuthPortal: React.FC = () => {
@@ -12,20 +13,25 @@ export const AuthPortal: React.FC = () => {
   const [title, setTitle] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
+  const [errorInfo, setErrorInfo] = useState<AuthErrorDisplay | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const setPlainError = (message: string) => {
+    setErrorInfo({ message, code: null, suggestNewTab: false, showCode: false });
+  };
+
   const handleGoogle = async () => {
-    setError('');
+    setErrorInfo(null);
     setSubmitting(true);
     try {
       await loginWithGoogle();
     } catch (err) {
-      setError(
-        err instanceof Error && err.message.includes('popup-closed')
-          ? 'تم إغلاق نافذة تسجيل الدخول قبل الإتمام.'
-          : 'تعذّر تسجيل الدخول عبر Google حالياً. تأكد من السماح بالنوافذ المنبثقة وحاول مجدداً.'
+      const formatted = formatAuthError(
+        err,
+        'google',
+        typeof window !== 'undefined' ? window.location.hostname : undefined
       );
+      setErrorInfo(formatted);
     } finally {
       setSubmitting(false);
     }
@@ -33,13 +39,13 @@ export const AuthPortal: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    setErrorInfo(null);
     setSubmitting(true);
     try {
       if (mode === 'login') {
         const parsed = loginSchema.safeParse({ email, password });
         if (!parsed.success) {
-          setError(parsed.error.issues[0]?.message || 'بيانات الدخول غير صحيحة.');
+          setPlainError(parsed.error.issues[0]?.message || 'بيانات الدخول غير صحيحة.');
           setSubmitting(false);
           return;
         }
@@ -47,7 +53,7 @@ export const AuthPortal: React.FC = () => {
       } else {
         const parsed = registerSchema.safeParse({ displayName, title, email, password });
         if (!parsed.success) {
-          setError(parsed.error.issues[0]?.message || 'يرجى التحقق من الحقول المطلوبة.');
+          setPlainError(parsed.error.issues[0]?.message || 'يرجى التحقق من الحقول المطلوبة.');
           setSubmitting(false);
           return;
         }
@@ -59,18 +65,13 @@ export const AuthPortal: React.FC = () => {
         );
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('operation-not-allowed')) {
-        setError(
-          'تسجيل الدخول بالبريد الإلكتروني غير مفعّل بعد في إعدادات Firebase. استخدم زر Google للمتابعة.'
-        );
-      } else if (msg.includes('invalid-credential') || msg.includes('wrong-password')) {
-        setError('البريد الإلكتروني أو كلمة المرور غير صحيحة.');
-      } else if (msg.includes('email-already-in-use')) {
-        setError('هذا البريد الإلكتروني مسجل مسبقاً.');
-      } else {
-        setError('تعذّر إتمام الطلب. تحقق من البيانات وحاول مجدداً.');
-      }
+      setErrorInfo(
+        formatAuthError(
+          err,
+          'email',
+          typeof window !== 'undefined' ? window.location.hostname : undefined
+        )
+      );
     } finally {
       setSubmitting(false);
     }
@@ -150,7 +151,7 @@ export const AuthPortal: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setMode('login');
-                  setError('');
+                  setErrorInfo(null);
                 }}
                 className={`py-2 text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                   mode === 'login'
@@ -164,7 +165,7 @@ export const AuthPortal: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setMode('register');
-                  setError('');
+                  setErrorInfo(null);
                 }}
                 className={`py-2 text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                   mode === 'register'
@@ -176,12 +177,34 @@ export const AuthPortal: React.FC = () => {
               </button>
             </div>
 
-            {error && (
+            {errorInfo && (
               <div
                 role="alert"
-                className="mb-5 p-3.5 rounded-lg bg-red-500/10 border border-red-500/30 text-sm text-red-300 leading-relaxed"
+                className="mb-5 p-3.5 rounded-lg bg-red-500/10 border border-red-500/30 text-sm text-red-200 leading-relaxed space-y-2.5"
               >
-                {error}
+                <p>{errorInfo.message}</p>
+                {(errorInfo.showCode || errorInfo.suggestNewTab) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-red-500/20 text-xs">
+                    {errorInfo.showCode && errorInfo.code ? (
+                      <span dir="ltr" className="font-mono text-red-300/90">
+                        {errorInfo.code}
+                      </span>
+                    ) : (
+                      <span />
+                    )}
+                    {errorInfo.suggestNewTab && (
+                      <a
+                        href={typeof window !== 'undefined' ? window.location.href : '/'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 font-semibold text-white hover:text-[#FF4D58] underline underline-offset-4 transition-colors whitespace-nowrap"
+                      >
+                        <span>فتح في تبويب مستقل</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

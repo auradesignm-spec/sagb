@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Clock, LogOut, RefreshCw, Send, XCircle } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
+import { departmentLabelArabic } from '../lib/onboarding';
 import { joinRequestUpdateSchema } from '../lib/validation';
 import { Avatar } from './Avatar';
 
@@ -16,6 +17,10 @@ export const PendingApprovalView: React.FC = () => {
   if (!currentUser) return null;
 
   const isRejected = currentUser.approvalStatus === 'rejected';
+  const displayedPhone = currentUser.phone || myJoinRequest?.phone;
+  const displayedDept = currentUser.requestedDepartmentId || myJoinRequest?.requestedDepartmentId;
+  const displayedSecondaryDept =
+    currentUser.secondaryDepartmentId || myJoinRequest?.secondaryDepartmentId;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,28 +62,53 @@ export const PendingApprovalView: React.FC = () => {
             </button>
           </div>
 
-          <div className="flex items-center gap-4 p-4 rounded-xl bg-[#0F0F13] border border-white/[0.08]">
-            <Avatar name={currentUser.displayName} src={currentUser.photoURL} size="lg" />
-            <div className="min-w-0">
-              <div className="text-base font-extrabold text-white truncate">
-                {currentUser.displayName}
-              </div>
-              <div className="text-xs text-[#A1A1AA] truncate">
-                {myJoinRequest?.email || 'حساب مسجّل عبر بوابة ساجب'}
-              </div>
-              <div
-                className={`inline-flex items-center gap-1.5 text-xs font-bold mt-1.5 ${
-                  isRejected ? 'text-red-400' : 'text-amber-400'
-                }`}
-              >
-                {isRejected ? (
-                  <XCircle className="w-3.5 h-3.5" />
-                ) : (
-                  <Clock className="w-3.5 h-3.5" />
-                )}
-                <span>{isRejected ? 'تم رفض طلب الانضمام' : 'طلب الانضمام قيد المراجعة'}</span>
+          <div className="p-4 rounded-xl bg-[#0F0F13] border border-white/[0.08] space-y-3">
+            <div className="flex items-center gap-4">
+              <Avatar name={currentUser.displayName} src={currentUser.photoURL} size="lg" />
+              <div className="min-w-0">
+                <div className="text-base font-extrabold text-white truncate">
+                  {currentUser.displayName}
+                </div>
+                <div className="text-xs text-[#A1A1AA] truncate font-mono" dir="ltr">
+                  {currentUser.email || myJoinRequest?.email || 'حساب مسجّل عبر بوابة ساجب'}
+                </div>
+                <div
+                  className={`inline-flex items-center gap-1.5 text-xs font-bold mt-1.5 ${
+                    isRejected ? 'text-red-400' : 'text-amber-400'
+                  }`}
+                >
+                  {isRejected ? (
+                    <XCircle className="w-3.5 h-3.5" />
+                  ) : (
+                    <Clock className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isRejected ? 'تم رفض طلب الانضمام' : 'طلب الانضمام قيد المراجعة'}</span>
+                </div>
               </div>
             </div>
+            {(displayedPhone || displayedDept) && (
+              <div className="pt-3 border-t border-white/[0.06] grid sm:grid-cols-2 gap-2 text-xs text-zinc-300">
+                {displayedPhone && (
+                  <div>
+                    <span className="text-zinc-500">الهاتف: </span>
+                    <span dir="ltr" className="font-mono text-white">
+                      {displayedPhone}
+                    </span>
+                  </div>
+                )}
+                {displayedDept && (
+                  <div>
+                    <span className="text-zinc-500">القسم المطلوب: </span>
+                    <span className="font-semibold text-white">
+                      {departmentLabelArabic(displayedDept)}
+                      {displayedSecondaryDept
+                        ? ` · (${departmentLabelArabic(displayedSecondaryDept)})`
+                        : ''}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5">

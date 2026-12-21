@@ -12,24 +12,32 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core';
 import {
+  Clock,
   Crown,
   GripVertical,
   Lock,
+  Mail,
   PenLine,
+  Phone,
   Plus,
   Trash2,
 } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import { MAX_HEADS_PER_DEPARTMENT } from '../config/ideaFormFields';
+import { departmentLabelArabic } from '../lib/onboarding';
 import { formatMembersCount, isAdminUser, roleLabelArabic } from '../lib/rbac';
-import type { Department, DepartmentSlug, MemberProfile } from '../types/sagb';
+import type { Department, DepartmentSlug, JoinRequest, MemberProfile } from '../types/sagb';
 import { Avatar } from './Avatar';
 
 const DraggablePoolMember: React.FC<{
   member: MemberProfile;
+  joinReq?: JoinRequest;
   departments: Department[];
   onQuickAdd: (uid: string, deptId: DepartmentSlug) => void;
-}> = ({ member, departments, onQuickAdd }) => {
+}> = ({ member, joinReq, departments, onQuickAdd }) => {
+  const isPending = member.approvalStatus !== 'approved';
+  const requestedDept = member.requestedDepartmentId || joinReq?.requestedDepartmentId || null;
+  const secondaryDept = member.secondaryDepartmentId || joinReq?.secondaryDepartmentId || null;
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: `pool:${member.uid}`,
     data: { uid: member.uid, member },
@@ -43,28 +51,55 @@ const DraggablePoolMember: React.FC<{
     <div
       ref={setNodeRef}
       style={style}
-      className={`p-3 rounded-lg bg-[#0F0F13] border border-white/[0.08] flex flex-col gap-2.5 transition-opacity ${
-        isDragging ? 'opacity-40' : 'opacity-100'
-      }`}
+      className={`p-3 rounded-lg border flex flex-col gap-2.5 transition-opacity ${
+        isPending
+          ? 'bg-[#19130D] border-amber-500/40 shadow-[0_0_16px_rgba(245,158,11,0.08)]'
+          : 'bg-[#0F0F13] border-white/[0.08]'
+      } ${isDragging ? 'opacity-40' : 'opacity-100'}`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start gap-2.5 min-w-0">
           <button
             type="button"
             aria-label={`سحب ${member.displayName}`}
             {...listeners}
             {...attributes}
-            className="p-1 text-zinc-500 hover:text-white cursor-grab active:cursor-grabbing shrink-0"
+            className="p-1 mt-0.5 text-zinc-500 hover:text-white cursor-grab active:cursor-grabbing shrink-0"
           >
             <GripVertical className="w-4 h-4" />
           </button>
           <Avatar name={member.displayName} src={member.photoURL} size="sm" />
-          <div className="min-w-0">
+          <div className="min-w-0 space-y-0.5">
             <div className="text-sm font-bold text-white truncate">{member.displayName}</div>
-            <div className="text-xs text-[#A1A1AA] truncate">
-              {roleLabelArabic(member.role)} ·{' '}
-              <span className="font-mono tabular-nums">{member.points}</span>
-            </div>
+            {isPending ? (
+              <div className="space-y-1 text-[11px] text-zinc-300 pt-0.5">
+                {joinReq?.email && (
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Mail className="w-3 h-3 text-zinc-500 shrink-0" />
+                    <span dir="ltr" className="font-mono truncate">
+                      {joinReq.email}
+                    </span>
+                  </div>
+                )}
+                {joinReq?.phone && (
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Phone className="w-3 h-3 text-zinc-500 shrink-0" />
+                    <span dir="ltr" className="font-mono truncate">
+                      {joinReq.phone}
+                    </span>
+                  </div>
+                )}
+                <div className="text-amber-300 font-semibold">
+                  القسم المطلوب: {departmentLabelArabic(requestedDept)}
+                  {secondaryDept ? ` (ثانوي: ${departmentLabelArabic(secondaryDept)})` : ''}
+                </div>
+              </div>
+            ) : (
+              <div className="text-xs text-[#A1A1AA] truncate">
+                {roleLabelArabic(member.role)} ·{' '}
+                <span className="font-mono tabular-nums">{member.points}</span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -73,6 +108,7 @@ const DraggablePoolMember: React.FC<{
       <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/[0.06]">
         {departments.map((d) => {
           const alreadyIn = member.departmentIds.includes(d.id);
+          const isPreferred = isPending && requestedDept === d.id;
           return (
             <button
               key={d.id}
@@ -82,6 +118,8 @@ const DraggablePoolMember: React.FC<{
               className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition-colors whitespace-nowrap ${
                 alreadyIn
                   ? 'text-zinc-600 bg-white/[0.02] cursor-default'
+                  : isPreferred
+                  ? 'text-white bg-[#E50914] hover:bg-[#FF1E2D] cursor-pointer'
                   : 'text-zinc-200 bg-white/[0.06] hover:bg-[#E50914] hover:text-white cursor-pointer'
               }`}
             >
@@ -210,6 +248,7 @@ export const AdminRolesView: React.FC = () => {
   const {
     currentUser,
     members,
+    joinRequests,
     departments,
     grantMemberToDepartment,
     removeMemberFromDepartment,
@@ -239,9 +278,20 @@ export const AdminRolesView: React.FC = () => {
     );
   }
 
-  const filteredMembers = members.filter((m) =>
-    `${m.displayName} ${m.title}`.toLowerCase().includes(search.trim().toLowerCase())
+  const joinReqByUid = new Map(joinRequests.map((r) => [r.uid, r]));
+  const queryText = search.trim().toLowerCase();
+  const filteredMembers = members.filter((m) => {
+    const req = joinReqByUid.get(m.uid);
+    const haystack = `${m.displayName} ${m.title} ${req?.email || ''} ${req?.phone || ''} ${departmentLabelArabic(
+      m.requestedDepartmentId || req?.requestedDepartmentId
+    )}`.toLowerCase();
+    return haystack.includes(queryText);
+  });
+
+  const pendingOnboardingMembers = filteredMembers.filter(
+    (m) => m.approvalStatus === 'pending' && m.onboardingCompleted
   );
+  const approvedMembers = filteredMembers.filter((m) => m.approvalStatus === 'approved');
 
   const handleDragStart = (event: DragStartEvent) => {
     const member = event.active.data.current?.member as MemberProfile | undefined;
@@ -266,41 +316,69 @@ export const AdminRolesView: React.FC = () => {
             لوحة إدارة الصلاحيات والأقسام
           </h2>
           <p className="text-sm text-[#A1A1AA]">
-            اسحب بطاقة العضو وأفلتها في عمود القسم لمنحه صلاحية الدخول فوراً، أو استخدم أزرار الإضافة السريعة.
+            اسحب بطاقة العضو وأفلتها في عمود القسم لمنحه صلاحية الدخول فوراً، أو اعتمد المسجلين الجدد مباشرة بالسحب والإفلات.
           </p>
         </div>
         <input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="ابحث عن عضو..."
+          placeholder="ابحث بالاسم أو البريد أو الهاتف..."
           aria-label="ابحث عن عضو"
-          className="w-full sm:w-64 px-4 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914]"
+          className="w-full sm:w-72 px-4 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914]"
         />
       </div>
 
       <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
         <div className="grid xl:grid-cols-12 gap-5 items-start">
           {/* Member Pool */}
-          <section className="xl:col-span-3 sagb-panel rounded-xl p-4 space-y-3">
-            <div className="pb-3 border-b border-white/[0.08] flex items-center justify-between">
-              <h3 className="text-sm font-extrabold text-white">جميع الأعضاء</h3>
-              <span className="font-mono text-xs text-[#A1A1AA] tabular-nums">
-                {filteredMembers.length}
-              </span>
-            </div>
-            <div className="space-y-2.5 max-h-[calc(100vh-210px)] overflow-y-auto pl-1">
-              {filteredMembers.map((member) => (
-                <DraggablePoolMember
-                  key={member.uid}
-                  member={member}
-                  departments={departments}
-                  onQuickAdd={(uid, deptId) => void grantMemberToDepartment(uid, deptId)}
-                />
-              ))}
-              {filteredMembers.length === 0 && (
-                <div className="py-6 text-center text-xs text-zinc-500">لا توجد نتائج مطابقة.</div>
-              )}
+          <section className="xl:col-span-3 space-y-4">
+            {pendingOnboardingMembers.length > 0 && (
+              <div className="sagb-panel rounded-xl p-4 space-y-3 border border-amber-500/35">
+                <div className="pb-2.5 border-b border-amber-500/20 flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-extrabold text-amber-300 flex items-center gap-1.5">
+                    <Clock className="w-4 h-4 shrink-0" />
+                    <span>بانتظار الاعتماد</span>
+                  </h3>
+                  <span className="font-mono text-xs font-bold text-amber-300 tabular-nums">
+                    {pendingOnboardingMembers.length}
+                  </span>
+                </div>
+                <div className="space-y-2.5 max-h-96 overflow-y-auto pl-1">
+                  {pendingOnboardingMembers.map((member) => (
+                    <DraggablePoolMember
+                      key={member.uid}
+                      member={member}
+                      joinReq={joinReqByUid.get(member.uid)}
+                      departments={departments}
+                      onQuickAdd={(uid, deptId) => void grantMemberToDepartment(uid, deptId)}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="sagb-panel rounded-xl p-4 space-y-3">
+              <div className="pb-3 border-b border-white/[0.08] flex items-center justify-between">
+                <h3 className="text-sm font-extrabold text-white">الأعضاء المعتمدون</h3>
+                <span className="font-mono text-xs text-[#A1A1AA] tabular-nums">
+                  {approvedMembers.length}
+                </span>
+              </div>
+              <div className="space-y-2.5 max-h-[calc(100vh-260px)] overflow-y-auto pl-1">
+                {approvedMembers.map((member) => (
+                  <DraggablePoolMember
+                    key={member.uid}
+                    member={member}
+                    joinReq={joinReqByUid.get(member.uid)}
+                    departments={departments}
+                    onQuickAdd={(uid, deptId) => void grantMemberToDepartment(uid, deptId)}
+                  />
+                ))}
+                {approvedMembers.length === 0 && (
+                  <div className="py-6 text-center text-xs text-zinc-500">لا توجد نتائج مطابقة.</div>
+                )}
+              </div>
             </div>
           </section>
 

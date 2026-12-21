@@ -1,0 +1,162 @@
+import { z } from 'zod';
+import type { DepartmentSlug } from '../types/sagb';
+
+export interface CountryDialOption {
+  code: string;
+  dialCode: string;
+  labelAr: string;
+}
+
+export const COUNTRY_DIAL_OPTIONS: CountryDialOption[] = [
+  { code: 'SA', dialCode: '+966', labelAr: 'السعودية (+966)' },
+  { code: 'AE', dialCode: '+971', labelAr: 'الإمارات (+971)' },
+  { code: 'JO', dialCode: '+962', labelAr: 'الأردن (+962)' },
+  { code: 'EG', dialCode: '+20', labelAr: 'مصر (+20)' },
+  { code: 'KW', dialCode: '+965', labelAr: 'الكويت (+965)' },
+  { code: 'QA', dialCode: '+974', labelAr: 'قطر (+974)' },
+  { code: 'BH', dialCode: '+973', labelAr: 'البحرين (+973)' },
+  { code: 'OM', dialCode: '+968', labelAr: 'عُمان (+968)' },
+  { code: 'IQ', dialCode: '+964', labelAr: 'العراق (+964)' },
+  { code: 'PS', dialCode: '+970', labelAr: 'فلسطين (+970)' },
+  { code: 'LB', dialCode: '+961', labelAr: 'لبنان (+961)' },
+  { code: 'MA', dialCode: '+212', labelAr: 'المغرب (+212)' },
+  { code: 'TN', dialCode: '+216', labelAr: 'تونس (+216)' },
+  { code: 'DZ', dialCode: '+213', labelAr: 'الجزائر (+213)' },
+  { code: 'TR', dialCode: '+90', labelAr: 'تركيا (+90)' },
+  { code: 'GB', dialCode: '+44', labelAr: 'المملكة المتحدة (+44)' },
+  { code: 'US', dialCode: '+1', labelAr: 'الولايات المتحدة / كندا (+1)' },
+  { code: 'DE', dialCode: '+49', labelAr: 'ألمانيا (+49)' },
+  { code: 'FR', dialCode: '+33', labelAr: 'فرنسا (+33)' },
+];
+
+export const DEPARTMENT_OPTIONS: { id: DepartmentSlug; labelAr: string; descAr: string }[] = [
+  { id: 'management', labelAr: 'قسم الإدارة', descAr: 'التنسيق التشغيلي والإعلانات والتدقيق' },
+  { id: 'planning', labelAr: 'قسم التخطيط', descAr: 'إدارة المهام والخطط والمواعيد' },
+  { id: 'ideas', labelAr: 'قسم الأفكار', descAr: 'طرح الأفكار الإبداعية ومراجعتها' },
+];
+
+const UNSAFE_MARKUP_RE = /<|>|script\s*:|javascript\s*:|on\w+\s*=/i;
+
+export function normalizeSpaces(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+export function hasUnsafeMarkup(value: string): boolean {
+  return UNSAFE_MARKUP_RE.test(value);
+}
+
+export function countNameParts(value: string): number {
+  const cleaned = normalizeSpaces(value);
+  if (!cleaned) return 0;
+  return cleaned.split(' ').filter((part) => part.length >= 2).length;
+}
+
+export function normalizePhoneDigits(raw: string): string {
+  return raw.replace(/[^\d]/g, '').replace(/^00/, '');
+}
+
+export function formatFullPhone(dialCode: string, localNumber: string): string {
+  const cleanDial = dialCode.trim().startsWith('+')
+    ? dialCode.trim()
+    : dialCode.trim()
+    ? `+${dialCode.replace(/[^\d]/g, '')}`
+    : '';
+  const digits = localNumber.replace(/[^\d]/g, '').replace(/^0+/, '');
+  return cleanDial ? `${cleanDial}${digits}` : digits;
+}
+
+export function departmentLabelArabic(slug?: DepartmentSlug | null): string {
+  if (!slug) return 'غير محدد';
+  return DEPARTMENT_OPTIONS.find((d) => d.id === slug)?.labelAr || slug;
+}
+
+export function splitStoredPhone(fullPhone: string, fallbackDialCode = ''): {
+  dialCode: string;
+  localNumber: string;
+} {
+  const trimmed = fullPhone.trim();
+  if (!trimmed) return { dialCode: fallbackDialCode, localNumber: '' };
+  if (fallbackDialCode && trimmed.startsWith(fallbackDialCode)) {
+    return {
+      dialCode: fallbackDialCode,
+      localNumber: trimmed.slice(fallbackDialCode.length).trim(),
+    };
+  }
+  const sorted = [...COUNTRY_DIAL_OPTIONS].sort((a, b) => b.dialCode.length - a.dialCode.length);
+  for (const opt of sorted) {
+    if (trimmed.startsWith(opt.dialCode)) {
+      return {
+        dialCode: opt.dialCode,
+        localNumber: trimmed.slice(opt.dialCode.length).trim(),
+      };
+    }
+  }
+  return { dialCode: fallbackDialCode, localNumber: trimmed.replace(/[^\d]/g, '') };
+}
+
+export const tripleNameSchema = z
+  .string()
+  .trim()
+  .transform(normalizeSpaces)
+  .refine((val) => !hasUnsafeMarkup(val), 'الاسم يحتوي على رموز غير مسموح بها')
+  .refine((val) => val.length >= 6 && val.length <= 80, 'الاسم الثلاثي يجب أن يكون بين 6 و 80 حرفاً')
+  .refine((val) => countNameParts(val) >= 3, 'يرجى إدخال الاسم الثلاثي كاملاً (3 مقاطع على الأقل)');
+
+export const phoneCountryCodeSchema = z
+  .string()
+  .trim()
+  .min(2, 'اختر رمز الدولة أولاً')
+  .regex(/^\+\d{1,4}$/, 'رمز الدولة غير صالح');
+
+export const phoneLocalSchema = z
+  .string()
+  .trim()
+  .refine((val) => !hasUnsafeMarkup(val), 'رقم الهاتف يحتوي على رموز غير صالحة')
+  .transform((val) => val.replace(/[\s\-()]/g, ''))
+  .refine((val) => /^\d{6,14}$/.test(val), 'أدخل رقم هاتف صالحاً (6 إلى 14 رقماً بدون رموز)');
+
+export const onboardingSubmissionSchema = z
+  .object({
+    fullName: tripleNameSchema,
+    email: z.string().trim().email('أدخل بريداً إلكترونياً صحيحاً').max(160),
+    phoneCountryCode: phoneCountryCodeSchema,
+    phoneLocal: phoneLocalSchema,
+    requestedDepartmentId: z.enum(['management', 'planning', 'ideas'], {
+      error: 'اختر القسم المطلوب',
+    }),
+    secondaryDepartmentId: z.enum(['management', 'planning', 'ideas', '']).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.secondaryDepartmentId && val.secondaryDepartmentId === val.requestedDepartmentId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['secondaryDepartmentId'],
+        message: 'القسم الثانوي يجب أن يكون مختلفاً عن القسم الأساسي',
+      });
+    }
+    const totalDigits = normalizePhoneDigits(formatFullPhone(val.phoneCountryCode, val.phoneLocal));
+    if (totalDigits.length < 8 || totalDigits.length > 15) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['phoneLocal'],
+        message: 'إجمالي أرقام الهاتف مع رمز الدولة يجب أن يكون بين 8 و 15 رقماً',
+      });
+    }
+  });
+
+export const profileEditSchema = z
+  .object({
+    fullName: tripleNameSchema,
+    phoneCountryCode: phoneCountryCodeSchema,
+    phoneLocal: phoneLocalSchema,
+  })
+  .superRefine((val, ctx) => {
+    const totalDigits = normalizePhoneDigits(formatFullPhone(val.phoneCountryCode, val.phoneLocal));
+    if (totalDigits.length < 8 || totalDigits.length > 15) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['phoneLocal'],
+        message: 'إجمالي أرقام الهاتف مع رمز الدولة يجب أن يكون بين 8 و 15 رقماً',
+      });
+    }
+  });

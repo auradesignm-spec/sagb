@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Crown, Lock, UserCheck, X } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
+import { departmentLabelArabic } from '../lib/onboarding';
 import { formatArabicDateTime, isAdminUser } from '../lib/rbac';
 import { approveJoinRequestSchema } from '../lib/validation';
 import type { ApprovalStatus, DepartmentSlug, JoinRequest, UserRole } from '../types/sagb';
@@ -11,7 +12,9 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
 
   const [title, setTitle] = useState(req.title);
   const [role, setRole] = useState<UserRole>('member');
-  const [selectedDepts, setSelectedDepts] = useState<DepartmentSlug[]>(['ideas']);
+  const [selectedDepts, setSelectedDepts] = useState<DepartmentSlug[]>(
+    req.requestedDepartmentId ? [req.requestedDepartmentId] : ['ideas']
+  );
   const [headDepts, setHeadDepts] = useState<DepartmentSlug[]>([]);
   const [initialPoints, setInitialPoints] = useState('0');
   const [adminNote, setAdminNote] = useState('');
@@ -77,11 +80,33 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
           <div className="min-w-0">
             <h3 className="text-base font-extrabold text-white truncate">{req.displayName}</h3>
             <div className="text-xs text-[#A1A1AA] truncate">
-              {req.email} · <span className="tabular-nums">{formatArabicDateTime(req.createdAt)}</span>
+              <span dir="ltr" className="font-mono">
+                {req.email}
+              </span>
+              {req.phone && (
+                <>
+                  {' '}
+                  ·{' '}
+                  <span dir="ltr" className="font-mono text-zinc-200">
+                    {req.phone}
+                  </span>
+                </>
+              )}{' '}
+              · <span className="tabular-nums">{formatArabicDateTime(req.createdAt)}</span>
             </div>
+            {req.requestedDepartmentId && (
+              <div className="text-xs font-semibold text-amber-300 mt-1">
+                القسم المطلوب: {departmentLabelArabic(req.requestedDepartmentId)}
+                {req.secondaryDepartmentId
+                  ? ` · تفضيل ثانوي: ${departmentLabelArabic(req.secondaryDepartmentId)}`
+                  : ''}
+              </div>
+            )}
           </div>
         </div>
-        <span className="text-xs font-bold text-amber-400 shrink-0">بانتظار الاعتماد</span>
+        <span className="text-xs font-bold text-amber-400 shrink-0">
+          {req.onboardingCompleted ? 'مكتمل التسجيل · بانتظار الاعتماد' : 'بانتظار استكمال التسجيل'}
+        </span>
       </div>
 
       {req.note && (

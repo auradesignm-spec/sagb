@@ -324,6 +324,15 @@ export const ChatView: React.FC = () => {
                 typeof data.photoURL === 'string' && data.photoURL ? data.photoURL : undefined,
               role: (data.role as MemberProfile['role']) || 'member',
               approvalStatus: (data.approvalStatus as MemberProfile['approvalStatus']) || 'pending',
+              onboardingCompleted:
+                typeof data.onboardingCompleted === 'boolean'
+                  ? data.onboardingCompleted
+                  : data.role === 'admin' || data.approvalStatus === 'approved',
+              onboardingStatus:
+                (data.onboardingStatus as MemberProfile['onboardingStatus']) ||
+                (data.role === 'admin' || data.approvalStatus === 'approved'
+                  ? 'approved'
+                  : 'incomplete'),
               points: typeof data.points === 'number' ? data.points : 0,
               departmentIds: deptIds,
               headDepartmentIds: Array.isArray(data.headDepartmentIds) ? data.headDepartmentIds : [],

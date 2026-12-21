@@ -71,6 +71,8 @@ export function notificationTypeLabel(type: NotificationType): string {
       return 'طلب انضمام';
     case 'ON_JOIN_APPROVED':
       return 'اعتماد الحساب';
+    case 'ON_USER_ONBOARDED':
+      return 'تسجيل جديد بانتظار الاعتماد';
     case 'ON_CHAT_MENTION':
       return 'إشارة في المحادثة';
     case 'ON_CHAT_ANNOUNCEMENT':

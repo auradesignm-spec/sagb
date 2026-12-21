@@ -7,6 +7,7 @@ import { DashboardView } from './components/DashboardView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IdeasDeptView } from './components/IdeasDeptView';
 import { ManagementDeptView } from './components/ManagementDeptView';
+import { OnboardingView } from './components/OnboardingView';
 import { PendingApprovalView } from './components/PendingApprovalView';
 import { PlanningDeptView } from './components/PlanningDeptView';
 import { PointsLeaderboardView } from './components/PointsLeaderboardView';
@@ -35,6 +36,10 @@ const PortalRouter: React.FC = () => {
 
   if (sessionMode === 'unauthenticated' || !currentUser) {
     return <AuthPortal />;
+  }
+
+  if (currentUser.role !== 'admin' && !currentUser.onboardingCompleted) {
+    return <OnboardingView />;
   }
 
   if (currentUser.role !== 'admin' && currentUser.approvalStatus !== 'approved') {

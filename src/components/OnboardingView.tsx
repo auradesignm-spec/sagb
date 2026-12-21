@@ -1,0 +1,351 @@
+import React, { useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
+import { Building2, Check, LogOut, Mail, Phone, ShieldCheck, UserCheck } from 'lucide-react';
+import { usePortal } from '../context/PortalContext';
+import {
+  COUNTRY_DIAL_OPTIONS,
+  DEPARTMENT_OPTIONS,
+  countNameParts,
+  onboardingSubmissionSchema,
+  splitStoredPhone,
+} from '../lib/onboarding';
+import type { DepartmentSlug } from '../types/sagb';
+import { Avatar } from './Avatar';
+
+export const OnboardingView: React.FC = () => {
+  const { currentUser, myJoinRequest, authEmail, authEmailReadOnly, completeOnboarding, logout } =
+    usePortal();
+
+  const initialPhone = useMemo(
+    () =>
+      splitStoredPhone(
+        currentUser?.phone || myJoinRequest?.phone || '',
+        currentUser?.phoneCountryCode || myJoinRequest?.phoneCountryCode || ''
+      ),
+    [currentUser?.phone, currentUser?.phoneCountryCode, myJoinRequest?.phone, myJoinRequest?.phoneCountryCode]
+  );
+
+  const [fullName, setFullName] = useState(
+    myJoinRequest?.displayName || currentUser?.displayName || ''
+  );
+  const [email, setEmail] = useState(authEmail || myJoinRequest?.email || '');
+  const [phoneCountryCode, setPhoneCountryCode] = useState(initialPhone.dialCode);
+  const [phoneLocal, setPhoneLocal] = useState(initialPhone.localNumber);
+  const [requestedDepartmentId, setRequestedDepartmentId] = useState<DepartmentSlug | ''>(
+    currentUser?.requestedDepartmentId || myJoinRequest?.requestedDepartmentId || ''
+  );
+  const [secondaryDepartmentId, setSecondaryDepartmentId] = useState<DepartmentSlug | ''>(
+    currentUser?.secondaryDepartmentId || myJoinRequest?.secondaryDepartmentId || ''
+  );
+  const [fieldError, setFieldError] = useState<string>('');
+  const [submitting, setSubmitting] = useState(false);
+
+  if (!currentUser) return null;
+
+  const namePartsCount = countNameParts(fullName);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFieldError('');
+
+    const finalEmail = authEmailReadOnly ? authEmail : email;
+    const parsed = onboardingSubmissionSchema.safeParse({
+      fullName,
+      email: finalEmail,
+      phoneCountryCode,
+      phoneLocal,
+      requestedDepartmentId,
+      secondaryDepartmentId,
+    });
+
+    if (!parsed.success) {
+      setFieldError(parsed.error.issues[0]?.message || 'يرجى التحقق من جميع الحقول المطلوبة.');
+      return;
+    }
+
+    setSubmitting(true);
+    const result = await completeOnboarding({
+      fullName: parsed.data.fullName,
+      email: parsed.data.email,
+      phoneCountryCode: parsed.data.phoneCountryCode,
+      phoneLocal: parsed.data.phoneLocal,
+      requestedDepartmentId: parsed.data.requestedDepartmentId,
+      secondaryDepartmentId: parsed.data.secondaryDepartmentId || '',
+    });
+    setSubmitting(false);
+
+    if (!result.ok) {
+      setFieldError(result.error || 'تعذّر إرسال البيانات. يرجى المحاولة مجدداً.');
+    }
+  };
+
+  return (
+    <div
+      dir="rtl"
+      className="min-h-screen bg-[#070709] text-white flex items-center justify-center p-4 sm:p-6"
+    >
+      <motion.div
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+        className="w-full max-w-2xl sagb-panel rounded-2xl overflow-hidden border border-white/[0.08]"
+      >
+        <div className="h-1.5 w-full bg-gradient-to-l from-[#E50914] via-[#FF1E2D] to-transparent" />
+
+        <div className="p-6 sm:p-8 space-y-6">
+          {/* Header */}
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <span className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-[#E50914] text-white font-extrabold text-lg shrink-0">
+                س
+              </span>
+              <div>
+                <h1 className="text-xl sm:text-2xl font-extrabold text-white">
+                  استكمال بيانات الحساب الجديد
+                </h1>
+                <p className="text-xs sm:text-sm text-[#A1A1AA] mt-0.5">
+                  خطوة إلزامية قبل الوصول إلى أقسام بوابة ساجب (تُراجع من قِبل الإدارة).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-400 hover:text-white cursor-pointer shrink-0 pt-1"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>خروج</span>
+            </button>
+          </div>
+
+          {/* Account Preview */}
+          <div className="flex items-center gap-3.5 p-3.5 rounded-xl bg-[#0F0F13] border border-white/[0.08]">
+            <Avatar name={fullName || currentUser.displayName} src={currentUser.photoURL} size="md" />
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-bold text-white truncate">
+                {fullName || currentUser.displayName}
+              </div>
+              <div className="text-xs text-[#A1A1AA] truncate flex items-center gap-1.5 mt-0.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span dir="ltr" className="truncate font-mono">
+                  {authEmail || email || 'بانتظار إدخال البريد الإلكتروني'}
+                </span>
+              </div>
+            </div>
+            <span className="text-[11px] font-bold text-amber-400 shrink-0">
+              تسجيل أول مرة
+            </span>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+            {/* 1. Triple Name */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="onb-fullname"
+                  className="text-sm font-semibold text-zinc-200 flex items-center gap-1.5"
+                >
+                  <UserCheck className="w-4 h-4 text-[#E50914]" />
+                  <span>الاسم الثلاثي الكامل</span>
+                  <span className="text-[#FF1E2D]">*</span>
+                </label>
+                <span
+                  className={`text-[11px] font-mono tabular-nums ${
+                    namePartsCount >= 3 ? 'text-emerald-400' : 'text-zinc-500'
+                  }`}
+                >
+                  {namePartsCount}/3 مقاطع
+                </span>
+              </div>
+              <input
+                id="onb-fullname"
+                type="text"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="مثال: قصي نبيل نبراوي"
+                maxLength={80}
+                className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914] transition-colors"
+                required
+              />
+            </div>
+
+            {/* 2. Email */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="onb-email"
+                  className="text-sm font-semibold text-zinc-200 flex items-center gap-1.5"
+                >
+                  <Mail className="w-4 h-4 text-[#E50914]" />
+                  <span>البريد الإلكتروني</span>
+                  <span className="text-[#FF1E2D]">*</span>
+                </label>
+                {authEmailReadOnly && (
+                  <span className="text-[11px] font-semibold text-emerald-400">
+                    متزامن مع مزوّد الدخول
+                  </span>
+                )}
+              </div>
+              <input
+                id="onb-email"
+                type="email"
+                dir="ltr"
+                value={authEmailReadOnly ? authEmail : email}
+                readOnly={authEmailReadOnly}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@sagb.agency"
+                className={`w-full px-4 py-2.5 rounded-lg border text-sm text-right font-mono transition-colors ${
+                  authEmailReadOnly
+                    ? 'bg-[#0B0B0E] border-white/[0.06] text-zinc-300 cursor-not-allowed'
+                    : 'bg-[#0F0F13] border-white/[0.1] text-white placeholder:text-zinc-500 focus:border-[#E50914]'
+                }`}
+                required
+              />
+            </div>
+
+            {/* 3. Phone Number */}
+            <div>
+              <label
+                htmlFor="onb-phone"
+                className="text-sm font-semibold text-zinc-200 flex items-center gap-1.5 mb-1.5"
+              >
+                <Phone className="w-4 h-4 text-[#E50914]" />
+                <span>رقم الهاتف للتواصل</span>
+                <span className="text-[#FF1E2D]">*</span>
+              </label>
+              <div className="grid grid-cols-12 gap-2.5">
+                <div className="col-span-5 sm:col-span-4">
+                  <select
+                    aria-label="رمز الدولة"
+                    value={phoneCountryCode}
+                    onChange={(e) => setPhoneCountryCode(e.target.value)}
+                    className="w-full h-full px-3 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#E50914] transition-colors"
+                    required
+                  >
+                    <option value="">اختر رمز الدولة</option>
+                    {COUNTRY_DIAL_OPTIONS.map((c) => (
+                      <option key={c.code} value={c.dialCode}>
+                        {c.labelAr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="col-span-7 sm:col-span-8">
+                  <input
+                    id="onb-phone"
+                    type="tel"
+                    dir="ltr"
+                    inputMode="tel"
+                    value={phoneLocal}
+                    onChange={(e) => setPhoneLocal(e.target.value)}
+                    placeholder="50 123 4567"
+                    maxLength={18}
+                    className="w-full px-4 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white text-right font-mono placeholder:text-zinc-500 focus:border-[#E50914] transition-colors"
+                    required
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-zinc-500 mt-1.5">
+                يُحفظ رقم الهاتف بشكل خاص ومشفّر ضمن صلاحياتك وصلاحيات الإدارة فقط.
+              </p>
+            </div>
+
+            {/* 4. Requested Department */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-zinc-200 flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4 text-[#E50914]" />
+                  <span>القسم المطلوب (طلب انضمام / تفضيل)</span>
+                  <span className="text-[#FF1E2D]">*</span>
+                </span>
+                <span className="text-[11px] text-amber-400/90">
+                  الصلاحية الفعلية تُعتمد من الأدمن
+                </span>
+              </div>
+
+              <div className="grid sm:grid-cols-3 gap-2.5">
+                {DEPARTMENT_OPTIONS.map((dept) => {
+                  const selected = requestedDepartmentId === dept.id;
+                  return (
+                    <button
+                      key={dept.id}
+                      type="button"
+                      onClick={() => {
+                        setRequestedDepartmentId(dept.id);
+                        if (secondaryDepartmentId === dept.id) {
+                          setSecondaryDepartmentId('');
+                        }
+                      }}
+                      className={`p-3.5 rounded-xl border text-right transition-all cursor-pointer flex flex-col gap-1 ${
+                        selected
+                          ? 'bg-[#E50914]/15 border-[#E50914] shadow-[0_0_20px_rgba(229,9,20,0.18)]'
+                          : 'bg-[#0F0F13] border-white/[0.08] hover:border-white/[0.22]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-white">{dept.labelAr}</span>
+                        <span
+                          className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                            selected
+                              ? 'bg-[#E50914] border-[#E50914] text-white'
+                              : 'border-white/[0.25]'
+                          }`}
+                        >
+                          {selected && <Check className="w-2.5 h-2.5" />}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-[#A1A1AA] leading-snug">
+                        {dept.descAr}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Optional secondary preference */}
+              <div>
+                <label
+                  htmlFor="onb-secondary-dept"
+                  className="block text-xs font-medium text-zinc-400 mb-1.5"
+                >
+                  تفضيل قسم ثانوي (اختياري)
+                </label>
+                <select
+                  id="onb-secondary-dept"
+                  value={secondaryDepartmentId}
+                  onChange={(e) => setSecondaryDepartmentId(e.target.value as DepartmentSlug | '')}
+                  className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.08] text-sm text-zinc-200 focus:border-[#E50914]"
+                >
+                  <option value="">بدون تفضيل ثانوي</option>
+                  {DEPARTMENT_OPTIONS.filter((d) => d.id !== requestedDepartmentId).map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.labelAr}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {fieldError && (
+              <div
+                role="alert"
+                className="p-3.5 rounded-lg bg-red-500/10 border border-red-500/30 text-sm text-red-200"
+              >
+                {fieldError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-60 text-white text-sm font-bold sagb-cta-glow cursor-pointer transition-colors"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>{submitting ? 'جارٍ حفظ البيانات...' : 'إرسال طلب الانضمام للاعتماد'}</span>
+            </button>
+          </form>
+        </div>
+      </motion.div>
+    </div>
+  );
+};

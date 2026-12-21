@@ -56,6 +56,8 @@ const mkUser = (overrides: Partial<MemberProfile> = {}): MemberProfile => ({
   title: 'مصممة',
   role: 'member',
   approvalStatus: 'approved',
+  onboardingCompleted: true,
+  onboardingStatus: 'approved',
   points: 100,
   departmentIds: ['ideas'],
   headDepartmentIds: [],
