@@ -58,6 +58,7 @@ export function isSafeLogoUrl(url: string): boolean {
   if (trimmed.length > 500) return false;
   if (/[<>"'\s]/.test(trimmed)) return false;
   if (/^\/stickers\/[a-zA-Z0-9_\-]+\.(svg|png|webp|gif)$/.test(trimmed)) return true;
+  if (/^\/assets\/aistudio\/[a-zA-Z0-9_\-]+\.(svg|png|webp|gif|jpg|jpeg)$/.test(trimmed)) return true;
   if (
     /^\/api\/branding\/logo\/[a-f0-9\-]{8,64}\.(png|webp|jpg|jpeg|gif|avif|bmp|ico|svg|tiff|heic)$/.test(
       trimmed

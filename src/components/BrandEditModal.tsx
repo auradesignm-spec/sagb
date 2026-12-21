@@ -316,9 +316,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     {context === 'auth' ? 'تعديل شعار وعنوان صفحة الدخول' : 'تعديل هوية الموقع'}
                   </h2>
                   <p className="text-xs text-[var(--text)] opacity-70 truncate">
-                    {isAdminSession
-                      ? 'يتحدّث الاسم والشعار في كامل البوابة مباشرة'
-                      : 'التعديلات تُحفظ فوراً في هذا المتصفح (سجّل كأدمن للمزامنة)'}
+                    صلاحية سوبر أدمن فقط — يتحدّث الاسم والشعار في كامل البوابة
                   </p>
                 </div>
               </div>

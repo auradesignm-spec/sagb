@@ -2209,6 +2209,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       authSubtitle?: string;
       heroTitle?: string;
     }): Promise<{ ok: boolean; error?: string }> => {
+      if (!fbUser || !currentUser || currentUser.role !== 'admin') {
+        return { ok: false, error: 'تعديل هوية الموقع مخصص للسوبر أدمن فقط.' };
+      }
+
       const parsed = siteBrandingSchema.safeParse({
         siteName: sanitizePlainText(input.siteName),
         logoMark: sanitizePlainText(input.logoMark || deriveLogoMark(input.siteName)),
@@ -2261,12 +2265,6 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const nextWithTs: SiteBranding = { ...nextClean, updatedAt: nowIso };
       setBranding(nextWithTs);
       saveCachedBranding(nextWithTs);
-
-      // If not signed in as admin (e.g., customizing directly on the login page), persist locally only
-      if (!fbUser || !currentUser || currentUser.role !== 'admin') {
-        showToast('تم تحديث شعار وعنوان صفحة الدخول بنجاح.', 'success');
-        return { ok: true };
-      }
 
       // If only local login copy changed, skip Firestore write
       if (!coreChanged) {

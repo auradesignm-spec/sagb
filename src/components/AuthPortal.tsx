@@ -1,26 +1,21 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeft, Camera, ExternalLink, Pencil, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeft, ExternalLink, ShieldCheck } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import { SEED_HERO_IMAGE } from '../data/seedData';
 import { formatAuthError, type AuthErrorDisplay } from '../lib/authErrors';
 import { DEFAULT_BRANDING } from '../lib/branding';
 import { COUNTRY_DIAL_OPTIONS } from '../lib/onboarding';
 import { loginSchema, registerSchema } from '../lib/validation';
-import { BrandEditModal } from './BrandEditModal';
 import { BrandLogo } from './BrandLogo';
 import { ThemeToggle } from './ThemeToggle';
 
+const LOGIN_BRAND_NAME = 'ساجب | SAGB';
+const LOGIN_LOGO_URL = '/assets/aistudio/qqqq_4__f6d38f48.gif';
+
 export const AuthPortal: React.FC = () => {
-  const {
-    branding,
-    resolvedLogoUrl,
-    loginWithGoogle,
-    loginWithEmail,
-    registerWithEmail,
-    toast,
-    clearToast,
-  } = usePortal();
+  const { branding, resolvedLogoUrl, loginWithGoogle, loginWithEmail, registerWithEmail } =
+    usePortal();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [displayName, setDisplayName] = useState('');
@@ -34,13 +29,9 @@ export const AuthPortal: React.FC = () => {
   const [errorInfo, setErrorInfo] = useState<AuthErrorDisplay | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const [brandEditOpen, setBrandEditOpen] = useState(false);
-  const [brandEditFocus, setBrandEditFocus] = useState<'name' | 'logo' | 'title'>('title');
-
-  const openBrandEditor = (focus: 'name' | 'logo' | 'title') => {
-    setBrandEditFocus(focus);
-    setBrandEditOpen(true);
-  };
+  const authBrandName =
+    branding.siteName && branding.siteName !== 'ساجب' ? branding.siteName : LOGIN_BRAND_NAME;
+  const authLogoUrl = resolvedLogoUrl || LOGIN_LOGO_URL;
 
   const heroTitleText = branding.heroTitle?.trim() || DEFAULT_BRANDING.heroTitle || '';
   const loginHeadingText = branding.authTitle?.trim() || DEFAULT_BRANDING.authTitle || '';
@@ -147,7 +138,7 @@ export const AuthPortal: React.FC = () => {
           className="absolute inset-0 w-full h-full object-cover sagb-ken-burns"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[#070709] via-[#070709]/60 to-[#070709]/45" />
-        {/* Drifting crimson aurora orb */}
+        {/* Drifting crimson aurora orbs */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute top-16 right-12 w-72 h-72 rounded-full bg-[#E50914]/25 blur-[110px] sagb-aurora-orb"
@@ -159,46 +150,23 @@ export const AuthPortal: React.FC = () => {
         />
 
         <div className="relative z-10 flex flex-col justify-between w-full p-12 xl:p-16">
-          {/* Interactive Brand Header */}
+          {/* Static Read-Only Brand Header (editing restricted to Admins inside the portal) */}
           <motion.div
             initial={{ opacity: 0, y: -12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-            className="flex items-center justify-between gap-4"
+            className="flex items-center gap-3.5"
           >
-            <div className="flex items-center gap-3">
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.07, rotate: -2 }}
-                whileTap={{ scale: 0.95 }}
-                onClick={() => openBrandEditor('logo')}
-                title="تغيير الشعار"
-                aria-label="تغيير الشعار"
-                className="relative group rounded-lg cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]"
-              >
-                <BrandLogo
-                  logoUrl={resolvedLogoUrl}
-                  logoMark={branding.logoMark}
-                  siteName={branding.siteName}
-                  size="lg"
-                />
-                <span className="absolute inset-0 rounded-lg bg-black/65 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <Camera className="w-4 h-4 text-white" />
-                </span>
-              </motion.button>
-              <motion.button
-                type="button"
-                whileHover={{ x: -2 }}
-                onClick={() => openBrandEditor('name')}
-                title="تعديل اسم العلامة"
-                className="group inline-flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
-              >
-                <span className="text-xl font-extrabold tracking-wide whitespace-nowrap text-white">
-                  {branding.siteName}
-                </span>
-                <Pencil className="w-3.5 h-3.5 text-[#FF1E2D] opacity-0 group-hover:opacity-100 transition-opacity" />
-              </motion.button>
-            </div>
+            <BrandLogo
+              logoUrl={authLogoUrl}
+              logoMark={branding.logoMark}
+              siteName={authBrandName}
+              size="lg"
+              className="ring-2 ring-[#E50914]/45 shadow-lg shadow-[#E50914]/35"
+            />
+            <span className="text-xl font-extrabold tracking-wide whitespace-nowrap text-white">
+              {authBrandName}
+            </span>
           </motion.div>
 
           {/* Hero Copy */}
@@ -211,16 +179,12 @@ export const AuthPortal: React.FC = () => {
               className="w-16 h-1.5 rounded-full bg-gradient-to-l from-[#FF1E2D] to-[#E50914] mb-6 shadow-lg shadow-[#E50914]/50"
             />
             <motion.h1
-              key={heroTitleText}
               initial={{ opacity: 0, y: 18 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.55, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
-              onClick={() => openBrandEditor('title')}
-              title="اضغط لتعديل العنوان"
-              className="group text-4xl xl:text-5xl font-extrabold leading-[1.2] tracking-tight text-balance mb-5 text-white cursor-pointer"
+              className="text-4xl xl:text-5xl font-extrabold leading-[1.2] tracking-tight text-balance mb-5 text-white"
             >
-              <span>{heroTitleText}</span>
-              <Pencil className="inline-block w-5 h-5 mr-3 text-[#FF1E2D] opacity-0 group-hover:opacity-100 transition-opacity align-middle" />
+              {heroTitleText}
             </motion.h1>
             <motion.p
               initial={{ opacity: 0, y: 14 }}
@@ -265,44 +229,19 @@ export const AuthPortal: React.FC = () => {
             className="flex items-center justify-between gap-3 mb-8 lg:mb-6"
           >
             <div className="flex lg:hidden items-center gap-2.5 min-w-0">
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.07 }}
-                whileTap={{ scale: 0.94 }}
-                onClick={() => openBrandEditor('logo')}
-                aria-label="تغيير الشعار"
-                className="relative group rounded-lg shrink-0 cursor-pointer"
-              >
-                <BrandLogo
-                  logoUrl={resolvedLogoUrl}
-                  logoMark={branding.logoMark}
-                  siteName={branding.siteName}
-                  size="md"
-                />
-                <span className="absolute inset-0 rounded-lg bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <Camera className="w-3.5 h-3.5 text-white" />
-                </span>
-              </motion.button>
-              <button
-                type="button"
-                onClick={() => openBrandEditor('name')}
-                className="text-lg font-extrabold truncate text-[var(--text)] hover:text-[#E50914] transition-colors cursor-pointer"
-              >
-                {branding.siteName}
-              </button>
+              <BrandLogo
+                logoUrl={authLogoUrl}
+                logoMark={branding.logoMark}
+                siteName={authBrandName}
+                size="md"
+                className="ring-2 ring-[#E50914]/40"
+              />
+              <span className="text-lg font-extrabold truncate text-[var(--text)]">
+                {authBrandName}
+              </span>
             </div>
 
-            <div className="flex items-center gap-2.5 mr-auto">
-              <motion.button
-                type="button"
-                whileHover={{ y: -2, scale: 1.02 }}
-                whileTap={{ scale: 0.96 }}
-                onClick={() => openBrandEditor('title')}
-                className="sagb-btn-white sagb-btn-sheen inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold cursor-pointer whitespace-nowrap"
-              >
-                <Pencil className="w-3.5 h-3.5 text-[#E50914]" />
-                <span>تعديل الشعار والعنوان</span>
-              </motion.button>
+            <div className="mr-auto">
               <ThemeToggle variant="compact" />
             </div>
           </motion.div>
@@ -312,10 +251,10 @@ export const AuthPortal: React.FC = () => {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
           >
-            {/* Dynamic Editable Heading */}
+            {/* Dynamic Heading */}
             <AnimatePresence mode="wait">
               <motion.div
-                key={mode === 'login' ? `login-${loginHeadingText}` : 'register'}
+                key={mode}
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
@@ -332,7 +271,7 @@ export const AuthPortal: React.FC = () => {
               </motion.div>
             </AnimatePresence>
 
-            {/* Animated Segmented Control (Solid Crimson Sliding Pill — never black!) */}
+            {/* Animated Segmented Control (Solid Crimson Sliding Pill) */}
             <div className="sagb-segmented-track relative grid grid-cols-2 gap-1 p-1.5 rounded-xl mb-6">
               {(['login', 'register'] as const).map((tab) => {
                 const isActive = mode === tab;
@@ -581,46 +520,6 @@ export const AuthPortal: React.FC = () => {
           </motion.div>
         </div>
       </section>
-
-      {/* Edit Logo & Title Modal directly from Login Page */}
-      <BrandEditModal
-        open={brandEditOpen}
-        initialFocus={brandEditFocus}
-        context="auth"
-        onClose={() => setBrandEditOpen(false)}
-      />
-
-      {/* Toast Feedback on Auth Screen */}
-      <AnimatePresence>
-        {toast && (
-          <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.96 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-            className="fixed bottom-6 left-6 z-50"
-          >
-            <div
-              role="status"
-              className={`px-4 py-3 rounded-xl border text-sm font-bold shadow-2xl flex items-center gap-3 ${
-                toast.tone === 'error'
-                  ? 'bg-[#E50914] border-[#FF1E2D] text-white'
-                  : 'sagb-modal-surface border-[#E50914]/50'
-              }`}
-            >
-              <span>{toast.text}</span>
-              <button
-                type="button"
-                aria-label="إغلاق التنبيه"
-                onClick={clearToast}
-                className="opacity-70 hover:opacity-100 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 };
