@@ -363,6 +363,9 @@ export const ChatView: React.FC = () => {
   const [voiceSeconds, setVoiceSeconds] = useState(0);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [launchPlaneIds, setLaunchPlaneIds] = useState<number[]>([]);
+  const planeSeqRef = useRef(0);
+  const planeTimersRef = useRef<number[]>([]);
 
   // Mute form state (Moderator Drawer)
   const [muteTargetUid, setMuteTargetUid] = useState('');
@@ -378,6 +381,23 @@ export const ChatView: React.FC = () => {
   const readReceiptTimerRef = useRef<number | null>(null);
   const oldestDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
   const typingBusRef = useRef<ReturnType<typeof createEphemeralTypingBus> | null>(null);
+
+  useEffect(() => {
+    const timers = planeTimersRef.current;
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+  }, []);
+
+  const triggerPlaneLaunch = useCallback(() => {
+    const id = ++planeSeqRef.current;
+    setLaunchPlaneIds((prev) => [...prev.slice(-3), id]);
+    const timer = window.setTimeout(() => {
+      setLaunchPlaneIds((prev) => prev.filter((item) => item !== id));
+      planeTimersRef.current = planeTimersRef.current.filter((t) => t !== timer);
+    }, 820);
+    planeTimersRef.current.push(timer);
+  }, []);
   const voiceTimerRef = useRef<number | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const bootstrappedChannelsRef = useRef<Set<ChatChannelId>>(new Set());
@@ -996,6 +1016,7 @@ export const ChatView: React.FC = () => {
     }
 
     recentSentRef.current = [...recentSentRef.current.filter((t) => nowMs - t < 15_000), nowMs];
+    triggerPlaneLaunch();
     const msgId = generateSafeId('msg');
     const mentions = extractMentions(cleanText);
     const nowIso = new Date().toISOString();
@@ -1982,21 +2003,106 @@ export const ChatView: React.FC = () => {
                 />
               )}
 
-              <button
-                type="button"
-                aria-label="إرسال الرسالة"
-                disabled={sending || (!voiceActive && draft.trim().length === 0)}
-                onClick={() => {
-                  if (voiceActive) {
-                    void handleToggleVoice();
-                  } else {
-                    void sendMessage({ type: 'text', text: draft });
-                  }
-                }}
-                className="p-2.5 rounded-lg bg-[#630404] hover:bg-[#8A0B0B] disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors cursor-pointer shrink-0"
-              >
-                <Send className="w-4 h-4" />
-              </button>
+              <div className="relative shrink-0">
+                {/* Launch ripple ring + flying paper plane with curved wind contrail */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 z-30 overflow-visible no-print"
+                >
+                  <AnimatePresence>
+                    {launchPlaneIds.map((planeId) => {
+                      const dirSign = isEn ? -1 : 1;
+                      return (
+                        <React.Fragment key={planeId}>
+                          <span className="sagb-send-ripple absolute inset-0 rounded-lg border-2 border-[#8F1219]/75" />
+
+                          {/* Curved dashed wind trail */}
+                          <motion.svg
+                            viewBox="0 0 180 140"
+                            fill="none"
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: [0, 0.9, 0.55, 0] }}
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: 0.72, ease: [0.22, 1, 0.36, 1] }}
+                            className="absolute bottom-1/2 w-[170px] h-[132px]"
+                            style={
+                              isEn
+                                ? { right: '50%', transform: 'scaleX(-1)' }
+                                : { left: '50%' }
+                            }
+                          >
+                            <motion.path
+                              d="M 4 128 Q 36 112 72 78 T 168 12"
+                              stroke="#6E0C12"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                              strokeDasharray="6 6"
+                              initial={{ pathLength: 0, pathOffset: 0 }}
+                              animate={{ pathLength: [0, 0.65, 0.35], pathOffset: [0, 0.25, 0.85] }}
+                              transition={{ duration: 0.68, ease: [0.22, 1, 0.36, 1] }}
+                            />
+                          </motion.svg>
+
+                          {/* Taking-off paper plane */}
+                          <motion.span
+                            initial={{ x: 0, y: 0, scale: 1, rotate: 0, opacity: 1 }}
+                            animate={{
+                              x: [0, -7 * dirSign, 34 * dirSign, 102 * dirSign, 158 * dirSign],
+                              y: [0, 5, -24, -76, -124],
+                              scale: [1, 0.86, 1.24, 0.94, 0.35],
+                              rotate: [
+                                0,
+                                -14 * dirSign,
+                                18 * dirSign,
+                                10 * dirSign,
+                                2 * dirSign,
+                              ],
+                              opacity: [1, 1, 1, 0.78, 0],
+                            }}
+                            exit={{ opacity: 0 }}
+                            transition={{
+                              duration: 0.72,
+                              times: [0, 0.14, 0.42, 0.76, 1],
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
+                            className="absolute inset-0 flex items-center justify-center"
+                          >
+                            <span className="w-8 h-8 rounded-full bg-gradient-to-br from-[#8F1219] to-[#5A0A0E] text-white shadow-[0_6px_18px_rgba(90,10,14,0.55)] ring-1 ring-white/30 flex items-center justify-center">
+                              <Send
+                                className="w-4 h-4"
+                                style={{
+                                  color: '#ffffff',
+                                  transform: isEn ? 'scaleX(-1)' : undefined,
+                                }}
+                              />
+                            </span>
+                          </motion.span>
+                        </React.Fragment>
+                      );
+                    })}
+                  </AnimatePresence>
+                </div>
+
+                <button
+                  type="button"
+                  aria-label={pickText(lang, 'إرسال الرسالة', 'Send message')}
+                  disabled={sending || (!voiceActive && draft.trim().length === 0)}
+                  onClick={() => {
+                    if (voiceActive) {
+                      void handleToggleVoice();
+                    } else {
+                      void sendMessage({ type: 'text', text: draft });
+                    }
+                  }}
+                  className="relative z-10 p-2.5 rounded-lg bg-[#630404] hover:bg-[#8A0B0B] disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors cursor-pointer shrink-0"
+                >
+                  <Send
+                    key={launchPlaneIds[launchPlaneIds.length - 1] ?? 0}
+                    className={`w-4 h-4 ${launchPlaneIds.length > 0 ? 'sagb-plane-reload' : ''}`}
+                    style={{ color: '#ffffff' }}
+                  />
+                </button>
+              </div>
             </div>
           )}
         </div>
