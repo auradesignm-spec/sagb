@@ -5,6 +5,7 @@ import {
   Bell,
   Building2,
   CalendarClock,
+  Camera,
   CheckCheck,
   LayoutDashboard,
   Lightbulb,
@@ -12,6 +13,7 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  Pencil,
   Shield,
   UserPlus,
   UserRound,
@@ -27,6 +29,9 @@ import {
 } from '../lib/rbac';
 import type { AppRoute, DepartmentSlug } from '../types/sagb';
 import { Avatar } from './Avatar';
+import { BrandEditModal } from './BrandEditModal';
+import { BrandLogo } from './BrandLogo';
+import { ThemeToggle } from './ThemeToggle';
 
 interface NavItem {
   route: AppRoute;
@@ -51,6 +56,7 @@ const ROUTE_TITLES: Record<AppRoute, { title: string; section: string }> = {
 export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     currentUser,
+    branding,
     activeRoute,
     setActiveRoute,
     notifications,
@@ -65,8 +71,16 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [brandEditOpen, setBrandEditOpen] = useState(false);
+  const [brandEditFocus, setBrandEditFocus] = useState<'name' | 'logo'>('name');
 
   const isAdmin = isAdminUser(currentUser);
+
+  const openBrandEditor = (focus: 'name' | 'logo') => {
+    setBrandEditFocus(focus);
+    setBrandEditOpen(true);
+    setMobileOpen(false);
+  };
 
   const primaryNav: NavItem[] = [
     { route: 'dashboard', label: 'لوحة القيادة', icon: LayoutDashboard },
@@ -96,24 +110,62 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
   const renderSidebarContent = () => (
     <div className="flex flex-col h-full bg-[#0F0F13] border-l border-white/[0.08]">
       {/* Brand */}
-      <div className="h-16 px-5 flex items-center justify-between border-b border-white/[0.08] shrink-0">
-        <button
-          type="button"
-          onClick={() => handleSelectRoute('dashboard', false)}
-          className="flex items-center gap-3 cursor-pointer"
-        >
-          <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#E50914] text-white font-extrabold text-base">
-            س
-          </span>
-          <span className="text-lg font-extrabold tracking-wide whitespace-nowrap">
-            ساجب
-          </span>
-        </button>
+      <div className="h-16 px-4 flex items-center justify-between border-b border-white/[0.08] shrink-0">
+        {isAdmin ? (
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => openBrandEditor('logo')}
+              title="تغيير صورة الشعار"
+              aria-label="تغيير صورة الشعار"
+              className="relative group rounded-lg shrink-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#E50914]/60"
+            >
+              <BrandLogo
+                logoUrl={branding.logoUrl}
+                logoMark={branding.logoMark}
+                siteName={branding.siteName}
+                size="sm"
+                className="transition-transform duration-150 group-hover:scale-105"
+              />
+              <span className="absolute inset-0 rounded-lg bg-black/60 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 flex items-center justify-center">
+                <Camera className="w-3.5 h-3.5 text-white" />
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openBrandEditor('name')}
+              title="تعديل اسم الموقع"
+              aria-label="تعديل اسم الموقع"
+              className="group inline-flex items-center gap-1.5 min-w-0 px-2 py-1 rounded-lg border border-transparent hover:border-[#E50914]/40 hover:bg-white/[0.05] transition-all duration-150 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#E50914]/60"
+            >
+              <span className="text-lg font-extrabold tracking-wide whitespace-nowrap truncate text-white">
+                {branding.siteName}
+              </span>
+              <Pencil className="w-3.5 h-3.5 text-[#FF1E2D] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 shrink-0" />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => handleSelectRoute('dashboard', false)}
+            className="flex items-center gap-3 px-1 cursor-pointer min-w-0"
+          >
+            <BrandLogo
+              logoUrl={branding.logoUrl}
+              logoMark={branding.logoMark}
+              siteName={branding.siteName}
+              size="sm"
+            />
+            <span className="text-lg font-extrabold tracking-wide whitespace-nowrap truncate">
+              {branding.siteName}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           aria-label="إغلاق القائمة"
           onClick={() => setMobileOpen(false)}
-          className="lg:hidden p-1.5 text-[#A1A1AA] hover:text-white cursor-pointer"
+          className="lg:hidden p-1.5 text-[#A1A1AA] hover:text-white cursor-pointer shrink-0"
         >
           <X className="w-5 h-5" />
         </button>
@@ -211,8 +263,9 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
         </div>
       </nav>
 
-      {/* Current User Footer */}
-      <div className="p-3 border-t border-white/[0.08] shrink-0">
+      {/* Theme Toggle & Current User Footer */}
+      <div className="p-3 border-t border-white/[0.08] shrink-0 space-y-2.5">
+        <ThemeToggle variant="sidebar" />
         {currentUser && (
           <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#14141A]">
             <button
@@ -428,6 +481,14 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
           </motion.div>
         )}
       </AnimatePresence>
+
+      {isAdmin && (
+        <BrandEditModal
+          open={brandEditOpen}
+          initialFocus={brandEditFocus}
+          onClose={() => setBrandEditOpen(false)}
+        />
+      )}
     </div>
   );
 };

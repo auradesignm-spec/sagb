@@ -61,6 +61,14 @@ import {
   onboardingSubmissionSchema,
   profileEditSchema,
 } from '../lib/onboarding';
+import {
+  DEFAULT_BRANDING,
+  deriveLogoMark,
+  loadCachedBranding,
+  saveCachedBranding,
+  siteBrandingSchema,
+  type SiteBranding,
+} from '../lib/branding';
 import { ideaRatingSchema, sanitizePlainText, suggestIdeaSchema } from '../lib/validation';
 import type {
   AgencyAnnouncement,
@@ -187,6 +195,9 @@ interface PortalContextValue {
   updateMyProfile: (input: UpdateMyProfileInput) => Promise<{ ok: boolean; error?: string }>;
   loadMemberPrivateInfo: (uid: string) => Promise<MemberPrivateInfo | null>;
   adminUpdateMemberProfile: (input: AdminUpdateMemberInput) => Promise<{ ok: boolean; error?: string }>;
+  branding: SiteBranding;
+  uploadBrandLogo: (dataBase64: string) => Promise<{ ok: boolean; url?: string; error?: string }>;
+  updateSiteBranding: (input: { siteName: string; logoMark: string; logoUrl: string }) => Promise<{ ok: boolean; error?: string }>;
   updateMyJoinRequest: (title: string, note: string) => Promise<boolean>;
   approveJoinRequest: (input: ApproveJoinRequestInput) => Promise<boolean>;
   rejectJoinRequest: (uid: string, adminNote: string) => Promise<boolean>;
@@ -454,10 +465,47 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
   const [notificationsLoaded, setNotificationsLoaded] = useState(false);
   const [toast, setToast] = useState<PortalContextValue['toast']>(null);
+  const [branding, setBranding] = useState<SiteBranding>(() => loadCachedBranding());
 
   useEffect(() => {
     setQuotaRoute(activeRoute);
   }, [activeRoute]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const name = (branding.siteName || DEFAULT_BRANDING.siteName).trim();
+    document.title = `${name} — بوابة القيادة الداخلية`;
+  }, [branding.siteName]);
+
+  useEffect(() => {
+    let active = true;
+    const fetchBranding = async () => {
+      try {
+        const snap = await getDoc(doc(db, 'site_settings', 'branding'));
+        trackRead(1, 'site_settings/branding');
+        if (!active || !snap.exists()) return;
+        const d = snap.data() as Record<string, unknown>;
+        const parsed = siteBrandingSchema.safeParse({
+          siteName: typeof d.siteName === 'string' ? d.siteName : DEFAULT_BRANDING.siteName,
+          logoMark: typeof d.logoMark === 'string' ? d.logoMark : DEFAULT_BRANDING.logoMark,
+          logoUrl: typeof d.logoUrl === 'string' ? d.logoUrl : DEFAULT_BRANDING.logoUrl,
+        });
+        if (!parsed.success) return;
+        const next: SiteBranding = {
+          ...parsed.data,
+          updatedAt: normalizeTimestamp(d.updatedAt),
+        };
+        setBranding(next);
+        saveCachedBranding(next);
+      } catch {
+        // Keep local cache/default cleanly if offline or before site_settings rules are deployed
+      }
+    };
+    void fetchBranding();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const currentUid = currentUser?.uid || '';
   useEffect(() => {
@@ -1484,6 +1532,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       inFlightMutationsRef.current.add(lockKey);
 
+      const emergencyChanged =
+        input.emergencyPhoneLocal !== undefined &&
+        fullEmergency !== (currentUser.emergencyPhone || '');
+      const photoChanged =
+        input.photoURL !== undefined && cleanPhoto !== (currentUser.photoURL || '');
+
       try {
         const logId = generateSafeId('log');
         const batch = writeBatch(db);
@@ -1494,7 +1548,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (isAdmin && cleanTitle !== currentUser.title) {
           memberPatch.title = cleanTitle;
         }
-        if (input.photoURL !== undefined && cleanPhoto !== (currentUser.photoURL || '')) {
+        if (photoChanged) {
           memberPatch.photoURL = cleanPhoto;
         }
         batch.update(doc(db, 'members', fbUser.uid), memberPatch);
@@ -1506,7 +1560,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           phoneCountryCode: parsed.data.phoneCountryCode,
           updatedAt: serverTimestamp(),
         };
-        if (input.emergencyPhoneLocal !== undefined) {
+        // Only write emergencyPhone fields when provided or actively changing a saved value
+        // so older deployed Firestore rules without emergencyPhone do not reject unrelated saves.
+        if (fullEmergency || (emergencyChanged && currentUser.emergencyPhone)) {
           privatePatch.emergencyPhone = fullEmergency;
           privatePatch.emergencyPhoneCountryCode = emCode;
         }
@@ -1532,13 +1588,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 ...prev,
                 displayName: cleanFullName,
                 title: isAdmin ? cleanTitle : prev.title,
-                photoURL: input.photoURL !== undefined ? cleanPhoto : prev.photoURL,
+                photoURL: photoChanged ? cleanPhoto : prev.photoURL,
                 phone: fullPhone,
                 phoneCountryCode: parsed.data.phoneCountryCode,
-                emergencyPhone:
-                  input.emergencyPhoneLocal !== undefined ? fullEmergency : prev.emergencyPhone,
-                emergencyPhoneCountryCode:
-                  input.emergencyPhoneLocal !== undefined ? emCode : prev.emergencyPhoneCountryCode,
+                emergencyPhone: emergencyChanged ? fullEmergency : prev.emergencyPhone,
+                emergencyPhoneCountryCode: emergencyChanged
+                  ? emCode
+                  : prev.emergencyPhoneCountryCode,
                 updatedAt: nowIso,
               }
             : prev
@@ -1550,7 +1606,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   ...m,
                   displayName: cleanFullName,
                   title: isAdmin ? cleanTitle : m.title,
-                  photoURL: input.photoURL !== undefined ? cleanPhoto : m.photoURL,
+                  photoURL: photoChanged ? cleanPhoto : m.photoURL,
                   updatedAt: nowIso,
                 }
               : m
@@ -1574,10 +1630,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         showToast('تم حفظ تحديثات الملف الشخصي وتسجيلها في سجل التدقيق.');
         return { ok: true };
-      } catch {
+      } catch (err) {
+        const code =
+          err && typeof err === 'object' && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        console.error('updateMyProfile failed:', code, err);
         return {
           ok: false,
-          error: 'تعذّر حفظ التعديلات حالياً. يرجى المحاولة مجدداً.',
+          error:
+            code === 'permission-denied'
+              ? 'رُفض التعديل من قواعد الأمان في Firestore. تأكد من نشر أحدث ملف firestore.rules.'
+              : 'تعذّر حفظ التعديلات حالياً. يرجى المحاولة مجدداً.',
         };
       } finally {
         inFlightMutationsRef.current.delete(lockKey);
@@ -1667,97 +1731,91 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       inFlightMutationsRef.current.add(lockKey);
 
+      const existingJr = joinRequests.find((r) => r.uid === data.uid);
+      const nameChanged = cleanName !== target.displayName;
+      const titleChanged = cleanTitle !== target.title;
+      const photoChanged = cleanPhoto !== (target.photoURL || '');
+      const roleChanged = data.role !== target.role;
+      const statusChanged = data.approvalStatus !== target.approvalStatus;
+      const prevEmergency = existingJr?.emergencyPhone || target.emergencyPhone || '';
+      const emergencyChanged = fullEmergency !== prevEmergency;
+      const emailForPrivate = (
+        cleanEmail ||
+        existingJr?.email ||
+        (isSelf ? currentUser.email || fbUser.email || '' : '')
+      ).slice(0, 160);
+
       const changedFields: string[] = [];
-      if (cleanName !== target.displayName) changedFields.push('الاسم');
-      if (cleanTitle !== target.title) changedFields.push('المسمى الوظيفي');
-      if (cleanPhoto !== (target.photoURL || '')) changedFields.push('الصورة الشخصية');
-      if (data.role !== target.role) changedFields.push('الدور');
-      if (data.approvalStatus !== target.approvalStatus) changedFields.push('حالة الاعتماد');
-      if (cleanEmail) changedFields.push('البريد الإلكتروني');
-      if (fullPhone || (data.phoneLocal !== undefined && data.phoneLocal === '')) {
-        if (fullPhone !== (target.phone || '')) changedFields.push('الهاتف');
+      if (nameChanged) changedFields.push('الاسم');
+      if (titleChanged) changedFields.push('المسمى الوظيفي');
+      if (photoChanged) changedFields.push('الصورة الشخصية');
+      if (roleChanged) changedFields.push('الدور');
+      if (statusChanged) changedFields.push('حالة الاعتماد');
+      if (cleanEmail && cleanEmail !== (existingJr?.email || target.email || '')) {
+        changedFields.push('البريد الإلكتروني');
       }
-      if (
-        fullEmergency ||
-        (data.emergencyPhoneLocal !== undefined && data.emergencyPhoneLocal === '')
-      ) {
-        if (fullEmergency !== (target.emergencyPhone || '')) changedFields.push('هاتف الطوارئ');
+      if (fullPhone !== (existingJr?.phone || target.phone || '')) {
+        changedFields.push('الهاتف');
       }
+      if (emergencyChanged) changedFields.push('هاتف الطوارئ');
 
       const uniqueChanged = Array.from(new Set(changedFields));
 
+      const memberChanged =
+        nameChanged || titleChanged || photoChanged || roleChanged || statusChanged;
+      const privateFieldsChanged =
+        (Boolean(cleanEmail) && cleanEmail !== (existingJr?.email || target.email || '')) ||
+        fullPhone !== (existingJr?.phone || target.phone || '') ||
+        emergencyChanged;
+
+      if (!memberChanged && !privateFieldsChanged) {
+        trackSkippedNoOp();
+        inFlightMutationsRef.current.delete(lockKey);
+        showToast('لا توجد تغييرات جديدة للحفظ.', 'info');
+        return { ok: true };
+      }
+
       try {
         const logId = generateSafeId('log');
-        const batch = writeBatch(db);
+        const coreBatch = writeBatch(db);
+        let coreWriteCount = 0;
 
-        const memberUpdate: Record<string, unknown> = {
-          displayName: cleanName,
-          title: cleanTitle,
-          photoURL: cleanPhoto,
-          role: data.role,
-          approvalStatus: data.approvalStatus,
-          updatedAt: serverTimestamp(),
-        };
-        if (data.approvalStatus === 'approved' && target.approvalStatus !== 'approved') {
-          memberUpdate.onboardingStatus = 'approved';
-          memberUpdate.onboardingCompleted = true;
-        }
-        batch.update(doc(db, 'members', data.uid), memberUpdate);
-
-        // Sync private info doc when email or phone data is present
-        const existingJr = joinRequests.find((r) => r.uid === data.uid);
-        const emailForPrivate = (
-          cleanEmail ||
-          existingJr?.email ||
-          (isSelf ? currentUser.email || fbUser.email || '' : '')
-        ).slice(0, 160);
-        if (emailForPrivate.length >= 3) {
-          batch.set(
-            doc(db, 'users', data.uid, 'private', 'info'),
-            {
-              uid: data.uid,
-              email: emailForPrivate,
-              phone: fullPhone,
-              phoneCountryCode: phoneCode,
-              emergencyPhone: fullEmergency,
-              emergencyPhoneCountryCode: emCode,
-              updatedAt: serverTimestamp(),
-            },
-            { merge: true }
-          );
-        }
-
-        // Keep matching join_requests entry synchronized for Admin queue views
-        if (existingJr) {
-          batch.update(doc(db, 'join_requests', data.uid), {
-            displayName: cleanName,
-            title: cleanTitle,
-            email: emailForPrivate || existingJr.email,
-            phone: fullPhone,
-            phoneCountryCode: phoneCode,
-            emergencyPhone: fullEmergency,
-            emergencyPhoneCountryCode: emCode,
-            photoURL: cleanPhoto,
-            status: data.approvalStatus,
+        if (memberChanged) {
+          const memberUpdate: Record<string, unknown> = {
             updatedAt: serverTimestamp(),
-          });
+          };
+          if (nameChanged) memberUpdate.displayName = cleanName;
+          if (titleChanged) memberUpdate.title = cleanTitle;
+          if (photoChanged) memberUpdate.photoURL = cleanPhoto;
+          if (roleChanged) memberUpdate.role = data.role;
+          if (statusChanged) {
+            memberUpdate.approvalStatus = data.approvalStatus;
+            if (data.approvalStatus === 'approved' && target.approvalStatus !== 'approved') {
+              memberUpdate.onboardingStatus = 'approved';
+              memberUpdate.onboardingCompleted = true;
+            }
+          }
+          coreBatch.update(doc(db, 'members', data.uid), memberUpdate);
+          coreWriteCount += 1;
         }
 
         // Keep /admins/{uid} marker in sync with role transitions
-        if (data.role === 'admin' && target.role !== 'admin') {
-          batch.set(doc(db, 'admins', data.uid), {
+        if (roleChanged && data.role === 'admin' && target.role !== 'admin') {
+          coreBatch.set(doc(db, 'admins', data.uid), {
             uid: data.uid,
             grantedBy: fbUser.uid,
             createdAt: serverTimestamp(),
           });
-        } else if (data.role !== 'admin' && target.role === 'admin' && !isSelf) {
-          batch.delete(doc(db, 'admins', data.uid));
+          coreWriteCount += 1;
+        } else if (roleChanged && data.role !== 'admin' && target.role === 'admin' && !isSelf) {
+          coreBatch.delete(doc(db, 'admins', data.uid));
+          coreWriteCount += 1;
         }
 
         const summary = `تعديل ملف ${cleanName} (${
           uniqueChanged.length > 0 ? uniqueChanged.join('، ') : 'تحديث البيانات'
         })`;
-        batch.set(doc(db, 'audit_logs', logId), {
+        coreBatch.set(doc(db, 'audit_logs', logId), {
           id: logId,
           actorId: fbUser.uid,
           actorName: currentUser.displayName,
@@ -1767,9 +1825,128 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           summary,
           createdAt: serverTimestamp(),
         });
+        coreWriteCount += 1;
 
-        await batch.commit();
-        trackWrite(existingJr ? 4 : 3);
+        await coreBatch.commit();
+        trackWrite(coreWriteCount);
+
+        // Step 2: Sync isolated PII & join_request only when relevant.
+        // Never write empty emergencyPhone strings unless clearing an existing value,
+        // keeping saves compatible even before updated Firestore rules are redeployed.
+        let emergencySkippedByRules = false;
+        let piiWarning = false;
+        const shouldIncludeEmergency = Boolean(fullEmergency || (emergencyChanged && prevEmergency));
+
+        if (privateFieldsChanged || (existingJr && memberChanged)) {
+          try {
+            const piiBatch = writeBatch(db);
+            let piiWrites = 0;
+
+            if (privateFieldsChanged && emailForPrivate.length >= 3) {
+              const privatePayload: Record<string, unknown> = {
+                uid: data.uid,
+                email: emailForPrivate,
+                updatedAt: serverTimestamp(),
+              };
+              if (fullPhone || (existingJr?.phone || target.phone)) {
+                privatePayload.phone = fullPhone;
+                privatePayload.phoneCountryCode = phoneCode;
+              }
+              if (shouldIncludeEmergency) {
+                privatePayload.emergencyPhone = fullEmergency;
+                privatePayload.emergencyPhoneCountryCode = emCode;
+              }
+              piiBatch.set(doc(db, 'users', data.uid, 'private', 'info'), privatePayload, {
+                merge: true,
+              });
+              piiWrites += 1;
+            }
+
+            if (existingJr) {
+              const jrPayload: Record<string, unknown> = {
+                updatedAt: serverTimestamp(),
+              };
+              if (nameChanged) jrPayload.displayName = cleanName;
+              if (titleChanged) jrPayload.title = cleanTitle;
+              if (photoChanged) jrPayload.photoURL = cleanPhoto;
+              if (statusChanged) jrPayload.status = data.approvalStatus;
+              if (emailForPrivate && emailForPrivate !== existingJr.email) {
+                jrPayload.email = emailForPrivate;
+              }
+              if (fullPhone !== (existingJr.phone || '')) {
+                jrPayload.phone = fullPhone;
+                jrPayload.phoneCountryCode = phoneCode;
+              }
+              if (shouldIncludeEmergency) {
+                jrPayload.emergencyPhone = fullEmergency;
+                jrPayload.emergencyPhoneCountryCode = emCode;
+              }
+              if (Object.keys(jrPayload).length > 1) {
+                piiBatch.update(doc(db, 'join_requests', data.uid), jrPayload);
+                piiWrites += 1;
+              }
+            }
+
+            if (piiWrites > 0) {
+              await piiBatch.commit();
+              trackWrite(piiWrites);
+            }
+          } catch (piiErr) {
+            console.error('adminUpdateMemberProfile PII sync failed:', piiErr);
+            // Retry without emergencyPhone in case live rules don't allow it yet
+            if (shouldIncludeEmergency) {
+              try {
+                const retryBatch = writeBatch(db);
+                let retryWrites = 0;
+                if (emailForPrivate.length >= 3) {
+                  const basePriv: Record<string, unknown> = {
+                    uid: data.uid,
+                    email: emailForPrivate,
+                    updatedAt: serverTimestamp(),
+                  };
+                  if (fullPhone || (existingJr?.phone || target.phone)) {
+                    basePriv.phone = fullPhone;
+                    basePriv.phoneCountryCode = phoneCode;
+                  }
+                  retryBatch.set(doc(db, 'users', data.uid, 'private', 'info'), basePriv, {
+                    merge: true,
+                  });
+                  retryWrites += 1;
+                }
+                if (existingJr) {
+                  const baseJr: Record<string, unknown> = {
+                    updatedAt: serverTimestamp(),
+                  };
+                  if (nameChanged) baseJr.displayName = cleanName;
+                  if (titleChanged) baseJr.title = cleanTitle;
+                  if (photoChanged) baseJr.photoURL = cleanPhoto;
+                  if (statusChanged) baseJr.status = data.approvalStatus;
+                  if (emailForPrivate && emailForPrivate !== existingJr.email) {
+                    baseJr.email = emailForPrivate;
+                  }
+                  if (fullPhone !== (existingJr.phone || '')) {
+                    baseJr.phone = fullPhone;
+                    baseJr.phoneCountryCode = phoneCode;
+                  }
+                  if (Object.keys(baseJr).length > 1) {
+                    retryBatch.update(doc(db, 'join_requests', data.uid), baseJr);
+                    retryWrites += 1;
+                  }
+                }
+                if (retryWrites > 0) {
+                  await retryBatch.commit();
+                  trackWrite(retryWrites);
+                }
+                emergencySkippedByRules = true;
+              } catch (retryErr) {
+                console.error('adminUpdateMemberProfile PII retry failed:', retryErr);
+                piiWarning = true;
+              }
+            } else {
+              piiWarning = true;
+            }
+          }
+        }
 
         const nowIso = new Date().toISOString();
         setMembers((prev) =>
@@ -1779,7 +1956,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   ...m,
                   displayName: cleanName,
                   title: cleanTitle,
-                  photoURL: cleanPhoto,
+                  photoURL: photoChanged ? cleanPhoto : m.photoURL,
                   role: data.role,
                   approvalStatus: data.approvalStatus,
                   onboardingStatus:
@@ -1791,10 +1968,16 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                       ? true
                       : m.onboardingCompleted,
                   email: emailForPrivate || m.email,
-                  phone: fullPhone || undefined,
-                  phoneCountryCode: phoneCode || undefined,
-                  emergencyPhone: fullEmergency || undefined,
-                  emergencyPhoneCountryCode: emCode || undefined,
+                  phone: !piiWarning ? fullPhone || undefined : m.phone,
+                  phoneCountryCode: !piiWarning ? phoneCode || undefined : m.phoneCountryCode,
+                  emergencyPhone:
+                    !piiWarning && !emergencySkippedByRules
+                      ? fullEmergency || undefined
+                      : m.emergencyPhone,
+                  emergencyPhoneCountryCode:
+                    !piiWarning && !emergencySkippedByRules
+                      ? emCode || undefined
+                      : m.emergencyPhoneCountryCode,
                   updatedAt: nowIso,
                 }
               : m
@@ -1808,19 +1991,25 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   ...prev,
                   displayName: cleanName,
                   title: cleanTitle,
-                  photoURL: cleanPhoto,
+                  photoURL: photoChanged ? cleanPhoto : prev.photoURL,
                   email: emailForPrivate || prev.email,
-                  phone: fullPhone || undefined,
-                  phoneCountryCode: phoneCode || undefined,
-                  emergencyPhone: fullEmergency || undefined,
-                  emergencyPhoneCountryCode: emCode || undefined,
+                  phone: !piiWarning ? fullPhone || undefined : prev.phone,
+                  phoneCountryCode: !piiWarning ? phoneCode || undefined : prev.phoneCountryCode,
+                  emergencyPhone:
+                    !piiWarning && !emergencySkippedByRules
+                      ? fullEmergency || undefined
+                      : prev.emergencyPhone,
+                  emergencyPhoneCountryCode:
+                    !piiWarning && !emergencySkippedByRules
+                      ? emCode || undefined
+                      : prev.emergencyPhoneCountryCode,
                   updatedAt: nowIso,
                 }
               : prev
           );
         }
 
-        if (existingJr) {
+        if (existingJr && !piiWarning) {
           setJoinRequests((prev) =>
             prev.map((r) =>
               r.uid === data.uid
@@ -1831,9 +2020,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     email: emailForPrivate || r.email,
                     phone: fullPhone,
                     phoneCountryCode: phoneCode,
-                    emergencyPhone: fullEmergency,
-                    emergencyPhoneCountryCode: emCode,
-                    photoURL: cleanPhoto,
+                    emergencyPhone: !emergencySkippedByRules ? fullEmergency : r.emergencyPhone,
+                    emergencyPhoneCountryCode: !emergencySkippedByRules
+                      ? emCode
+                      : r.emergencyPhoneCountryCode,
+                    photoURL: photoChanged ? cleanPhoto : r.photoURL,
                     status: data.approvalStatus,
                     updatedAt: nowIso,
                   }
@@ -1856,18 +2047,175 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ...prev,
         ]);
 
-        showToast(`تم حفظ تعديلات ملف ${cleanName} بنجاح.`);
+        if (emergencySkippedByRules) {
+          showToast(
+            `تم حفظ تعديلات ${cleanName} (الاسم والمسمى الوظيفي والبيانات الأساسية). لتفعيل حفظ هاتف الطوارئ، انشر firestore.rules.`,
+            'info'
+          );
+        } else if (piiWarning) {
+          showToast(
+            `تم حفظ الاسم والمسمى الوظيفي لـ ${cleanName}، لكن تعذّر تحديث بيانات التواصل الخاصة.`,
+            'info'
+          );
+        } else {
+          showToast(`تم حفظ تعديلات ملف ${cleanName} بنجاح.`);
+        }
         return { ok: true };
-      } catch {
+      } catch (err) {
+        const code =
+          err && typeof err === 'object' && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        console.error('adminUpdateMemberProfile core batch failed:', code, err);
         return {
           ok: false,
-          error: 'تعذّر حفظ تعديلات ملف العضو. تحقق من الصلاحيات وحاول مجدداً.',
+          error:
+            code === 'permission-denied'
+              ? 'رُفض حفظ التعديل من قواعد الأمان في Firestore. تأكد من نشر أحدث firestore.rules أو وجود حسابك داخل admins.'
+              : 'تعذّر حفظ تعديلات ملف العضو. تحقق من الاتصال وحاول مجدداً.',
         };
       } finally {
         inFlightMutationsRef.current.delete(lockKey);
       }
     },
     [currentUser, fbUser, joinRequests, members, showToast]
+  );
+
+  const uploadBrandLogo = useCallback(
+    async (dataBase64: string): Promise<{ ok: boolean; url?: string; error?: string }> => {
+      if (!fbUser || !currentUser || currentUser.role !== 'admin') {
+        return { ok: false, error: 'تغيير شعار الموقع مخصص للسوبر أدمن فقط.' };
+      }
+      try {
+        const token = await fbUser.getIdToken();
+        const res = await fetch('/api/branding/logo', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ dataBase64 }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+        if (!res.ok || !data.url) {
+          return { ok: false, error: data.error || 'تعذّر رفع صورة الشعار.' };
+        }
+        return { ok: true, url: data.url };
+      } catch {
+        return { ok: false, error: 'تعذّر الاتصال بالخادم لرفع الشعار.' };
+      }
+    },
+    [currentUser, fbUser]
+  );
+
+  const updateSiteBranding = useCallback(
+    async (input: {
+      siteName: string;
+      logoMark: string;
+      logoUrl: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (!fbUser || !currentUser || currentUser.role !== 'admin') {
+        return { ok: false, error: 'تعديل هوية الموقع مخصص للسوبر أدمن فقط.' };
+      }
+
+      const parsed = siteBrandingSchema.safeParse({
+        siteName: sanitizePlainText(input.siteName),
+        logoMark: sanitizePlainText(input.logoMark || deriveLogoMark(input.siteName)),
+        logoUrl: (input.logoUrl || '').trim(),
+      });
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: parsed.error.issues[0]?.message || 'تحقق من بيانات الهوية.',
+        };
+      }
+
+      const nextClean: SiteBranding = {
+        siteName: parsed.data.siteName.slice(0, 40),
+        logoMark: parsed.data.logoMark.slice(0, 3),
+        logoUrl: parsed.data.logoUrl.slice(0, 500),
+      };
+
+      if (
+        nextClean.siteName === branding.siteName &&
+        nextClean.logoMark === branding.logoMark &&
+        nextClean.logoUrl === branding.logoUrl
+      ) {
+        trackSkippedNoOp();
+        showToast('لا توجد تغييرات جديدة في الهوية.', 'info');
+        return { ok: true };
+      }
+
+      const lockKey = 'branding:update';
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return { ok: false, error: 'جارٍ حفظ الهوية بالفعل.' };
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
+      const nowIso = new Date().toISOString();
+      const nextWithTs: SiteBranding = { ...nextClean, updatedAt: nowIso };
+      setBranding(nextWithTs);
+      saveCachedBranding(nextWithTs);
+
+      try {
+        const logId = generateSafeId('log');
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'site_settings', 'branding'), {
+          siteName: nextClean.siteName,
+          logoMark: nextClean.logoMark,
+          logoUrl: nextClean.logoUrl,
+          updatedBy: fbUser.uid,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'audit_logs', logId), {
+          id: logId,
+          actorId: fbUser.uid,
+          actorName: currentUser.displayName,
+          targetId: 'branding',
+          targetName: nextClean.siteName,
+          action: 'BRANDING_UPDATED',
+          summary: `تحديث هوية الموقع إلى "${nextClean.siteName}"${nextClean.logoUrl ? ' مع شعار مخصص' : ''}`,
+          createdAt: serverTimestamp(),
+        });
+        await batch.commit();
+        trackWrite(2);
+
+        setAuditLogs((prev) => [
+          {
+            id: logId,
+            actorId: fbUser.uid,
+            actorName: currentUser.displayName,
+            targetId: 'branding',
+            targetName: nextClean.siteName,
+            action: 'BRANDING_UPDATED',
+            summary: `تحديث هوية الموقع إلى "${nextClean.siteName}"${nextClean.logoUrl ? ' مع شعار مخصص' : ''}`,
+            createdAt: nowIso,
+          },
+          ...prev,
+        ]);
+        showToast(`تم تحديث هوية الموقع إلى "${nextClean.siteName}" بنجاح.`);
+        return { ok: true };
+      } catch (err) {
+        const code =
+          err && typeof err === 'object' && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        console.error('updateSiteBranding failed:', code, err);
+        if (code === 'permission-denied') {
+          showToast(
+            'تم تطبيق الاسم والشعار في هذا المتصفح. لمزامنته لجميع الأعضاء انشر أحدث firestore.rules.',
+            'info'
+          );
+          return { ok: true };
+        }
+        showToast('تعذّر حفظ الهوية في قاعدة البيانات، لكنها محفوظة محلياً.', 'info');
+        return { ok: true };
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
+      }
+    },
+    [branding.logoMark, branding.logoUrl, branding.siteName, currentUser, fbUser, showToast]
   );
 
   const updateMyJoinRequest = useCallback(
@@ -3298,6 +3646,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updateMyProfile,
     loadMemberPrivateInfo,
     adminUpdateMemberProfile,
+    branding,
+    uploadBrandLogo,
+    updateSiteBranding,
     updateMyJoinRequest,
     approveJoinRequest,
     rejectJoinRequest,

@@ -13,10 +13,11 @@ import { PlanningDeptView } from './components/PlanningDeptView';
 import { PointsLeaderboardView } from './components/PointsLeaderboardView';
 import { ProfileView } from './components/ProfileView';
 import { SidebarLayout } from './components/SidebarLayout';
+import { BrandLogo } from './components/BrandLogo';
 import { PortalProvider, usePortal } from './context/PortalContext';
 
 const PortalRouter: React.FC = () => {
-  const { authReady, workspaceLoading, sessionMode, currentUser, activeRoute } = usePortal();
+  const { branding, authReady, workspaceLoading, sessionMode, currentUser, activeRoute } = usePortal();
 
   if (!authReady || (sessionMode === 'firebase' && workspaceLoading && !currentUser)) {
     return (
@@ -25,10 +26,15 @@ const PortalRouter: React.FC = () => {
         className="min-h-screen bg-[#070709] text-white flex items-center justify-center p-6"
       >
         <div className="space-y-3 text-center">
-          <div className="w-10 h-10 mx-auto rounded-lg bg-[#E50914] flex items-center justify-center font-extrabold text-lg">
-            س
+          <div className="flex justify-center">
+            <BrandLogo
+              logoUrl={branding.logoUrl}
+              logoMark={branding.logoMark}
+              siteName={branding.siteName}
+              size="lg"
+            />
           </div>
-          <p className="text-sm text-[#A1A1AA]">جارٍ تجهيز بوابة ساجب...</p>
+          <p className="text-sm text-[#A1A1AA]">جارٍ تجهيز بوابة {branding.siteName}...</p>
         </div>
       </div>
     );

@@ -327,6 +327,19 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "packId", "label", "url", "mimeType", "width", "height", "sizeBytes", "uploadedBy", "uploadedByName", "createdAt"]
+    },
+    "SiteBranding": {
+      "title": "Site Branding",
+      "description": "Global portal branding settings (site name, monogram mark, and safe logo URL) editable by Super Admin only.",
+      "type": "object",
+      "properties": {
+        "siteName": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "logoMark": { "type": "string", "minLength": 1, "maxLength": 3 },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["siteName", "logoMark", "logoUrl", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -347,6 +360,7 @@
     "/chat_channels/{channelId}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Real-time messages inside a channel" },
     "/chat_channels/{channelId}/mutes/{uid}": { "schema": { "$ref": "#/entities/ChatMute" }, "description": "Per-channel member mutes" },
     "/chat_channels/{channelId}/typing/{uid}": { "schema": { "$ref": "#/entities/ChatTypingUser" }, "description": "Ephemeral typing indicators" },
-    "/custom_stickers/{stickerId}": { "schema": { "$ref": "#/entities/CustomSticker" }, "description": "Server-validated custom PNG/WebP stickers" }
+    "/custom_stickers/{stickerId}": { "schema": { "$ref": "#/entities/CustomSticker" }, "description": "Server-validated custom PNG/WebP stickers" },
+    "/site_settings/{settingId}": { "schema": { "$ref": "#/entities/SiteBranding" }, "description": "Publicly readable non-PII portal branding settings (Super Admin write only)" }
   }
 }

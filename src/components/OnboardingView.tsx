@@ -11,9 +11,11 @@ import {
 } from '../lib/onboarding';
 import type { DepartmentSlug } from '../types/sagb';
 import { Avatar } from './Avatar';
+import { BrandLogo } from './BrandLogo';
+import { ThemeToggle } from './ThemeToggle';
 
 export const OnboardingView: React.FC = () => {
-  const { currentUser, myJoinRequest, authEmail, authEmailReadOnly, completeOnboarding, logout } =
+  const { branding, currentUser, myJoinRequest, authEmail, authEmailReadOnly, completeOnboarding, logout } =
     usePortal();
 
   const initialPhone = useMemo(
@@ -96,26 +98,32 @@ export const OnboardingView: React.FC = () => {
           {/* Header */}
           <div className="flex items-start justify-between gap-4">
             <div className="flex items-center gap-3.5">
-              <span className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-[#E50914] text-white font-extrabold text-lg shrink-0">
-                س
-              </span>
+              <BrandLogo
+                logoUrl={branding.logoUrl}
+                logoMark={branding.logoMark}
+                siteName={branding.siteName}
+                size="lg"
+              />
               <div>
                 <h1 className="text-xl sm:text-2xl font-extrabold text-white">
                   استكمال بيانات الحساب الجديد
                 </h1>
                 <p className="text-xs sm:text-sm text-[#A1A1AA] mt-0.5">
-                  خطوة إلزامية قبل الوصول إلى أقسام بوابة ساجب (تُراجع من قِبل الإدارة).
+                  خطوة إلزامية قبل الوصول إلى أقسام بوابة {branding.siteName} (تُراجع من قِبل الإدارة).
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => void logout()}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-400 hover:text-white cursor-pointer shrink-0 pt-1"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>خروج</span>
-            </button>
+            <div className="flex items-center gap-2.5 shrink-0 pt-1">
+              <ThemeToggle variant="compact" />
+              <button
+                type="button"
+                onClick={() => void logout()}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-400 hover:text-white cursor-pointer shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>خروج</span>
+              </button>
+            </div>
           </div>
 
           {/* Account Preview */}

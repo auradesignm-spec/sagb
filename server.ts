@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { z } from 'zod';
+import { BRANDING_MAX_BYTES, validateLogoBuffer } from './src/lib/branding.ts';
 import { STICKER_MAX_BYTES, validateStickerBuffer } from './src/lib/stickers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -17,7 +18,14 @@ const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) a
 };
 
 const UPLOAD_DIR = path.join(__dirname, '.uploads', 'stickers');
+const BRANDING_UPLOAD_DIR = path.join(__dirname, '.uploads', 'branding');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(BRANDING_UPLOAD_DIR, { recursive: true });
+
+const BOOTSTRAP_ADMIN_EMAILS = new Set([
+  'auradesignm@gmail.com',
+  'qusainab2016@gmail.com',
+]);
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -26,6 +34,10 @@ const uploadBodySchema = z.object({
   channelId: z.enum(['general', 'management', 'planning', 'ideas']),
   packId: z.enum(['sagb-brand', 'reactions', 'campaigns']),
   label: z.string().trim().min(1).max(60),
+  dataBase64: z.string().min(16).max(1_000_000),
+});
+
+const brandingLogoBodySchema = z.object({
   dataBase64: z.string().min(16).max(1_000_000),
 });
 
@@ -324,7 +336,7 @@ app.post(
       ]);
 
       const isBootstrapAdmin =
-        authUser.emailVerified && authUser.email === 'auradesignm@gmail.com';
+        authUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(authUser.email);
       const role = isBootstrapAdmin ? 'admin' : String(memberDoc?.role || 'member');
       const approvalStatus = isBootstrapAdmin
         ? 'approved'
@@ -409,6 +421,127 @@ app.post(
     } catch (err) {
       console.error('Sticker upload error:', err);
       res.status(500).json({ error: 'تعذّر حفظ الملصق على الخادم.' });
+    }
+  }
+);
+
+// Serve validated site branding logos with strict filename regex, path confinement, and nosniff
+app.get('/api/branding/logo/:filename', (req, res) => {
+  const ipCheck = stickerFileIpLimiter.check(getClientIp(req));
+  if (!ipCheck.allowed) {
+    res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
+    res.status(429).json({ error: 'تم تجاوز الحد المسموح للطلبات مؤقتاً.' });
+    return;
+  }
+
+  const filename = req.params.filename;
+  if (!/^[a-f0-9\-]{8,64}\.(png|webp|jpg)$/.test(filename)) {
+    res.status(400).json({ error: 'Invalid logo filename.' });
+    return;
+  }
+
+  const resolvedBase = path.resolve(BRANDING_UPLOAD_DIR);
+  const filePath = path.resolve(resolvedBase, filename);
+  if (!filePath.startsWith(resolvedBase + path.sep)) {
+    res.status(400).json({ error: 'Invalid logo path.' });
+    return;
+  }
+  if (!fs.existsSync(filePath)) {
+    res.status(404).json({ error: 'Logo not found.' });
+    return;
+  }
+
+  const mimeType = filename.endsWith('.webp')
+    ? 'image/webp'
+    : filename.endsWith('.jpg')
+    ? 'image/jpeg'
+    : 'image/png';
+  res.setHeader('Content-Type', mimeType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.sendFile(filePath);
+});
+
+// Super Admin-only validated branding logo upload endpoint
+app.post(
+  '/api/branding/logo',
+  preAuthUploadGate,
+  express.json({ limit: '1mb' }),
+  async (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      const authUser = await verifyFirebaseIdToken(token);
+      if (!authUser) {
+        res.status(401).json({ error: 'جلسة الدخول غير صالحة أو منتهية.' });
+        return;
+      }
+
+      const userCheck = uploadUserLimiter.check(`brand:${authUser.uid}`);
+      if (!userCheck.allowed) {
+        res.setHeader('Retry-After', String(userCheck.retryAfterSec));
+        res.status(429).json({ error: 'وصلت للحد الأقصى المؤقت لرفع الشعار. انتظر دقيقة.' });
+        return;
+      }
+
+      const isBootstrapAdmin =
+        authUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(authUser.email);
+      let isAdmin = isBootstrapAdmin;
+      if (!isAdmin) {
+        const [adminMarker, memberDoc] = await Promise.all([
+          fetchFirestoreDoc(`admins/${authUser.uid}`, token),
+          getCachedMemberDoc(authUser.uid, token),
+        ]);
+        isAdmin = Boolean(adminMarker) || String(memberDoc?.role || '') === 'admin';
+      }
+
+      if (!isAdmin) {
+        res.status(403).json({ error: 'تغيير شعار الموقع متاح للسوبر أدمن فقط.' });
+        return;
+      }
+
+      const parsed = brandingLogoBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'بيانات الشعار غير صالحة.' });
+        return;
+      }
+
+      const rawBase64 = parsed.data.dataBase64.replace(
+        /^data:image\/(png|webp|jpeg|jpg);base64,/i,
+        ''
+      );
+      const buffer = Buffer.from(rawBase64, 'base64');
+      if (buffer.byteLength > BRANDING_MAX_BYTES) {
+        res.status(413).json({
+          error: `حجم الشعار يتجاوز الحد المسموح (${Math.round(BRANDING_MAX_BYTES / 1024)} KB).`,
+        });
+        return;
+      }
+
+      const inspection = validateLogoBuffer(new Uint8Array(buffer));
+      if (!inspection.valid || !inspection.mimeType || !inspection.extension) {
+        res.status(400).json({ error: inspection.error || 'ملف الشعار غير صالح.' });
+        return;
+      }
+
+      const storageName = `${crypto.randomUUID()}.${inspection.extension}`;
+      const resolvedBase = path.resolve(BRANDING_UPLOAD_DIR);
+      const destPath = path.resolve(resolvedBase, storageName);
+      if (!destPath.startsWith(resolvedBase + path.sep)) {
+        res.status(400).json({ error: 'مسار الحفظ غير صالح.' });
+        return;
+      }
+      await fs.promises.writeFile(destPath, buffer);
+
+      res.status(201).json({
+        url: `/api/branding/logo/${storageName}`,
+        mimeType: inspection.mimeType,
+        width: inspection.width || 0,
+        height: inspection.height || 0,
+        sizeBytes: inspection.sizeBytes || buffer.byteLength,
+      });
+    } catch (err) {
+      console.error('Branding logo upload error:', err);
+      res.status(500).json({ error: 'تعذّر حفظ شعار الموقع على الخادم.' });
     }
   }
 );

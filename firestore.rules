@@ -403,6 +403,17 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidSiteBranding(data) {
+      return data.keys().hasAll(['siteName', 'logoUrl', 'logoMark', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly(['siteName', 'logoUrl', 'logoMark', 'updatedAt', 'updatedBy']) &&
+        isStringBounded(data.siteName, 2, 40) &&
+        isStringBounded(data.logoMark, 1, 3) &&
+        isStringBounded(data.logoUrl, 0, 500) &&
+        (data.logoUrl == '' || data.logoUrl.matches('^(/stickers/[a-zA-Z0-9_\\-]+\\.(svg|png|webp)|/api/branding/logo/[a-f0-9\\-]{8,64}\\.(png|webp|jpg)|https://.+)$')) &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
     // ---- Collections ----
 
     // 1. Admins marker collection
@@ -743,6 +754,18 @@ service cloud.firestore {
         incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidId(stickerId) && (isAdmin() || existing().uploadedBy == request.auth.uid);
+    }
+
+    // 14. Site Branding Settings (public read for non-PII name/logo; Admin-only write)
+    match /site_settings/{settingId} {
+      allow get: if settingId == 'branding';
+      allow list: if false;
+      allow create, update: if isAdmin() &&
+        settingId == 'branding' &&
+        isValidSiteBranding(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().updatedBy == request.auth.uid;
+      allow delete: if false;
     }
   }
 }

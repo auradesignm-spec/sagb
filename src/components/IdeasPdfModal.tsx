@@ -1,6 +1,7 @@
 import React from 'react';
 import { Printer, Star, Users, X } from 'lucide-react';
 import { getIdeaCategoryMeta, IDEA_CATEGORIES, IDEA_STATUS_META } from '../config/ideaFormFields';
+import { usePortal } from '../context/PortalContext';
 import { formatArabicDate, formatArabicDateTime } from '../lib/rbac';
 import type { IdeaSubmission } from '../types/sagb';
 
@@ -21,6 +22,7 @@ export const IdeasPdfModal: React.FC<IdeasPdfModalProps> = ({
   exportedBy,
   onClose,
 }) => {
+  const { branding } = usePortal();
   const exportTimestamp = new Date().toISOString();
   const cappedIdeas = ideas.slice(0, MAX_PDF_EXPORT_ITEMS);
   const originalCount = Math.max(totalAvailable ?? ideas.length, ideas.length);
@@ -29,7 +31,7 @@ export const IdeasPdfModal: React.FC<IdeasPdfModalProps> = ({
   const isFeaturedReport = mode === 'featured';
   const reportTitle = isFeaturedReport
     ? 'تقرير أبرز الأفكار المختارة'
-    : 'تقرير الأفكار المجمع — ساجب (SAGB)';
+    : `تقرير الأفكار المجمع — ${branding.siteName}`;
 
   const ratedIdeas = cappedIdeas.filter((i) => (i.ratingCount ?? 0) > 0);
   const overallAvg =
@@ -81,18 +83,19 @@ export const IdeasPdfModal: React.FC<IdeasPdfModalProps> = ({
         {/* Executive Printable Document */}
         <div className="p-8 sm:p-10 space-y-6 bg-white text-[#0B0B0E]">
           {/* Report Header */}
-          <header className="print-header-bar rounded-lg bg-[#070709] text-white overflow-hidden">
+          <header data-theme-static="dark" className="print-header-bar rounded-lg bg-[#070709] text-white overflow-hidden">
             <div className="print-accent-stripe h-1.5 bg-[#E50914]" />
             <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-4">
                 <img
-                  src="/stickers/sagb-logo.svg"
-                  alt="SAGB"
+                  src={branding.logoUrl || '/stickers/sagb-logo.svg'}
+                  alt={branding.siteName}
+                  referrerPolicy="no-referrer"
                   className="w-12 h-12 rounded-lg bg-white/[0.06] border border-white/[0.12] p-1 object-contain shrink-0"
                 />
                 <div>
                   <div className="text-xs text-zinc-400 mb-0.5">
-                    وكالة ساجب للتسويق الإبداعي (SAGB) · قسم الأفكار
+                    وكالة {branding.siteName} للتسويق الإبداعي · قسم الأفكار
                   </div>
                   <h1 className="text-2xl font-extrabold tracking-tight">{reportTitle}</h1>
                 </div>
@@ -239,7 +242,7 @@ export const IdeasPdfModal: React.FC<IdeasPdfModalProps> = ({
           </div>
 
           <footer className="print-page-footer pt-4 border-t border-zinc-200 flex items-center justify-between text-xs text-zinc-500">
-            <span>وثيقة داخلية سرية — وكالة ساجب (SAGB)</span>
+            <span>وثيقة داخلية سرية — {branding.siteName}</span>
             <span className="tabular-nums">{formatArabicDate(exportTimestamp)}</span>
           </footer>
         </div>

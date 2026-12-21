@@ -6,9 +6,11 @@ import { SEED_HERO_IMAGE } from '../data/seedData';
 import { formatAuthError, type AuthErrorDisplay } from '../lib/authErrors';
 import { COUNTRY_DIAL_OPTIONS } from '../lib/onboarding';
 import { loginSchema, registerSchema } from '../lib/validation';
+import { BrandLogo } from './BrandLogo';
+import { ThemeToggle } from './ThemeToggle';
 
 export const AuthPortal: React.FC = () => {
-  const { loginWithGoogle, loginWithEmail, registerWithEmail } = usePortal();
+  const { branding, loginWithGoogle, loginWithEmail, registerWithEmail } = usePortal();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [displayName, setDisplayName] = useState('');
   const [title, setTitle] = useState('');
@@ -105,7 +107,10 @@ export const AuthPortal: React.FC = () => {
       className="min-h-screen bg-[#070709] text-white grid lg:grid-cols-12 items-stretch"
     >
       {/* Visual Architectural Side */}
-      <section className="relative hidden lg:flex lg:col-span-7 overflow-hidden bg-[#0F0F13] border-l border-white/[0.08]">
+      <section
+        data-theme-static="dark"
+        className="relative hidden lg:flex lg:col-span-7 overflow-hidden bg-[#0F0F13] border-l border-white/[0.08]"
+      >
         <img
           src={SEED_HERO_IMAGE}
           alt="مركز قيادة ساجب الإبداعي"
@@ -115,11 +120,14 @@ export const AuthPortal: React.FC = () => {
         <div className="absolute inset-0 bg-gradient-to-t from-[#070709] via-[#070709]/55 to-[#070709]/55" />
         <div className="relative z-10 flex flex-col justify-between w-full p-12 xl:p-16">
           <div className="flex items-center gap-3">
-            <span className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-[#E50914] text-white font-extrabold text-lg tracking-wider">
-              س
-            </span>
+            <BrandLogo
+              logoUrl={branding.logoUrl}
+              logoMark={branding.logoMark}
+              siteName={branding.siteName}
+              size="lg"
+            />
             <span className="text-xl font-extrabold tracking-wide whitespace-nowrap">
-              ساجب <span className="font-mono text-sm font-semibold text-zinc-300 mr-1">SAGB</span>
+              {branding.siteName}
             </span>
           </div>
 
@@ -144,13 +152,19 @@ export const AuthPortal: React.FC = () => {
       {/* Auth Form Side */}
       <section className="lg:col-span-5 flex flex-col justify-center px-6 py-10 sm:px-12 xl:px-16 relative">
         <div className="w-full max-w-md mx-auto">
-          <div className="flex lg:hidden items-center gap-3 mb-8">
-            <span className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#E50914] text-white font-extrabold">
-              س
-            </span>
-            <span className="text-lg font-extrabold">
-              ساجب <span className="font-mono text-xs text-[#A1A1AA] mr-1">SAGB</span>
-            </span>
+          <div className="flex items-center justify-between gap-3 mb-8 lg:mb-6">
+            <div className="flex lg:hidden items-center gap-3">
+              <BrandLogo
+                logoUrl={branding.logoUrl}
+                logoMark={branding.logoMark}
+                siteName={branding.siteName}
+                size="md"
+              />
+              <span className="text-lg font-extrabold">{branding.siteName}</span>
+            </div>
+            <div className="mr-auto">
+              <ThemeToggle variant="compact" />
+            </div>
           </div>
 
           <motion.div
