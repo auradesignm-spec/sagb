@@ -409,7 +409,7 @@ service cloud.firestore {
         isStringBounded(data.siteName, 2, 40) &&
         isStringBounded(data.logoMark, 1, 3) &&
         isStringBounded(data.logoUrl, 0, 500) &&
-        (data.logoUrl == '' || data.logoUrl.matches('^(/stickers/[a-zA-Z0-9_\\-]+\\.(svg|png|webp)|/api/branding/logo/[a-f0-9\\-]{8,64}\\.(png|webp|jpg)|https://.+)$')) &&
+        (data.logoUrl == '' || data.logoUrl.matches('^(/stickers/[a-zA-Z0-9_\\-]+\\.(svg|png|webp|gif)|/api/branding/logo/[a-f0-9\\-]{8,64}\\.(png|webp|jpg|jpeg|gif|avif|bmp|ico|svg|tiff|heic)|https://.+)$')) &&
         isValidId(data.updatedBy) &&
         data.updatedAt is timestamp;
     }

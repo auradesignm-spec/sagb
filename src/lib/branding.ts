@@ -13,20 +13,52 @@ export const DEFAULT_BRANDING: SiteBranding = {
   logoMark: 'س',
 };
 
-export const BRANDING_MAX_BYTES = 512 * 1024; // 512 KB strict cap
-export const BRANDING_MIN_DIMENSION = 16;
-export const BRANDING_MAX_DIMENSION = 1024;
+export const BRANDING_MAX_BYTES = 15 * 1024 * 1024; // 15 MB cap (supports high-res & animated GIF/WebP/APNG)
 export const BRANDING_STORAGE_KEY = 'sagb_branding_v1';
 
 const UNSAFE_TEXT_RE = /<|>|javascript\s*:|script\s*:|on\w+\s*=/i;
+
+export const ALLOWED_LOGO_EXTENSIONS = [
+  'png',
+  'webp',
+  'jpg',
+  'jpeg',
+  'gif',
+  'avif',
+  'bmp',
+  'ico',
+  'svg',
+  'tiff',
+  'heic',
+] as const;
+
+export type AllowedLogoExtension = (typeof ALLOWED_LOGO_EXTENSIONS)[number];
+
+export type AllowedLogoMime =
+  | 'image/png'
+  | 'image/webp'
+  | 'image/jpeg'
+  | 'image/gif'
+  | 'image/avif'
+  | 'image/bmp'
+  | 'image/x-icon'
+  | 'image/svg+xml'
+  | 'image/tiff'
+  | 'image/heic';
 
 export function isSafeLogoUrl(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed) return true;
   if (trimmed.length > 500) return false;
   if (/[<>"'\s]/.test(trimmed)) return false;
-  if (/^\/stickers\/[a-zA-Z0-9_\-]+\.(svg|png|webp)$/.test(trimmed)) return true;
-  if (/^\/api\/branding\/logo\/[a-f0-9\-]{8,64}\.(png|webp|jpg)$/.test(trimmed)) return true;
+  if (/^\/stickers\/[a-zA-Z0-9_\-]+\.(svg|png|webp|gif)$/.test(trimmed)) return true;
+  if (
+    /^\/api\/branding\/logo\/[a-f0-9\-]{8,64}\.(png|webp|jpg|jpeg|gif|avif|bmp|ico|svg|tiff|heic)$/.test(
+      trimmed
+    )
+  ) {
+    return true;
+  }
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:';
@@ -55,15 +87,14 @@ export const siteBrandingSchema = z.object({
     .refine(isSafeLogoUrl, 'رابط الشعار يجب أن يبدأ بـ https:// أو يكون صورة مرفوعة عبر النظام.'),
 });
 
-export type AllowedLogoMime = 'image/png' | 'image/webp' | 'image/jpeg';
-
 export interface LogoInspectionResult {
   valid: boolean;
   mimeType?: AllowedLogoMime;
-  extension?: 'png' | 'webp' | 'jpg';
+  extension?: AllowedLogoExtension;
   width?: number;
   height?: number;
   sizeBytes: number;
+  sanitizedSvg?: string;
   error?: string;
 }
 
@@ -105,7 +136,6 @@ function parseJpegDimensions(bytes: Uint8Array): { width: number; height: number
       continue;
     }
     const marker = bytes[offset + 1];
-    // Standalone markers
     if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
       offset += 2;
       continue;
@@ -113,7 +143,6 @@ function parseJpegDimensions(bytes: Uint8Array): { width: number; height: number
     if (offset + 4 > bytes.length) break;
     const segmentLen = readUint16BE(bytes, offset + 2);
     if (segmentLen < 2) break;
-    // Start of Frame markers containing dimensions
     if (
       marker === 0xc0 ||
       marker === 0xc1 ||
@@ -130,9 +159,10 @@ function parseJpegDimensions(bytes: Uint8Array): { width: number; height: number
       marker === 0xcf
     ) {
       if (offset + 9 <= bytes.length) {
-        const height = readUint16BE(bytes, offset + 5);
-        const width = readUint16BE(bytes, offset + 7);
-        return { width, height };
+        return {
+          width: readUint16BE(bytes, offset + 7),
+          height: readUint16BE(bytes, offset + 5),
+        };
       }
       break;
     }
@@ -142,7 +172,44 @@ function parseJpegDimensions(bytes: Uint8Array): { width: number; height: number
 }
 
 /**
- * Validates raw PNG/WebP/JPEG logo binary headers (magic bytes + dimensions) and size cap.
+ * Strips executable content from uploaded SVG logos while preserving vector artwork and CSS/SMIL animations.
+ */
+export function sanitizeSvgLogo(rawSvg: string): string | null {
+  const trimmed = rawSvg.replace(/^\uFEFF/, '').trim();
+  if (!/<svg[\s>]/i.test(trimmed)) return null;
+
+  let clean = trimmed
+    .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
+    .replace(/<!ENTITY[\s\S]*?>/gi, '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<script[^>]*\/?>/gi, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
+    .replace(/<object[\s\S]*?<\/object>/gi, '')
+    .replace(/<embed[^>]*\/?>/gi, '')
+    // Remove inline event handlers (onclick, onload, etc.)
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    // Neutralize javascript:/vbscript:/data:text/html URIs in href/xlink:href/src/style
+    .replace(
+      /(href|xlink:href|src)\s*=\s*(["'])\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"']*\2/gi,
+      '$1=$2#$2'
+    )
+    // Neutralize external http(s) references in href/xlink:href/src to block SSRF/tracking beacons
+    .replace(
+      /(href|xlink:href|src)\s*=\s*(["'])\s*(?:https?:|\/\/)[^"']*\2/gi,
+      '$1=$2#$2'
+    );
+
+  // Strip dangerous CSS expressions inside <style> blocks
+  clean = clean.replace(/expression\s*\(|javascript\s*:|@import/gi, '');
+
+  if (!/<svg[\s>]/i.test(clean) || !/<\/svg>/i.test(clean)) return null;
+  return clean;
+}
+
+/**
+ * Validates raw image binary headers (magic bytes) for all standard & animated image formats
+ * (PNG/APNG, WebP/animated WebP, GIF/animated GIF, JPEG, AVIF, HEIC, BMP, ICO, TIFF, sanitized SVG).
  * Never trusts client-provided Content-Type or filename extension.
  */
 export function validateLogoBuffer(bytes: Uint8Array): LogoInspectionResult {
@@ -154,15 +221,11 @@ export function validateLogoBuffer(bytes: Uint8Array): LogoInspectionResult {
     return {
       valid: false,
       sizeBytes,
-      error: `حجم الشعار يتجاوز الحد المسموح (${Math.round(BRANDING_MAX_BYTES / 1024)} KB).`,
+      error: `حجم الشعار يتجاوز الحد المسموح (${Math.round(BRANDING_MAX_BYTES / (1024 * 1024))} MB).`,
     };
   }
 
-  let mimeType: AllowedLogoMime | undefined;
-  let extension: 'png' | 'webp' | 'jpg' | undefined;
-  let width = 0;
-  let height = 0;
-
+  // PNG / APNG (animated PNG)
   const isPng =
     bytes.length >= 24 &&
     bytes[0] === 0x89 &&
@@ -175,19 +238,34 @@ export function validateLogoBuffer(bytes: Uint8Array): LogoInspectionResult {
     bytes[7] === 0x0a &&
     ascii(bytes, 12, 4) === 'IHDR';
 
-  const isWebp =
-    bytes.length >= 30 && ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 4) === 'WEBP';
-
-  const isJpeg = bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-
   if (isPng) {
-    mimeType = 'image/png';
-    extension = 'png';
-    width = readUint32BE(bytes, 16);
-    height = readUint32BE(bytes, 20);
-  } else if (isWebp) {
-    mimeType = 'image/webp';
-    extension = 'webp';
+    return {
+      valid: true,
+      mimeType: 'image/png',
+      extension: 'png',
+      width: readUint32BE(bytes, 16),
+      height: readUint32BE(bytes, 20),
+      sizeBytes,
+    };
+  }
+
+  // GIF87a / GIF89a (static & animated)
+  const gifHeader = ascii(bytes, 0, 6);
+  if (bytes.length >= 10 && (gifHeader === 'GIF87a' || gifHeader === 'GIF89a')) {
+    return {
+      valid: true,
+      mimeType: 'image/gif',
+      extension: 'gif',
+      width: readUint16LE(bytes, 6),
+      height: readUint16LE(bytes, 8),
+      sizeBytes,
+    };
+  }
+
+  // WebP (static & animated VP8X/VP8L/VP8)
+  if (bytes.length >= 12 && ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 4) === 'WEBP') {
+    let width = 0;
+    let height = 0;
     const chunk = ascii(bytes, 12, 4);
     if (chunk === 'VP8X' && bytes.length >= 30) {
       width = readUint24LE(bytes, 24) + 1;
@@ -205,51 +283,78 @@ export function validateLogoBuffer(bytes: Uint8Array): LogoInspectionResult {
         height = readUint16LE(bytes, 28) & 0x3fff;
       }
     }
-  } else if (isJpeg) {
-    mimeType = 'image/jpeg';
-    extension = 'jpg';
+    return { valid: true, mimeType: 'image/webp', extension: 'webp', width, height, sizeBytes };
+  }
+
+  // JPEG / JPG
+  if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
     const dims = parseJpegDimensions(bytes);
-    width = dims.width;
-    height = dims.height;
-  }
-
-  if (!mimeType || !extension) {
     return {
-      valid: false,
+      valid: true,
+      mimeType: 'image/jpeg',
+      extension: 'jpg',
+      width: dims.width,
+      height: dims.height,
       sizeBytes,
-      error: 'الصيغة غير مدعومة. يُسمح فقط بصور PNG أو WebP أو JPG.',
     };
   }
 
-  if (!width || !height) {
+  // AVIF / HEIC (ISO BMFF ftyp container)
+  if (bytes.length >= 12 && ascii(bytes, 4, 4) === 'ftyp') {
+    const brand = ascii(bytes, 8, 4).toLowerCase();
+    if (brand === 'avif' || brand === 'avis') {
+      return { valid: true, mimeType: 'image/avif', extension: 'avif', width: 0, height: 0, sizeBytes };
+    }
+    if (brand === 'heic' || brand === 'heix' || brand === 'hevc' || brand === 'hevx' || brand === 'mif1') {
+      return { valid: true, mimeType: 'image/heic', extension: 'heic', width: 0, height: 0, sizeBytes };
+    }
+  }
+
+  // BMP
+  if (bytes.length >= 26 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    return { valid: true, mimeType: 'image/bmp', extension: 'bmp', width: 0, height: 0, sizeBytes };
+  }
+
+  // ICO
+  if (bytes.length >= 6 && bytes[0] === 0x00 && bytes[1] === 0x00 && bytes[2] === 0x01 && bytes[3] === 0x00) {
+    return { valid: true, mimeType: 'image/x-icon', extension: 'ico', width: 0, height: 0, sizeBytes };
+  }
+
+  // TIFF
+  if (
+    bytes.length >= 4 &&
+    ((bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) ||
+      (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a))
+  ) {
+    return { valid: true, mimeType: 'image/tiff', extension: 'tiff', width: 0, height: 0, sizeBytes };
+  }
+
+  // SVG (sanitized vector logo)
+  const sampleText = new TextDecoder('utf-8', { fatal: false }).decode(
+    bytes.subarray(0, Math.min(bytes.length, 512))
+  );
+  if (/^\s*(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(sampleText)) {
+    const fullText = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    const sanitizedSvg = sanitizeSvgLogo(fullText);
+    if (!sanitizedSvg) {
+      return { valid: false, sizeBytes, error: 'ملف SVG غير صالح.' };
+    }
     return {
-      valid: false,
-      sizeBytes,
-      error: 'تعذّر قراءة أبعاد صورة الشعار.',
+      valid: true,
+      mimeType: 'image/svg+xml',
+      extension: 'svg',
+      width: 0,
+      height: 0,
+      sizeBytes: sanitizedSvg.length,
+      sanitizedSvg,
     };
   }
 
-  if (width > BRANDING_MAX_DIMENSION || height > BRANDING_MAX_DIMENSION) {
-    return {
-      valid: false,
-      sizeBytes,
-      width,
-      height,
-      error: `الأبعاد القصوى للشعار هي ${BRANDING_MAX_DIMENSION}×${BRANDING_MAX_DIMENSION} بكسل.`,
-    };
-  }
-
-  if (width < BRANDING_MIN_DIMENSION || height < BRANDING_MIN_DIMENSION) {
-    return {
-      valid: false,
-      sizeBytes,
-      width,
-      height,
-      error: `أبعاد الشعار صغيرة جداً (الحد الأدنى ${BRANDING_MIN_DIMENSION}×${BRANDING_MIN_DIMENSION} بكسل).`,
-    };
-  }
-
-  return { valid: true, mimeType, extension, width, height, sizeBytes };
+  return {
+    valid: false,
+    sizeBytes,
+    error: 'الملف المختار ليس صورة صالحة. يدعم النظام PNG وAPNG وGIF وWebP وJPG وSVG وAVIF وBMP وICO.',
+  };
 }
 
 export function deriveLogoMark(siteName: string, fallback = 'س'): string {

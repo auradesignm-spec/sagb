@@ -16,50 +16,13 @@ interface BrandEditModalProps {
   onClose: () => void;
 }
 
-async function resizeImageToPngBase64(file: File): Promise<string> {
-  if (!['image/png', 'image/webp', 'image/jpeg'].includes(file.type)) {
-    throw new Error('يُسمح فقط برفع صور PNG أو WebP أو JPG.');
-  }
-
-  // If file is already compact (<= 480 KB), try reading directly first
-  if (file.size <= 480 * 1024) {
-    return await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = () => reject(new Error('تعذّر قراءة ملف الصورة.'));
-      reader.readAsDataURL(file);
-    });
-  }
-
-  // Otherwise downscale smoothly to max 512px PNG/WebP client-side
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('تعذّر تحميل الصورة للمعالجة.'));
-      el.src = objectUrl;
-    });
-
-    const maxSide = 512;
-    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-    const targetW = Math.max(16, Math.round(img.width * scale));
-    const targetH = Math.max(16, Math.round(img.height * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('المتصفح لا يدعم ضغط الصورة حالياً.');
-    ctx.drawImage(img, 0, 0, targetW, targetH);
-
-    const webp = canvas.toDataURL('image/webp', 0.9);
-    if (webp.startsWith('data:image/webp') && webp.length < 680_000) {
-      return webp;
-    }
-    return canvas.toDataURL('image/png');
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('تعذّر قراءة ملف الصورة.'));
+    reader.readAsDataURL(file);
+  });
 }
 
 export const BrandEditModal: React.FC<BrandEditModalProps> = ({
@@ -106,21 +69,17 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
     if (!file) return;
     setError('');
 
-    if (file.size > 8 * 1024 * 1024) {
-      setError('حجم الصورة كبير جداً (الحد الأقصى قبل الضغط 8 MB).');
+    if (file.size > BRANDING_MAX_BYTES) {
+      setError(
+        `حجم الصورة يتجاوز الحد المسموح (${Math.round(BRANDING_MAX_BYTES / (1024 * 1024))} MB).`
+      );
       return;
     }
 
     setUploading(true);
     try {
-      const dataUrl = await resizeImageToPngBase64(file);
-      // Quick check on decoded estimate
-      const rawBase64 = dataUrl.split(',')[1] || '';
-      const approxBytes = Math.ceil((rawBase64.length * 3) / 4);
-      if (approxBytes > BRANDING_MAX_BYTES) {
-        setError('تعذّر ضغط الشعار لأقل من 512 KB. اختر صورة أصغر.');
-        return;
-      }
+      // Read verbatim so animated GIF / WebP / APNG / SVG frames are preserved untouched
+      const dataUrl = await readFileAsDataUrl(file);
       const res = await uploadBrandLogo(dataUrl);
       if (!res.ok || !res.url) {
         setError(res.error || 'تعذّر رفع صورة الشعار.');
@@ -283,7 +242,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/png,image/webp,image/jpeg"
+                  accept="image/*,.gif,.webp,.apng,.svg,.png,.jpg,.jpeg,.avif,.bmp,.ico,.tiff,.heic"
                   onChange={handleFileChange}
                   className="hidden"
                 />
@@ -297,12 +256,16 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                   {uploading ? (
                     <>
                       <Upload className="w-4 h-4 animate-pulse text-[#FF1E2D]" />
-                      <span>جارٍ رفع وتجهيز الشعار...</span>
+                      <span>جارٍ رفع الشعار...</span>
                     </>
                   ) : (
                     <>
                       <ImagePlus className="w-4 h-4 text-[#FF1E2D]" />
-                      <span>{logoUrl ? 'تغيير صورة الشعار من الجهاز' : 'رفع صورة الشعار (PNG / WebP / JPG)'}</span>
+                      <span>
+                        {logoUrl
+                          ? 'تغيير صورة الشعار (ثابتة أو متحركة)'
+                          : 'رفع صورة الشعار — كل الصيغ والمتحركة (حتى 15MB)'}
+                      </span>
                     </>
                   )}
                 </button>
@@ -314,7 +277,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     maxLength={500}
                     value={logoUrl}
                     onChange={(e) => setLogoUrl(e.target.value)}
-                    placeholder="https://example.com/logo.png"
+                    placeholder="https://example.com/logo.gif"
                     className="w-full px-3.5 py-2 rounded-xl bg-[#070709] border border-white/[0.12] focus:border-[#E50914] focus:outline-none text-xs font-mono text-zinc-200 placeholder:text-zinc-600 transition-colors"
                   />
                 )}
@@ -329,6 +292,7 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                       type="text"
                       maxLength={3}
                       value={logoMark}
+                      placeholder={deriveLogoMark(siteName, DEFAULT_BRANDING.logoMark)}
                       onChange={(e) => setLogoMark(e.target.value)}
                       className="w-20 text-center px-2.5 py-1.5 rounded-lg bg-[#070709] border border-white/[0.12] focus:border-[#E50914] focus:outline-none text-sm font-extrabold text-white"
                     />

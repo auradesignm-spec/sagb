@@ -38,7 +38,7 @@ const uploadBodySchema = z.object({
 });
 
 const brandingLogoBodySchema = z.object({
-  dataBase64: z.string().min(16).max(1_000_000),
+  dataBase64: z.string().min(16).max(22_000_000),
 });
 
 // --- Quota & Abuse Defense Primitives (bounded in-memory maps) ---
@@ -425,7 +425,21 @@ app.post(
   }
 );
 
-// Serve validated site branding logos with strict filename regex, path confinement, and nosniff
+const LOGO_MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  webp: 'image/webp',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  svg: 'image/svg+xml',
+  tiff: 'image/tiff',
+  heic: 'image/heic',
+};
+
+// Serve validated site branding logos (including animated GIF/WebP/APNG & sanitized SVG)
 app.get('/api/branding/logo/:filename', (req, res) => {
   const ipCheck = stickerFileIpLimiter.check(getClientIp(req));
   if (!ipCheck.allowed) {
@@ -435,7 +449,7 @@ app.get('/api/branding/logo/:filename', (req, res) => {
   }
 
   const filename = req.params.filename;
-  if (!/^[a-f0-9\-]{8,64}\.(png|webp|jpg)$/.test(filename)) {
+  if (!/^[a-f0-9\-]{8,64}\.(png|webp|jpg|jpeg|gif|avif|bmp|ico|svg|tiff|heic)$/.test(filename)) {
     res.status(400).json({ error: 'Invalid logo filename.' });
     return;
   }
@@ -451,22 +465,36 @@ app.get('/api/branding/logo/:filename', (req, res) => {
     return;
   }
 
-  const mimeType = filename.endsWith('.webp')
-    ? 'image/webp'
-    : filename.endsWith('.jpg')
-    ? 'image/jpeg'
-    : 'image/png';
+  const ext = filename.split('.').pop()?.toLowerCase() || 'png';
+  const mimeType = LOGO_MIME_BY_EXT[ext] || 'application/octet-stream';
   res.setHeader('Content-Type', mimeType);
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (ext === 'svg') {
+    res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+  }
   res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   res.sendFile(filePath);
 });
 
-// Super Admin-only validated branding logo upload endpoint
+const brandingJsonParser: express.RequestHandler = (req, res, next) => {
+  express.json({ limit: '22mb' })(req, res, (err) => {
+    if (err) {
+      if (typeof err === 'object' && err !== null && 'type' in err && (err as { type?: string }).type === 'entity.too.large') {
+        res.status(413).json({ error: 'حجم الشعار يتجاوز الحد المسموح (15 MB).' });
+        return;
+      }
+      res.status(400).json({ error: 'تعذّر قراءة بيانات الصورة المرفوعة.' });
+      return;
+    }
+    next();
+  });
+};
+
+// Super Admin-only validated branding logo upload endpoint (all image formats + animated GIF/WebP/APNG/SVG up to 15 MB)
 app.post(
   '/api/branding/logo',
   preAuthUploadGate,
-  express.json({ limit: '1mb' }),
+  brandingJsonParser,
   async (req, res) => {
     try {
       const token = extractBearerToken(req);
@@ -505,14 +533,11 @@ app.post(
         return;
       }
 
-      const rawBase64 = parsed.data.dataBase64.replace(
-        /^data:image\/(png|webp|jpeg|jpg);base64,/i,
-        ''
-      );
+      const rawBase64 = parsed.data.dataBase64.replace(/^data:[^;]+;base64,/i, '');
       const buffer = Buffer.from(rawBase64, 'base64');
       if (buffer.byteLength > BRANDING_MAX_BYTES) {
         res.status(413).json({
-          error: `حجم الشعار يتجاوز الحد المسموح (${Math.round(BRANDING_MAX_BYTES / 1024)} KB).`,
+          error: `حجم الشعار يتجاوز الحد المسموح (${Math.round(BRANDING_MAX_BYTES / (1024 * 1024))} MB).`,
         });
         return;
       }
@@ -530,14 +555,19 @@ app.post(
         res.status(400).json({ error: 'مسار الحفظ غير صالح.' });
         return;
       }
-      await fs.promises.writeFile(destPath, buffer);
+
+      const outputData =
+        inspection.extension === 'svg' && inspection.sanitizedSvg
+          ? Buffer.from(inspection.sanitizedSvg, 'utf8')
+          : buffer;
+      await fs.promises.writeFile(destPath, outputData);
 
       res.status(201).json({
         url: `/api/branding/logo/${storageName}`,
         mimeType: inspection.mimeType,
         width: inspection.width || 0,
         height: inspection.height || 0,
-        sizeBytes: inspection.sizeBytes || buffer.byteLength,
+        sizeBytes: outputData.byteLength,
       });
     } catch (err) {
       console.error('Branding logo upload error:', err);

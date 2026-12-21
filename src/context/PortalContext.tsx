@@ -2096,9 +2096,22 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           },
           body: JSON.stringify({ dataBase64 }),
         });
-        const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+        const rawText = await res.text();
+        let data: { url?: string; error?: string } = {};
+        try {
+          data = JSON.parse(rawText) as { url?: string; error?: string };
+        } catch {
+          data = {};
+        }
         if (!res.ok || !data.url) {
-          return { ok: false, error: data.error || 'تعذّر رفع صورة الشعار.' };
+          return {
+            ok: false,
+            error:
+              data.error ||
+              (res.status === 413
+                ? 'حجم الشعار يتجاوز الحد المسموح (15 MB).'
+                : `تعذّر رفع صورة الشعار (رمز الاستجابة ${res.status}).`),
+          };
         }
         return { ok: true, url: data.url };
       } catch {
