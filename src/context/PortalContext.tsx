@@ -3369,23 +3369,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
 
-      const ideasDept = departments.find((d) => d.id === 'ideas');
-      const recipients = Array.from(
-        new Set([
-          ...(ideasDept?.headIds || []),
-          ...members.filter((m) => m.role === 'admin').map((m) => m.uid),
-        ])
-      ).filter((id) => id !== currentUser.uid);
-
-      if (recipients.length > 0) {
-        await pushNotificationEvent(
-          'ON_IDEA_SUBMITTED',
-          recipients,
-          'فكرة جديدة في قسم الأفكار',
-          `نشر ${currentUser.displayName} فكرة: "${newIdea.title}".`,
-          'dept-ideas'
-        );
-      }
+      // Notification discipline: skip routine idea-submission fan-out to protect write quotas.
+      // Authors receive milestone notifications when an idea is featured or points are awarded.
       showToast('تم نشر الفكرة بنجاح في قسم الأفكار');
       triggerCelebration({
         title: 'تم نشر فكرتك بنجاح!',
@@ -3561,6 +3546,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt: serverTimestamp(),
         });
         trackWrite(1);
+        if (nextFeatured && target.authorId && target.authorId !== currentUser.uid) {
+          await pushNotificationEvent(
+            'ON_IDEA_STATUS_UPDATED',
+            [target.authorId],
+            'تم حفظ فكرتك ضمن أبرز الأفكار (PDF)',
+            `اختار ${currentUser.displayName} فكرتك "${target.title}" ضمن تقرير أبرز الأفكار ونالت شارة الإدراج في PDF.`,
+            'dept-ideas'
+          );
+        }
         showToast(
           nextFeatured
             ? 'تم حفظ الفكرة ضمن أبرز الأفكار'
@@ -3576,7 +3570,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
     },
-    [currentUser, featuredIdeas, ideas, showToast]
+    [currentUser, featuredIdeas, ideas, pushNotificationEvent, showToast]
   );
 
   const reviewIdea = useCallback(

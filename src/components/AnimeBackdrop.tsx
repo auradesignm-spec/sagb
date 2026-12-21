@@ -16,6 +16,9 @@ export const AnimeBackdrop: React.FC = () => {
       aria-hidden="true"
       className="sagb-anime-backdrop pointer-events-none fixed inset-0 z-[20] overflow-hidden opacity-80 no-print"
     >
+      {/* Subtle drifting halftone/wave optical wash (pure GPU translate3d) */}
+      <span className="sagb-wave-wash" />
+
       {/* Subtle sweeping diagonal katana speed-lines */}
       <span className="sagb-speed-line sagb-speed-line-1" />
       <span className="sagb-speed-line sagb-speed-line-2" />

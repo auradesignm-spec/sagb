@@ -1,6 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Award, CheckCircle2, Clock, Mail, Pencil, Phone, Save, Sparkles, X } from 'lucide-react';
+import { Award, CheckCircle2, Clock, Flame, Mail, Pencil, Phone, Save, Shield, Sparkles, X } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
+import {
+  buildFeaturedCountMap,
+  computeForgivingStreak,
+  formatDaysLabel,
+} from '../lib/engagement';
 import {
   COUNTRY_DIAL_OPTIONS,
   departmentLabelArabic,
@@ -21,7 +26,7 @@ import { calculateTier, isAdminUser } from '../lib/rbac';
 import { Avatar } from './Avatar';
 
 export const ProfileView: React.FC = () => {
-  const { currentUser, departments, tasks, pointsLedger, updateMyProfile } = usePortal();
+  const { currentUser, departments, tasks, ideas, featuredIdeas, pointsLedger, updateMyProfile } = usePortal();
   const lang = useLang();
   const isEn = lang === 'en';
 
@@ -48,6 +53,22 @@ export const ProfileView: React.FC = () => {
   const [photoURL, setPhotoURL] = useState('');
   const [editError, setEditError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const streak = useMemo(() => {
+    if (!currentUser) return null;
+    return computeForgivingStreak({
+      uid: currentUser.uid,
+      ideas,
+      featuredIdeas,
+      tasks,
+      pointsLedger,
+    });
+  }, [currentUser, ideas, featuredIdeas, tasks, pointsLedger]);
+
+  const myFeaturedCount = useMemo(() => {
+    if (!currentUser) return 0;
+    return buildFeaturedCountMap(ideas, featuredIdeas)[currentUser.uid] || 0;
+  }, [currentUser, ideas, featuredIdeas]);
 
   if (!currentUser) return null;
 
@@ -223,6 +244,32 @@ export const ProfileView: React.FC = () => {
                   : pickText(lang, 'أعلى مستوى', 'Max Tier')}
               </span>
             </div>
+
+            {/* Forgiving Streak, Monthly Shield & Featured in PDF Badge */}
+            {streak && (
+              <div className="pt-3 mt-1 border-t border-white/[0.08] flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#630404]/35 bg-[#630404]/12 text-[11px] font-bold text-white tabular-nums">
+                  <Flame className="w-3.5 h-3.5 text-[#8A0B0B] shrink-0" />
+                  <span>{formatDaysLabel(streak.currentStreak, lang)}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-white/[0.1] bg-white/[0.04] text-[11px] font-semibold text-zinc-300">
+                  <Shield className="w-3 h-3 text-[#8A0B0B] shrink-0" />
+                  <span>
+                    {streak.shieldsRemaining > 0
+                      ? pickText(lang, 'درع شهري متاح', '1 Shield')
+                      : pickText(lang, 'الدرع مفعّل', 'Shield Used')}
+                  </span>
+                </span>
+                {myFeaturedCount > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-500/40 bg-amber-500/12 text-[11px] font-bold text-amber-300 tabular-nums">
+                    <Sparkles className="w-3 h-3 shrink-0" />
+                    <span>
+                      {pickText(lang, `مُدرج في PDF (${myFeaturedCount})`, `Featured PDF (${myFeaturedCount})`)}
+                    </span>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

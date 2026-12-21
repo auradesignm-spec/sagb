@@ -1,7 +1,12 @@
-import React, { useState } from 'react';
-import { Award, Minus, Plus, Trophy } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Award, CalendarDays, Minus, Plus, Sparkles, Trophy } from 'lucide-react';
 import { POINTS_CATEGORIES } from '../config/ideaFormFields';
 import { usePortal } from '../context/PortalContext';
+import {
+  computeSeasonLeaderboard,
+  formatDaysLabel,
+  type SeasonCycle,
+} from '../lib/engagement';
 import {
   formatPortalDateTime,
   pickText,
@@ -19,10 +24,11 @@ import { awardPointsSchema } from '../lib/validation';
 import { Avatar } from './Avatar';
 
 export const PointsLeaderboardView: React.FC = () => {
-  const { currentUser, members, pointsLedger, awardPoints } = usePortal();
+  const { currentUser, members, pointsLedger, ideas, featuredIdeas, awardPoints } = usePortal();
   const isAdmin = canAwardPoints(currentUser);
   const lang = useLang();
   const isEn = lang === 'en';
+  const [seasonCycle, setSeasonCycle] = useState<SeasonCycle>('all');
 
   const [targetUserId, setTargetUserId] = useState(members[0]?.uid || '');
   const [mode, setMode] = useState<'add' | 'deduct'>('add');
@@ -32,7 +38,18 @@ export const PointsLeaderboardView: React.FC = () => {
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const leaderboard = [...members].sort((a, b) => b.points - a.points);
+  const seasonData = useMemo(
+    () =>
+      computeSeasonLeaderboard({
+        cycle: seasonCycle,
+        members,
+        pointsLedger,
+        ideas,
+        featuredIdeas,
+      }),
+    [seasonCycle, members, pointsLedger, ideas, featuredIdeas]
+  );
+  const leaderboard = seasonData.rows;
 
   const handleAwardSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,14 +100,63 @@ export const PointsLeaderboardView: React.FC = () => {
       <div className="grid lg:grid-cols-12 gap-6 items-start">
         {/* Leaderboard */}
         <section className={`${isAdmin ? 'lg:col-span-7' : 'lg:col-span-12'} sagb-panel rounded-xl overflow-hidden`}>
-          <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between">
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <Trophy className="w-4 h-4 text-[#8A0B0B]" />
-              <span>{pickText(lang, 'الترتيب العام', 'Overall Ranking')}</span>
-            </h3>
-            <span className="text-xs text-[#A1A1AA] tabular-nums">
-              {isEn ? `${leaderboard.length} members` : formatMembersCount(leaderboard.length)}
-            </span>
+          <div className="px-6 py-4 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <Trophy className="w-4 h-4 text-[#8A0B0B]" />
+                <span>{isEn ? seasonData.info.labelEn : seasonData.info.labelAr}</span>
+              </h3>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#A1A1AA] mt-0.5 tabular-nums">
+                <span>
+                  {isEn ? `${leaderboard.length} members` : formatMembersCount(leaderboard.length)}
+                </span>
+                {seasonCycle !== 'all' && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1">
+                      <CalendarDays className="w-3 h-3" />
+                      {pickText(
+                        lang,
+                        `متبقٍ ${formatDaysLabel(seasonData.info.daysRemaining, lang)}`,
+                        `${formatDaysLabel(seasonData.info.daysRemaining, lang)} left`
+                      )}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div
+              role="tablist"
+              aria-label={pickText(lang, 'دورة لوحة الصدارة', 'Leaderboard season cycle')}
+              className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0F0F13] border border-white/[0.08] self-start sm:self-auto"
+            >
+              {(
+                [
+                  { id: 'all', ar: 'كل الأوقات', en: 'All-Time' },
+                  { id: 'monthly', ar: 'شهري', en: 'Monthly' },
+                  { id: 'biweekly', ar: 'نصف شهري', en: 'Bi-Weekly' },
+                ] as const
+              ).map((tab) => {
+                const active = seasonCycle === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setSeasonCycle(tab.id)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'sagb-btn-red text-white'
+                        : 'text-[#A1A1AA] hover:text-white'
+                    }`}
+                  >
+                    {isEn ? tab.en : tab.ar}
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -104,12 +170,14 @@ export const PointsLeaderboardView: React.FC = () => {
                     {pickText(lang, 'الرتبة', 'Tier')}
                   </th>
                   <th className={`py-3 px-5 font-semibold ${isEn ? 'text-right' : 'text-left'}`}>
-                    {pickText(lang, 'النقاط', 'Points')}
+                    {seasonCycle === 'all'
+                      ? pickText(lang, 'النقاط', 'Points')
+                      : pickText(lang, 'نقاط الموسم', 'Season Pts')}
                   </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.06]">
-                {leaderboard.map((member, idx) => {
+                {leaderboard.map(({ member, score, featuredCount }, idx) => {
                   const tier = calculateTier(member.points);
                   return (
                     <tr
@@ -123,7 +191,22 @@ export const PointsLeaderboardView: React.FC = () => {
                         <div className="flex items-center gap-3">
                           <Avatar name={member.displayName} src={member.photoURL} size="sm" />
                           <div className="min-w-0">
-                            <div className="font-bold text-white truncate">{member.displayName}</div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold text-white truncate">{member.displayName}</span>
+                              {featuredCount > 0 && (
+                                <span
+                                  title={pickText(
+                                    lang,
+                                    `لديه ${featuredCount} فكرة ضمن أبرز الأفكار (تقرير PDF)`,
+                                    `${featuredCount} idea(s) saved in Featured PDF report`
+                                  )}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-amber-500/40 bg-amber-500/12 text-[10px] font-extrabold text-amber-300 shrink-0"
+                                >
+                                  <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                                  <span>{pickText(lang, 'مُدرج في PDF', 'Featured PDF')}</span>
+                                </span>
+                              )}
+                            </div>
                             <div className="text-xs text-[#A1A1AA] truncate">
                               {member.title} · {roleLabel(member.role, lang)}
                             </div>
@@ -134,7 +217,7 @@ export const PointsLeaderboardView: React.FC = () => {
                         {tierLabel(tier.id, lang, tier.label)}
                       </td>
                       <td className={`py-3.5 px-5 font-mono font-bold text-white tabular-nums ${isEn ? 'text-right' : 'text-left'}`}>
-                        {member.points}
+                        {seasonCycle === 'all' ? score : score > 0 ? `+${score}` : score}
                       </td>
                     </tr>
                   );

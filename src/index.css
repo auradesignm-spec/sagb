@@ -375,7 +375,12 @@ html.dark .sagb-dept-corner {
 
 /* Department icon box glow + expanding energy halo */
 .sagb-dept-icon-box {
+  color: #ffffff !important;
   box-shadow: 0 8px 18px -6px rgba(90, 10, 14, 0.55);
+}
+.sagb-dept-icon-box svg {
+  color: #ffffff !important;
+  stroke: currentColor;
 }
 
 .sagb-dept-card:hover .sagb-dept-icon-box,
@@ -473,10 +478,14 @@ html.dark .sagb-btn-white {
 }
 
 html.light .sagb-btn-white,
-html.light .sagb-btn-white span,
+html.light .sagb-btn-white span:not(.bg-\[\#630404\]):not(.sagb-pill-red),
 html.dark .sagb-btn-white,
-html.dark .sagb-btn-white span {
+html.dark .sagb-btn-white span:not(.bg-\[\#630404\]):not(.sagb-pill-red) {
   color: #0a0a0a !important;
+}
+html.light .sagb-btn-white span.bg-\[\#630404\],
+html.dark .sagb-btn-white span.bg-\[\#630404\] {
+  color: #ffffff !important;
 }
 
 /* Solid Brand Maroon Button (#5A0A0E / #6E0C12 base, #8F1219 hover/focus edge) */
@@ -588,12 +597,12 @@ html.dark .sagb-pill-red {
     rgba(255, 255, 255, 0.94) 60%,
     rgba(255, 255, 255, 0) 68%
   );
-  animation: sagb-katana-idle 3.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: sagb-blade-sweep 6.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 button:hover:not(:disabled) > .sagb-pill-red::after,
 button:focus-visible:not(:disabled) > .sagb-pill-red::after {
-  animation: sagb-katana-overdrive 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: sagb-blade-sweep 450ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* =====================================================================
@@ -672,18 +681,18 @@ button:focus-visible:not(:disabled) > .sagb-pill-red::after {
   animation: sagb-katana-idle 4.2s cubic-bezier(0.22, 1, 0.36, 1) -1.14s infinite;
 }
 
-/* Always-on rhythmic katana glint */
+/* Rare rhythmic idle pulse (~6.2s) + immediate ~450ms blade sweep on hover/focus */
 @keyframes sagb-katana-idle {
   0%,
-  72% {
+  84% {
     opacity: 0;
     transform: translate3d(-120%, 0, 0) skewX(-28deg);
   }
-  78% {
-    opacity: 0.92;
+  88% {
+    opacity: 0.88;
   }
-  96% {
-    opacity: 0.85;
+  98% {
+    opacity: 0.78;
     transform: translate3d(420%, 0, 0) skewX(-28deg);
   }
   100% {
@@ -692,7 +701,25 @@ button:focus-visible:not(:disabled) > .sagb-pill-red::after {
   }
 }
 
-/* Stronger, faster Overdrive Double Slash on hover / focus-visible */
+/* Crisp GPU-only Blade Sweep (~450ms) on hover / focus-visible */
+@keyframes sagb-blade-sweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-120%, 0, 0) skewX(-28deg);
+  }
+  18% {
+    opacity: 0.96;
+  }
+  82% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(430%, 0, 0) skewX(-28deg);
+  }
+}
+
+/* Legacy alias retained for secondary components */
 @keyframes sagb-katana-overdrive {
   0% {
     opacity: 0.45;
@@ -712,12 +739,12 @@ button:focus-visible:not(:disabled) > .sagb-pill-red::after {
 
 .sagb-btn-sheen:hover:not(:disabled)::after,
 .sagb-btn-sheen:focus-visible:not(:disabled)::after {
-  animation: sagb-katana-overdrive 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: sagb-blade-sweep 450ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .sagb-btn-sheen:hover:not(:disabled)::before,
 .sagb-btn-sheen:focus-visible:not(:disabled)::before {
-  animation: sagb-katana-overdrive 320ms cubic-bezier(0.22, 1, 0.36, 1) 75ms forwards;
+  animation: sagb-blade-sweep 450ms cubic-bezier(0.22, 1, 0.36, 1) 70ms forwards;
 }
 
 /* Instant glint reset on active press */
@@ -743,8 +770,69 @@ html[dir="ltr"] .sagb-btn-sheen:focus-visible:not(:disabled) .sagb-dir-arrow {
 }
 
 /* =====================================================================
- * Global Anime Atmosphere: Sweeping Speed-Lines & Rising Crimson Embers
+ * Global Anime Atmosphere: Ambient Wave/Halftone Wash, Speed-Lines & Embers
+ * Visual-only optical layer (zero border/layout changes).
  * ===================================================================== */
+.sagb-wave-wash {
+  position: absolute;
+  inset: -12%;
+  pointer-events: none;
+  will-change: transform;
+  background-image:
+    radial-gradient(rgba(110, 12, 18, 0.08) 1px, transparent 1px),
+    radial-gradient(ellipse 60% 45% at 22% 28%, rgba(110, 12, 18, 0.08) 0%, transparent 70%),
+    radial-gradient(ellipse 55% 42% at 78% 72%, rgba(90, 10, 14, 0.07) 0%, transparent 72%);
+  background-size: 26px 26px, 100% 100%, 100% 100%;
+  animation: sagb-wave-drift 24s ease-in-out infinite;
+}
+
+html.light .sagb-wave-wash {
+  background-image:
+    radial-gradient(rgba(90, 10, 14, 0.035) 1px, transparent 1px),
+    radial-gradient(ellipse 60% 45% at 22% 28%, rgba(90, 10, 14, 0.035) 0%, transparent 70%),
+    radial-gradient(ellipse 55% 42% at 78% 72%, rgba(110, 12, 18, 0.03) 0%, transparent 72%);
+  background-size: 26px 26px, 100% 100%, 100% 100%;
+  animation: sagb-wave-drift 22s ease-in-out infinite;
+}
+
+@keyframes sagb-wave-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  33% {
+    transform: translate3d(18px, -14px, 0);
+  }
+  66% {
+    transform: translate3d(-16px, 12px, 0);
+  }
+}
+
+/* Micro-impact feedback on submit, vote, or featured-save (GPU transform + opacity only) */
+@keyframes sagb-impact-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  35% {
+    transform: scale(1.06);
+    opacity: 0.92;
+  }
+  70% {
+    transform: scale(0.985);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.sagb-impact-pulse {
+  animation: sagb-impact-pulse 380ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  will-change: transform, opacity;
+}
+
 .sagb-speed-line {
   position: absolute;
   height: 1.5px;
@@ -1022,12 +1110,15 @@ html.dark .sagb-modal-surface {
   .sagb-float,
   .sagb-speed-line,
   .sagb-ember,
+  .sagb-wave-wash,
+  .sagb-impact-pulse,
   .sagb-btn-red,
   .sagb-pill-red,
   .sagb-bell-hover:hover svg {
     animation: none !important;
   }
   .sagb-anime-backdrop,
+  .sagb-wave-wash,
   .sagb-btn-sheen::before,
   .sagb-btn-sheen::after,
   .sagb-pill-red::after,
@@ -1324,7 +1415,12 @@ html.light .ring-\[\#14141A\] {
  * Use data-theme-static="dark" on intentionally dark badges/overlays instead. */
 html.light .bg-\[\#630404\],
 html.light .bg-\[\#520303\],
+html.light .bg-\[\#5A0A0E\],
+html.light .bg-\[\#6E0C12\],
+html.light .bg-\[\#8F1219\],
 html.light .bg-\[\#8A0B0B\],
+html.light .sagb-dept-icon-box,
+html.light .sagb-pill-red,
 html.light .bg-red-500,
 html.light .bg-red-600,
 html.light .hover\:bg-\[\#630404\]:hover,
@@ -1333,9 +1429,18 @@ html.light .hover\:bg-\[\#520303\]:hover,
 html.light .bg-\[\#630404\] .text-white,
 html.light .bg-\[\#8A0B0B\] .text-white,
 html.light .bg-\[\#520303\] .text-white,
+html.light .bg-\[\#5A0A0E\] .text-white,
+html.light .bg-\[\#6E0C12\] .text-white,
+html.light .bg-\[\#8F1219\] .text-white,
+html.light .sagb-dept-icon-box .text-white,
 html.light .bg-\[\#630404\] *,
 html.light .bg-\[\#8A0B0B\] *,
 html.light .bg-\[\#520303\] *,
+html.light .bg-\[\#5A0A0E\] *,
+html.light .bg-\[\#6E0C12\] *,
+html.light .bg-\[\#8F1219\] *,
+html.light .sagb-dept-icon-box *,
+html.light .sagb-pill-red *,
 html.light .bg-red-500 .text-white,
 html.light .bg-red-600 .text-white,
 html.light .theme-keep-white {
@@ -1353,7 +1458,12 @@ html.light button.bg-\[\#8A0B0B\] svg,
 html.light button.bg-\[\#520303\] svg,
 html.light .bg-\[\#630404\] svg,
 html.light .bg-\[\#8A0B0B\] svg,
-html.light .bg-\[\#520303\] svg {
+html.light .bg-\[\#520303\] svg,
+html.light .bg-\[\#5A0A0E\] svg,
+html.light .bg-\[\#6E0C12\] svg,
+html.light .bg-\[\#8F1219\] svg,
+html.light .sagb-dept-icon-box svg,
+html.light .sagb-pill-red svg {
   color: var(--btn-text);
 }
 
@@ -1826,8 +1936,19 @@ html.light .sagb-pdf-doc .sagb-pdf-index {
     print-color-adjust: exact !important;
   }
 
-  .no-print {
+  .no-print,
+  .sagb-anime-backdrop,
+  .sagb-wave-wash,
+  .sagb-speed-line,
+  .sagb-ember {
     display: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
   }
 
   .print-only-report {

@@ -182,7 +182,7 @@ const IdeaRatingBar: React.FC<{
               onClick={() => void onRate(score)}
               className={`sagb-act-pop h-9 rounded-lg text-xs font-extrabold tabular-nums border cursor-pointer disabled:opacity-50 disabled:cursor-wait ${
                 isSelected
-                  ? 'bg-[#630404] border-[#8A0B0B] text-white shadow-[0_0_14px_rgba(99, 4, 4,0.4)]'
+                  ? 'sagb-impact-pulse bg-[#630404] border-[#8A0B0B] text-white shadow-[0_0_14px_rgba(99, 4, 4,0.4)]'
                   : isFilled
                   ? 'bg-[#630404]/25 border-[#630404]/55 text-white'
                   : 'bg-[#070709] border-white/[0.1] text-zinc-400 hover:border-white/[0.28] hover:text-white'
@@ -677,7 +677,7 @@ export const IdeasDeptView: React.FC = () => {
                           onClick={() => void handleToggleFeature(idea)}
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${
                             isFeatured
-                              ? 'bg-amber-500/15 border-amber-500/45 text-amber-300 hover:bg-amber-500/25'
+                              ? 'sagb-impact-pulse bg-amber-500/15 border-amber-500/45 text-amber-300 hover:bg-amber-500/25'
                               : 'bg-[#070709] border-white/[0.14] text-zinc-200 hover:border-[#630404] hover:text-white'
                           }`}
                         >

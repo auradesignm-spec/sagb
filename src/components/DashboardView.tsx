@@ -27,6 +27,7 @@ import {
 } from '../lib/rbac';
 import type { AppRoute, DepartmentSlug } from '../types/sagb';
 import { Avatar } from './Avatar';
+import { DailyQuestsCard } from './DailyQuestsCard';
 import { DepartmentCard } from './DepartmentCard';
 
 const DEPT_ICONS: Record<DepartmentSlug, React.FC<{ className?: string }>> = {
@@ -204,6 +205,9 @@ export const DashboardView: React.FC = () => {
           </motion.div>
         ))}
       </section>
+
+      {/* Daily Micro-Quests & Forgiving Streak */}
+      <DailyQuestsCard />
 
       {/* Accessible Departments */}
       <section aria-label={pickText(lang, 'الأقسام الداخلية', 'Internal Departments')} className="space-y-4">
