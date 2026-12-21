@@ -431,6 +431,7 @@ export const StickerPicker: React.FC<StickerPickerProps> = ({
                         aria-label={`حذف ${sticker.label}`}
                         title="حذف الملصق"
                         onClick={(e) => void handleDeleteCustom(e, sticker)}
+                        data-theme-static="dark"
                         className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 absolute top-1 left-1 p-1 rounded-md bg-black/80 text-red-300 hover:text-red-200 cursor-pointer transition-opacity"
                       >
                         <Trash2 className="w-3 h-3" />

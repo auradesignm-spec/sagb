@@ -221,8 +221,14 @@ html.light [data-theme-static="dark"] .text-white,
 html.light [data-theme-static="dark"] .text-zinc-200,
 html.light [data-theme-static="dark"] .text-zinc-300,
 html.light [data-theme-static="dark"] .text-zinc-400,
-html.light [data-theme-static="dark"] .text-zinc-500 {
+html.light [data-theme-static="dark"] .text-zinc-500,
+html.light [data-theme-static="dark"] svg {
   color: #ffffff;
+}
+html.light [data-theme-static="dark"] .text-red-300,
+html.light [data-theme-static="dark"] .text-red-300 svg,
+html.light [data-theme-static="dark"] .text-red-200 {
+  color: #fca5a5;
 }
 html.light [data-theme-static="dark"] .border-white\/\[0\.12\],
 html.light [data-theme-static="dark"] .border-white\/\[0\.08\] {
@@ -348,7 +354,9 @@ html.light .ring-\[\#14141A\] {
   --tw-ring-color: var(--surface);
 }
 
-/* Ensure crisp white text (#FFFFFF) on ALL solid red / dark action elements */
+/* Ensure crisp white text (#FFFFFF) on ALL solid red / dark action elements.
+ * Never use broad .bg-black/* descendant overrides — modal cards live inside backdrops!
+ * Use data-theme-static="dark" on intentionally dark badges/overlays instead. */
 html.light .bg-\[\#E50914\],
 html.light .bg-\[\#D90416\],
 html.light .bg-\[\#FF1E2D\],
@@ -364,10 +372,7 @@ html.light .bg-\[\#E50914\] *,
 html.light .bg-\[\#FF1E2D\] *,
 html.light .bg-\[\#D90416\] *,
 html.light .bg-red-500 .text-white,
-html.light .bg-black\/60 .text-white,
-html.light .bg-black\/70 .text-white,
-html.light .bg-black\/75 .text-white,
-html.light .bg-black\/80 .text-white,
+html.light .bg-red-600 .text-white,
 html.light .theme-keep-white {
   color: var(--btn-text);
 }
@@ -383,23 +388,60 @@ html.light button.bg-\[\#FF1E2D\] svg,
 html.light button.bg-\[\#D90416\] svg,
 html.light .bg-\[\#E50914\] svg,
 html.light .bg-\[\#FF1E2D\] svg,
-html.light .bg-black\/60 svg,
-html.light .bg-black\/80 svg {
+html.light .bg-\[\#D90416\] svg {
   color: var(--btn-text);
 }
 
-/* Native form inputs & selects follow strict polarity */
-html.light input,
+/* Guaranteed auto-contrast for ALL form inputs, textareas, selects, options, placeholders & autofill */
+html.light input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
 html.light select,
-html.light textarea {
-  color: var(--text);
-  background-color: var(--surface);
+html.light textarea,
+html.light option {
+  color: var(--text) !important;
+  background-color: var(--surface) !important;
+  caret-color: var(--accent);
 }
-html.dark input,
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
 html.dark select,
-html.dark textarea {
-  color: var(--text);
-  background-color: var(--surface);
+html.dark textarea,
+html.dark option {
+  color: var(--text) !important;
+  background-color: var(--surface) !important;
+  caret-color: var(--accent);
+}
+html.light input::placeholder,
+html.light textarea::placeholder {
+  color: rgba(10, 10, 10, 0.52) !important;
+  opacity: 1;
+}
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: rgba(255, 255, 255, 0.56) !important;
+  opacity: 1;
+}
+html.light input:-webkit-autofill,
+html.light input:-webkit-autofill:hover,
+html.light input:-webkit-autofill:focus,
+html.light textarea:-webkit-autofill,
+html.light select:-webkit-autofill {
+  -webkit-text-fill-color: #0a0a0a !important;
+  -webkit-box-shadow: 0 0 0 1000px #ffffff inset !important;
+  box-shadow: 0 0 0 1000px #ffffff inset !important;
+  transition: background-color 9999s ease-in-out 0s;
+}
+html.dark input:-webkit-autofill,
+html.dark input:-webkit-autofill:hover,
+html.dark input:-webkit-autofill:focus,
+html.dark textarea:-webkit-autofill,
+html.dark select:-webkit-autofill {
+  -webkit-text-fill-color: #ffffff !important;
+  -webkit-box-shadow: 0 0 0 1000px #000000 inset !important;
+  box-shadow: 0 0 0 1000px #000000 inset !important;
+  transition: background-color 9999s ease-in-out 0s;
+}
+::selection {
+  background-color: var(--accent);
+  color: #ffffff;
 }
 
 /* Scrollbar follows strict theme polarity */

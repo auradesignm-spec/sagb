@@ -128,7 +128,10 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                 size="sm"
                 className="transition-transform duration-150 group-hover:scale-105"
               />
-              <span className="absolute inset-0 rounded-lg bg-black/60 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 flex items-center justify-center">
+              <span
+                data-theme-static="dark"
+                className="absolute inset-0 rounded-lg bg-black/60 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 flex items-center justify-center"
+              >
                 <Camera className="w-3.5 h-3.5 text-white" />
               </span>
             </button>

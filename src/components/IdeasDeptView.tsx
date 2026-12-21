@@ -412,7 +412,7 @@ export const IdeasDeptView: React.FC = () => {
                 onClick={() => setCategoryFilter('all')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
                   categoryFilter === 'all'
-                    ? 'bg-white text-[#070709] border-white'
+                    ? 'bg-[#E50914] text-white border-[#E50914]'
                     : 'bg-[#0F0F13] text-[#A1A1AA] border-white/[0.08] hover:text-white'
                 }`}
               >

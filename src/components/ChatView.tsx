@@ -2032,13 +2032,17 @@ export const ChatView: React.FC = () => {
                             onClick={() =>
                               void updateChannelSettings({ [toggle.key]: !enabled })
                             }
-                            className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
-                              enabled ? 'bg-[#E50914]' : 'bg-zinc-700'
+                            className={`w-11 h-6 rounded-full p-0.5 border transition-colors cursor-pointer shrink-0 ${
+                              enabled
+                                ? 'bg-[#E50914] border-[#E50914]'
+                                : 'bg-[#0F0F13] border-white/[0.28]'
                             }`}
                           >
                             <span
-                              className={`block w-5 h-5 rounded-full bg-white transition-transform ${
-                                enabled ? '-translate-x-5' : 'translate-x-0'
+                              className={`block w-4.5 h-4.5 rounded-full transition-transform ${
+                                enabled
+                                  ? '-translate-x-5 bg-white theme-keep-white'
+                                  : 'translate-x-0 bg-[#E50914]'
                               }`}
                             />
                           </button>
