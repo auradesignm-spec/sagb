@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { Lightbulb, Send, X } from 'lucide-react';
 import { IDEA_CATEGORIES } from '../config/ideaFormFields';
 import { suggestIdeaSchema } from '../lib/validation';
@@ -37,14 +38,12 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
     window.addEventListener('keydown', handleKey);
     const timer = window.setTimeout(() => {
       titleInputRef.current?.focus();
-    }, 40);
+    }, 60);
     return () => {
       window.removeEventListener('keydown', handleKey);
       window.clearTimeout(timer);
     };
   }, [open, onClose]);
-
-  if (!open) return null;
 
   const resetAndClose = () => {
     if (submittingRef.current) return;
@@ -94,201 +93,232 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
   };
 
   return (
-    <div
-      dir="rtl"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="suggest-idea-modal-title"
-      onClick={resetAndClose}
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl rounded-2xl bg-[#14141A] border border-white/[0.1] shadow-2xl overflow-hidden my-auto"
-      >
-        <div className="h-1 bg-[#E50914]" />
-
-        <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-[#E50914]/15 border border-[#E50914]/35 flex items-center justify-center shrink-0">
-              <Lightbulb className="w-4.5 h-4.5 text-[#FF1E2D]" />
-            </div>
-            <div>
-              <h2
-                id="suggest-idea-modal-title"
-                className="text-lg font-extrabold text-white leading-tight"
-              >
-                اقترح فكرة
-              </h2>
-              <p className="text-xs text-[#A1A1AA]">
-                شارك فكرتك الإبداعية ليطّلع عليها ويقيّمها فريق قسم الأفكار.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            aria-label="إغلاق نافذة اقتراح فكرة"
-            disabled={submitting}
+    <AnimatePresence>
+      {open && (
+        <div
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="suggest-idea-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
             onClick={resetAndClose}
-            className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer disabled:opacity-40"
+            className="fixed inset-0 bg-black/75 backdrop-blur-md"
+          />
+
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94, y: 18 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: 10 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            onClick={(e) => e.stopPropagation()}
+            className="relative z-10 w-full max-w-xl rounded-2xl sagb-modal-surface shadow-2xl overflow-hidden my-auto"
           >
-            <X className="w-4.5 h-4.5" />
-          </button>
-        </div>
+            <div className="h-1.5 bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A]" />
 
-        <form onSubmit={(e) => void handleSubmit(e)} noValidate className="p-6 space-y-5">
-          {/* Idea Title */}
-          <div>
-            <label
-              htmlFor="suggest-idea-title"
-              className="block text-sm font-bold text-white mb-1.5"
-            >
-              عنوان الفكرة <span className="text-[#FF1E2D]">*</span>
-            </label>
-            <input
-              ref={titleInputRef}
-              id="suggest-idea-title"
-              type="text"
-              value={title}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                if (fieldErrors.title) {
-                  setFieldErrors((prev) => ({ ...prev, title: '' }));
-                }
-              }}
-              maxLength={140}
-              placeholder="مثال: حملة تفاعلية قصيرة لإطلاق الموسم الجديد"
-              className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914] transition-colors"
-            />
-            <div className="mt-1 flex items-center justify-between gap-2">
-              {fieldErrors.title ? (
-                <p role="alert" className="text-xs font-semibold text-red-400">
-                  {fieldErrors.title}
-                </p>
-              ) : (
-                <span className="text-[11px] text-zinc-500">
-                  عنوان واضح ومباشر يعبّر عن جوهر الفكرة.
-                </span>
-              )}
-              <span className="text-[11px] text-zinc-500 tabular-nums">{title.length}/140</span>
-            </div>
-          </div>
-
-          {/* Idea Description */}
-          <div>
-            <label
-              htmlFor="suggest-idea-description"
-              className="block text-sm font-bold text-white mb-1.5"
-            >
-              شرح الفكرة <span className="text-[#FF1E2D]">*</span>
-            </label>
-            <textarea
-              id="suggest-idea-description"
-              rows={4}
-              value={description}
-              onChange={(e) => {
-                setDescription(e.target.value);
-                if (fieldErrors.description) {
-                  setFieldErrors((prev) => ({ ...prev, description: '' }));
-                }
-              }}
-              maxLength={2500}
-              placeholder="اشرح تفاصيل الفكرة، طريقة تنفيذها، والقيمة المتوقعة للجمهور أو العميل..."
-              className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white placeholder:text-zinc-500 focus:border-[#E50914] resize-y transition-colors leading-relaxed"
-            />
-            <div className="mt-1 flex items-center justify-between gap-2">
-              {fieldErrors.description ? (
-                <p role="alert" className="text-xs font-semibold text-red-400">
-                  {fieldErrors.description}
-                </p>
-              ) : (
-                <span className="text-[11px] text-zinc-500">
-                  10 أحرف على الأقل لضمان وضوح الفكرة عند التقييم.
-                </span>
-              )}
-              <span className="text-[11px] text-zinc-500 tabular-nums">
-                {description.length}/2500
-              </span>
-            </div>
-          </div>
-
-          {/* Idea Category — 4 Exact Radio Options */}
-          <fieldset>
-            <legend className="block text-sm font-bold text-white mb-2">
-              نوع الفكرة <span className="text-[#FF1E2D]">*</span>
-            </legend>
-            <div className="grid sm:grid-cols-2 gap-2.5">
-              {IDEA_CATEGORIES.map((cat) => {
-                const selected = category === cat.id;
-                return (
-                  <label
-                    key={cat.id}
-                    className={`flex items-center gap-3 px-3.5 py-3 rounded-xl border transition-colors cursor-pointer select-none ${
-                      selected
-                        ? 'bg-[#E50914]/15 border-[#E50914] text-white'
-                        : 'bg-[#070709] border-white/[0.1] text-zinc-300 hover:border-white/[0.24]'
-                    }`}
+            <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#E50914] text-white flex items-center justify-center shrink-0 shadow-lg shadow-[#E50914]/35 sagb-float">
+                  <Lightbulb className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <h2
+                    id="suggest-idea-modal-title"
+                    className="text-lg font-extrabold text-[var(--text)] leading-tight"
                   >
-                    <input
-                      type="radio"
-                      name="idea-category"
-                      value={cat.id}
-                      checked={selected}
-                      onChange={() => {
-                        setCategory(cat.id);
-                        if (fieldErrors.category) {
-                          setFieldErrors((prev) => ({ ...prev, category: '' }));
-                        }
-                      }}
-                      className="sr-only"
-                    />
-                    <span
-                      aria-hidden="true"
-                      className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
-                        selected ? 'border-[#E50914]' : 'border-zinc-500'
-                      }`}
-                    >
-                      {selected && <span className="w-2 h-2 rounded-full bg-[#E50914]" />}
-                    </span>
-                    <span className="text-sm font-bold leading-none">{cat.label}</span>
-                  </label>
-                );
-              })}
+                    اقترح فكرة
+                  </h2>
+                  <p className="text-xs text-[var(--text)] opacity-70">
+                    شارك فكرتك الإبداعية ليطّلع عليها ويقيّمها فريق قسم الأفكار.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="إغلاق نافذة اقتراح فكرة"
+                disabled={submitting}
+                onClick={resetAndClose}
+                className="p-2 rounded-xl text-[var(--text)] opacity-70 hover:opacity-100 hover:bg-[var(--hover-bg)] transition-colors cursor-pointer disabled:opacity-40"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
-            {fieldErrors.category && (
-              <p role="alert" className="text-xs font-semibold text-red-400 mt-1.5">
-                {fieldErrors.category}
-              </p>
-            )}
-          </fieldset>
 
-          {fieldErrors.form && (
-            <p role="alert" className="text-xs font-semibold text-red-400">
-              {fieldErrors.form}
-            </p>
-          )}
+            <form onSubmit={(e) => void handleSubmit(e)} noValidate className="p-6 space-y-5">
+              {/* Idea Title */}
+              <div>
+                <label
+                  htmlFor="suggest-idea-title"
+                  className="block text-sm font-extrabold text-[var(--text)] mb-1.5"
+                >
+                  عنوان الفكرة <span className="text-[#E50914]">*</span>
+                </label>
+                <input
+                  ref={titleInputRef}
+                  id="suggest-idea-title"
+                  type="text"
+                  value={title}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    if (fieldErrors.title) {
+                      setFieldErrors((prev) => ({ ...prev, title: '' }));
+                    }
+                  }}
+                  maxLength={140}
+                  placeholder="مثال: حملة تفاعلية قصيرة لإطلاق الموسم الجديد"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] text-sm font-semibold focus:border-[#E50914] focus:outline-none transition-colors"
+                />
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  {fieldErrors.title ? (
+                    <p role="alert" className="text-xs font-bold text-[#E50914]">
+                      {fieldErrors.title}
+                    </p>
+                  ) : (
+                    <span className="text-[11px] text-[var(--text)] opacity-65">
+                      عنوان واضح ومباشر يعبّر عن جوهر الفكرة.
+                    </span>
+                  )}
+                  <span className="text-[11px] text-[var(--text)] opacity-65 tabular-nums">
+                    {title.length}/140
+                  </span>
+                </div>
+              </div>
 
-          {/* Actions */}
-          <div className="pt-2 border-t border-white/[0.08] flex items-center justify-end gap-3">
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={resetAndClose}
-              className="px-4 py-2.5 rounded-lg text-sm font-semibold text-zinc-400 hover:text-white transition-colors cursor-pointer disabled:opacity-40"
-            >
-              إلغاء
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-extrabold sagb-cta-glow transition-colors cursor-pointer min-w-[110px] justify-center"
-            >
-              <Send className="w-4 h-4" />
-              <span>{submitting ? 'جارٍ النشر...' : 'نشر'}</span>
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+              {/* Idea Description */}
+              <div>
+                <label
+                  htmlFor="suggest-idea-description"
+                  className="block text-sm font-extrabold text-[var(--text)] mb-1.5"
+                >
+                  شرح الفكرة <span className="text-[#E50914]">*</span>
+                </label>
+                <textarea
+                  id="suggest-idea-description"
+                  rows={4}
+                  value={description}
+                  onChange={(e) => {
+                    setDescription(e.target.value);
+                    if (fieldErrors.description) {
+                      setFieldErrors((prev) => ({ ...prev, description: '' }));
+                    }
+                  }}
+                  maxLength={2500}
+                  placeholder="اشرح تفاصيل الفكرة، طريقة تنفيذها، والقيمة المتوقعة للجمهور أو العميل..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] text-sm focus:border-[#E50914] focus:outline-none resize-y transition-colors leading-relaxed"
+                />
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  {fieldErrors.description ? (
+                    <p role="alert" className="text-xs font-bold text-[#E50914]">
+                      {fieldErrors.description}
+                    </p>
+                  ) : (
+                    <span className="text-[11px] text-[var(--text)] opacity-65">
+                      10 أحرف على الأقل لضمان وضوح الفكرة عند التقييم.
+                    </span>
+                  )}
+                  <span className="text-[11px] text-[var(--text)] opacity-65 tabular-nums">
+                    {description.length}/2500
+                  </span>
+                </div>
+              </div>
+
+              {/* Idea Category — 4 Exact Radio Options */}
+              <fieldset>
+                <legend className="block text-sm font-extrabold text-[var(--text)] mb-2">
+                  نوع الفكرة <span className="text-[#E50914]">*</span>
+                </legend>
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  {IDEA_CATEGORIES.map((cat) => {
+                    const selected = category === cat.id;
+                    return (
+                      <motion.label
+                        key={cat.id}
+                        whileHover={{ y: -1 }}
+                        whileTap={{ scale: 0.985 }}
+                        className={`flex items-center gap-3 px-3.5 py-3 rounded-xl border-2 transition-colors cursor-pointer select-none ${
+                          selected
+                            ? 'bg-[#E50914]/12 border-[#E50914] text-[var(--text)] shadow-sm shadow-[#E50914]/20'
+                            : 'border-[var(--border)] text-[var(--text)] hover:border-[#E50914]/60'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="idea-category"
+                          value={cat.id}
+                          checked={selected}
+                          onChange={() => {
+                            setCategory(cat.id);
+                            if (fieldErrors.category) {
+                              setFieldErrors((prev) => ({ ...prev, category: '' }));
+                            }
+                          }}
+                          className="sr-only"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
+                            selected ? 'border-[#E50914]' : 'border-[var(--border)]'
+                          }`}
+                        >
+                          {selected && (
+                            <motion.span
+                              initial={{ scale: 0 }}
+                              animate={{ scale: 1 }}
+                              transition={{ type: 'spring', stiffness: 500, damping: 25 }}
+                              className="w-2 h-2 rounded-full bg-[#E50914]"
+                            />
+                          )}
+                        </span>
+                        <span className="text-sm font-bold leading-none text-[var(--text)]">
+                          {cat.label}
+                        </span>
+                      </motion.label>
+                    );
+                  })}
+                </div>
+                {fieldErrors.category && (
+                  <p role="alert" className="text-xs font-bold text-[#E50914] mt-1.5">
+                    {fieldErrors.category}
+                  </p>
+                )}
+              </fieldset>
+
+              {fieldErrors.form && (
+                <p role="alert" className="text-xs font-bold text-[#E50914]">
+                  {fieldErrors.form}
+                </p>
+              )}
+
+              {/* Actions */}
+              <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={resetAndClose}
+                  className="sagb-btn-white px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-40"
+                >
+                  إلغاء
+                </button>
+                <motion.button
+                  type="submit"
+                  disabled={submitting}
+                  whileHover={{ y: -1, scale: 1.02 }}
+                  whileTap={{ scale: 0.97 }}
+                  className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center gap-2 px-6 py-2.5 rounded-xl disabled:opacity-60 disabled:cursor-not-allowed text-sm font-extrabold cursor-pointer min-w-[116px] justify-center"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>{submitting ? 'جارٍ النشر...' : 'نشر'}</span>
+                </motion.button>
+              </div>
+            </form>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
   );
 };

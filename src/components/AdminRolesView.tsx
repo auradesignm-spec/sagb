@@ -131,12 +131,12 @@ const DraggablePoolMember: React.FC<{
               type="button"
               disabled={alreadyIn}
               onClick={() => onQuickAdd(member.uid, d.id)}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all whitespace-nowrap ${
                 alreadyIn
-                  ? 'text-zinc-600 bg-white/[0.02] cursor-default'
+                  ? 'text-[var(--text)] opacity-35 border border-[var(--border-subtle)] cursor-default'
                   : isPreferred
-                  ? 'text-white bg-[#E50914] hover:bg-[#FF1E2D] cursor-pointer'
-                  : 'text-zinc-200 bg-white/[0.06] hover:bg-[#E50914] hover:text-white cursor-pointer'
+                  ? 'sagb-btn-red sagb-btn-sheen cursor-pointer'
+                  : 'sagb-btn-white cursor-pointer'
               }`}
             >
               {!alreadyIn && <Plus className="w-3 h-3" />}

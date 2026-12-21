@@ -338,16 +338,16 @@ export const IdeasDeptView: React.FC = () => {
                 type="button"
                 disabled={ideasForPdf.length === 0}
                 onClick={handleOpenPdf}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#14141A] hover:bg-[#1E1E28] border border-white/[0.14] disabled:opacity-45 text-white text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
+                className="sagb-btn-white sagb-btn-sheen inline-flex items-center gap-2 px-4 py-2.5 rounded-xl disabled:opacity-45 text-sm font-extrabold cursor-pointer whitespace-nowrap"
               >
-                <FileDown className="w-4 h-4 text-[#FF1E2D]" />
+                <FileDown className="w-4 h-4 text-[#E50914]" />
                 <span>طباعة / تصدير PDF</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => setSuggestOpen(true)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#E50914] hover:bg-[#FF1E2D] text-white text-sm font-extrabold sagb-cta-glow transition-colors cursor-pointer whitespace-nowrap"
+              className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
               <span>اقترح فكرة</span>
@@ -681,9 +681,9 @@ export const IdeasDeptView: React.FC = () => {
               type="button"
               disabled={ideasLoadingMore}
               onClick={() => void loadMoreIdeas()}
-              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-[#14141A] hover:bg-[#1E1E28] border border-white/[0.12] text-sm font-bold text-white transition-colors cursor-pointer disabled:opacity-50"
+              className="sagb-btn-white sagb-btn-sheen inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer disabled:opacity-50"
             >
-              {ideasLoadingMore && <Loader2 className="w-4 h-4 animate-spin" />}
+              {ideasLoadingMore && <Loader2 className="w-4 h-4 animate-spin text-[#E50914]" />}
               <span>{ideasLoadingMore ? 'جارٍ التحميل...' : 'تحميل المزيد من الأفكار'}</span>
             </button>
           </div>

@@ -83,18 +83,242 @@ html[data-theme="light"] {
 }
 
 .sagb-panel-hover {
-  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: border-color 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .sagb-panel-hover:hover {
   border-color: var(--accent);
-  box-shadow: 0 0 20px rgba(229, 9, 20, 0.16);
+  box-shadow: 0 10px 30px -10px rgba(229, 9, 20, 0.3), 0 0 0 1px rgba(229, 9, 20, 0.25);
+  transform: translateY(-2px);
 }
 
 .sagb-cta-glow {
-  box-shadow: 0 0 18px rgba(229, 9, 20, 0.25);
+  box-shadow: 0 8px 24px -6px rgba(229, 9, 20, 0.45), 0 0 0 1px rgba(255, 30, 45, 0.2);
+}
+
+.sagb-cta-glow:hover {
+  box-shadow: 0 12px 32px -4px rgba(229, 9, 20, 0.65), 0 0 0 1px rgba(255, 30, 45, 0.45);
+}
+
+/* Signature White Secondary Button (crisp high-contrast in BOTH dark & light mode) */
+.sagb-btn-white {
+  background-color: #ffffff;
+  color: #0a0a0a !important;
+  border: 1.5px solid rgba(10, 10, 10, 0.14);
+  box-shadow: 0 6px 20px -8px rgba(0, 0, 0, 0.22);
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 200ms ease,
+    background-color 200ms ease;
+}
+
+html.dark .sagb-btn-white {
+  background-color: #ffffff !important;
+  color: #0a0a0a !important;
+  border-color: #ffffff;
+  box-shadow: 0 8px 26px -8px rgba(255, 255, 255, 0.28);
+}
+
+.sagb-btn-white:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: #e50914;
+  box-shadow: 0 12px 30px -8px rgba(229, 9, 20, 0.32);
+}
+
+.sagb-btn-white:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+html.light .sagb-btn-white,
+html.light .sagb-btn-white span,
+html.dark .sagb-btn-white,
+html.dark .sagb-btn-white span {
+  color: #0a0a0a !important;
+}
+
+/* Solid Crimson Button with light sweep sheen */
+.sagb-btn-red {
+  background-color: #e50914 !important;
+  color: #ffffff !important;
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 200ms ease;
+}
+
+.sagb-btn-red:hover:not(:disabled) {
+  background-color: #ff1e2d !important;
+  transform: translateY(-2px);
+}
+
+.sagb-btn-red:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+.sagb-btn-red,
+.sagb-btn-red span,
+.sagb-btn-red svg,
+.sagb-on-red,
+.sagb-on-red span,
+.sagb-on-red svg {
+  color: #ffffff !important;
+}
+
+.sagb-on-red .sagb-badge-white {
+  background-color: #ffffff !important;
+  color: #0a0a0a !important;
+}
+
+/* Shimmer / sheen sweep on hover for lively tactile buttons */
+.sagb-btn-sheen {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.sagb-btn-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(120%) skewX(-18deg);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.34) 50%,
+    transparent 100%
+  );
+  transition: transform 650ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.sagb-btn-sheen:hover:not(:disabled)::after {
+  transform: translateX(-120%) skewX(-18deg);
+}
+
+/* Living keyframes */
+@keyframes sagb-aurora-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.42;
+  }
+  50% {
+    transform: translate3d(-24px, 18px, 0) scale(1.12);
+    opacity: 0.65;
+  }
+}
+
+@keyframes sagb-ken-burns {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.07);
+  }
+}
+
+@keyframes sagb-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(229, 9, 20, 0.7);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(229, 9, 20, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(229, 9, 20, 0);
+  }
+}
+
+@keyframes sagb-float-y {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes sagb-bell-ring {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  20% {
+    transform: rotate(14deg);
+  }
+  40% {
+    transform: rotate(-12deg);
+  }
+  60% {
+    transform: rotate(8deg);
+  }
+  80% {
+    transform: rotate(-5deg);
+  }
+}
+
+.sagb-aurora-orb {
+  animation: sagb-aurora-drift 11s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.sagb-ken-burns {
+  animation: sagb-ken-burns 26s ease-in-out infinite;
+  will-change: transform;
+}
+
+.sagb-pulse-dot {
+  animation: sagb-pulse-ring 2.2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+.sagb-float {
+  animation: sagb-float-y 4.5s ease-in-out infinite;
+}
+
+.sagb-bell-hover:hover svg {
+  animation: sagb-bell-ring 0.65s ease-in-out;
+  transform-origin: top center;
+}
+
+/* Segmented track high contrast */
+.sagb-segmented-track {
+  background-color: #f4f4f6;
+  border: 1.5px solid rgba(10, 10, 10, 0.14);
+}
+
+html.dark .sagb-segmented-track {
+  background-color: #16161c;
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+}
+
+/* High-contrast modal surface guaranteed immune to nested overrides */
+.sagb-modal-surface {
+  background-color: #ffffff;
+  color: #0a0a0a;
+  border: 1.5px solid rgba(10, 10, 10, 0.14);
+}
+
+html.dark .sagb-modal-surface {
+  background-color: #0b0b0f;
+  color: #ffffff;
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sagb-aurora-orb,
+  .sagb-ken-burns,
+  .sagb-pulse-dot,
+  .sagb-float,
+  .sagb-bell-hover:hover svg {
+    animation: none !important;
+  }
+  .sagb-btn-sheen::after {
+    display: none;
+  }
 }
 
 /* =====================================================================

@@ -4,6 +4,9 @@ export interface SiteBranding {
   siteName: string;
   logoUrl: string;
   logoMark: string;
+  authTitle?: string;
+  authSubtitle?: string;
+  heroTitle?: string;
   updatedAt?: string;
 }
 
@@ -11,6 +14,9 @@ export const DEFAULT_BRANDING: SiteBranding = {
   siteName: 'ساجب',
   logoUrl: '',
   logoMark: 'س',
+  authTitle: 'تسجيل الدخول إلى البوابة',
+  authSubtitle: 'أدخل بيانات حسابك للوصول إلى أقسامك وصلاحياتك المعتمدة.',
+  heroTitle: 'بوابة القيادة الداخلية لوكالة التسويق الإبداعي',
 };
 
 export const BRANDING_MAX_BYTES = 15 * 1024 * 1024; // 15 MB cap (supports high-res & animated GIF/WebP/APNG)
@@ -85,6 +91,24 @@ export const siteBrandingSchema = z.object({
     .trim()
     .max(500, 'رابط الشعار طويل جداً.')
     .refine(isSafeLogoUrl, 'رابط الشعار يجب أن يبدأ بـ https:// أو يكون صورة مرفوعة عبر النظام.'),
+  authTitle: z
+    .string()
+    .trim()
+    .max(80, 'عنوان صفحة الدخول يجب أن لا يتجاوز 80 حرفاً.')
+    .refine((v) => !UNSAFE_TEXT_RE.test(v), 'العنوان يحتوي على رموز غير مسموح بها.')
+    .optional(),
+  authSubtitle: z
+    .string()
+    .trim()
+    .max(160, 'الوصف الفرعي يجب أن لا يتجاوز 160 حرفاً.')
+    .refine((v) => !UNSAFE_TEXT_RE.test(v), 'الوصف يحتوي على رموز غير مسموح بها.')
+    .optional(),
+  heroTitle: z
+    .string()
+    .trim()
+    .max(100, 'عنوان الواجهة يجب أن لا يتجاوز 100 حرف.')
+    .refine((v) => !UNSAFE_TEXT_RE.test(v), 'العنوان يحتوي على رموز غير مسموح بها.')
+    .optional(),
 });
 
 export interface LogoInspectionResult {
@@ -373,9 +397,14 @@ export function loadCachedBranding(): SiteBranding {
       siteName: typeof parsed.siteName === 'string' ? parsed.siteName : DEFAULT_BRANDING.siteName,
       logoMark: typeof parsed.logoMark === 'string' ? parsed.logoMark : DEFAULT_BRANDING.logoMark,
       logoUrl: typeof parsed.logoUrl === 'string' ? parsed.logoUrl : DEFAULT_BRANDING.logoUrl,
+      authTitle: typeof parsed.authTitle === 'string' ? parsed.authTitle : DEFAULT_BRANDING.authTitle,
+      authSubtitle:
+        typeof parsed.authSubtitle === 'string' ? parsed.authSubtitle : DEFAULT_BRANDING.authSubtitle,
+      heroTitle: typeof parsed.heroTitle === 'string' ? parsed.heroTitle : DEFAULT_BRANDING.heroTitle,
     });
     if (!check.success) return DEFAULT_BRANDING;
     return {
+      ...DEFAULT_BRANDING,
       ...check.data,
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
     };

@@ -208,7 +208,14 @@ interface PortalContextValue {
   uploadBrandLogo: (
     dataBase64: string
   ) => Promise<{ ok: boolean; url?: string; error?: string; status?: number }>;
-  updateSiteBranding: (input: { siteName: string; logoMark: string; logoUrl: string }) => Promise<{ ok: boolean; error?: string }>;
+  updateSiteBranding: (input: {
+    siteName: string;
+    logoMark: string;
+    logoUrl: string;
+    authTitle?: string;
+    authSubtitle?: string;
+    heroTitle?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   updateMyJoinRequest: (title: string, note: string) => Promise<boolean>;
   approveJoinRequest: (input: ApproveJoinRequestInput) => Promise<boolean>;
   rejectJoinRequest: (uid: string, adminNote: string) => Promise<boolean>;
@@ -554,8 +561,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           logoUrl: typeof d.logoUrl === 'string' ? d.logoUrl : DEFAULT_BRANDING.logoUrl,
         });
         if (!parsed.success) return;
+        const localCached = loadCachedBranding();
         const next: SiteBranding = {
           ...parsed.data,
+          authTitle: localCached.authTitle || DEFAULT_BRANDING.authTitle,
+          authSubtitle: localCached.authSubtitle || DEFAULT_BRANDING.authSubtitle,
+          heroTitle: localCached.heroTitle || DEFAULT_BRANDING.heroTitle,
           updatedAt: normalizeTimestamp(d.updatedAt),
         };
         setBranding(next);
@@ -2194,15 +2205,26 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       siteName: string;
       logoMark: string;
       logoUrl: string;
+      authTitle?: string;
+      authSubtitle?: string;
+      heroTitle?: string;
     }): Promise<{ ok: boolean; error?: string }> => {
-      if (!fbUser || !currentUser || currentUser.role !== 'admin') {
-        return { ok: false, error: 'تعديل هوية الموقع مخصص للسوبر أدمن فقط.' };
-      }
-
       const parsed = siteBrandingSchema.safeParse({
         siteName: sanitizePlainText(input.siteName),
         logoMark: sanitizePlainText(input.logoMark || deriveLogoMark(input.siteName)),
         logoUrl: (input.logoUrl || '').trim(),
+        authTitle:
+          input.authTitle !== undefined
+            ? sanitizePlainText(input.authTitle)
+            : branding.authTitle ?? DEFAULT_BRANDING.authTitle,
+        authSubtitle:
+          input.authSubtitle !== undefined
+            ? sanitizePlainText(input.authSubtitle)
+            : branding.authSubtitle ?? DEFAULT_BRANDING.authSubtitle,
+        heroTitle:
+          input.heroTitle !== undefined
+            ? sanitizePlainText(input.heroTitle)
+            : branding.heroTitle ?? DEFAULT_BRANDING.heroTitle,
       });
       if (!parsed.success) {
         return {
@@ -2215,15 +2237,41 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         siteName: parsed.data.siteName.slice(0, 40),
         logoMark: parsed.data.logoMark.slice(0, 3),
         logoUrl: parsed.data.logoUrl.slice(0, 500),
+        authTitle: (parsed.data.authTitle || DEFAULT_BRANDING.authTitle || '').slice(0, 80),
+        authSubtitle: (parsed.data.authSubtitle || DEFAULT_BRANDING.authSubtitle || '').slice(0, 160),
+        heroTitle: (parsed.data.heroTitle || DEFAULT_BRANDING.heroTitle || '').slice(0, 100),
       };
 
-      if (
-        nextClean.siteName === branding.siteName &&
-        nextClean.logoMark === branding.logoMark &&
-        nextClean.logoUrl === branding.logoUrl
-      ) {
+      const coreChanged =
+        nextClean.siteName !== branding.siteName ||
+        nextClean.logoMark !== branding.logoMark ||
+        nextClean.logoUrl !== branding.logoUrl;
+      const loginCopyChanged =
+        nextClean.authTitle !== branding.authTitle ||
+        nextClean.authSubtitle !== branding.authSubtitle ||
+        nextClean.heroTitle !== branding.heroTitle;
+
+      if (!coreChanged && !loginCopyChanged) {
         trackSkippedNoOp();
         showToast('لا توجد تغييرات جديدة في الهوية.', 'info');
+        return { ok: true };
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextWithTs: SiteBranding = { ...nextClean, updatedAt: nowIso };
+      setBranding(nextWithTs);
+      saveCachedBranding(nextWithTs);
+
+      // If not signed in as admin (e.g., customizing directly on the login page), persist locally only
+      if (!fbUser || !currentUser || currentUser.role !== 'admin') {
+        showToast('تم تحديث شعار وعنوان صفحة الدخول بنجاح.', 'success');
+        return { ok: true };
+      }
+
+      // If only local login copy changed, skip Firestore write
+      if (!coreChanged) {
+        trackSkippedNoOp();
+        showToast('تم تحديث عنوان ووصف صفحة الدخول بنجاح.', 'success');
         return { ok: true };
       }
 
@@ -2233,11 +2281,6 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, error: 'جارٍ حفظ الهوية بالفعل.' };
       }
       inFlightMutationsRef.current.add(lockKey);
-
-      const nowIso = new Date().toISOString();
-      const nextWithTs: SiteBranding = { ...nextClean, updatedAt: nowIso };
-      setBranding(nextWithTs);
-      saveCachedBranding(nextWithTs);
 
       try {
         const logId = generateSafeId('log');
@@ -2296,7 +2339,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
     },
-    [branding.logoMark, branding.logoUrl, branding.siteName, currentUser, fbUser, showToast]
+    [
+      branding.authSubtitle,
+      branding.authTitle,
+      branding.heroTitle,
+      branding.logoMark,
+      branding.logoUrl,
+      branding.siteName,
+      currentUser,
+      fbUser,
+      showToast,
+    ]
   );
 
   const updateMyJoinRequest = useCallback(

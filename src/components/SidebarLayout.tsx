@@ -183,19 +183,32 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
             const Icon = item.icon;
             const active = activeRoute === item.route;
             return (
-              <button
+              <motion.button
                 key={item.route}
                 type="button"
+                whileHover={{ x: -3 }}
+                whileTap={{ scale: 0.98 }}
                 onClick={() => handleSelectRoute(item.route, false)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`group relative isolate w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
                   active
-                    ? 'bg-[#E50914]/15 text-white border border-[#E50914]/40'
-                    : 'text-[#A1A1AA] hover:text-white hover:bg-white/[0.04] border border-transparent'
+                    ? 'sagb-on-red'
+                    : 'text-[var(--text)] opacity-75 hover:opacity-100 hover:bg-[var(--hover-bg)]'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#FF1E2D]' : 'text-zinc-400'}`} />
-                <span>{item.label}</span>
-              </button>
+                {active && (
+                  <motion.span
+                    layoutId="sidebar-active-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="absolute inset-0 z-0 rounded-xl bg-[#E50914] shadow-lg shadow-[#E50914]/35"
+                  />
+                )}
+                <Icon
+                  className={`relative z-10 w-4 h-4 shrink-0 transition-transform duration-200 group-hover:scale-110 ${
+                    active ? 'text-white' : 'text-[#E50914]'
+                  }`}
+                />
+                <span className={`relative z-10 ${active ? 'text-white' : ''}`}>{item.label}</span>
+              </motion.button>
             );
           })}
         </div>
@@ -208,26 +221,39 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
             const active = activeRoute === item.route;
             if (locked) return null;
             return (
-              <button
+              <motion.button
                 key={item.route}
                 type="button"
+                whileHover={{ x: -3 }}
+                whileTap={{ scale: 0.98 }}
                 onClick={() => handleSelectRoute(item.route, false)}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`group relative isolate w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
                   active
-                    ? 'bg-[#E50914]/15 text-white border border-[#E50914]/40'
-                    : 'text-[#A1A1AA] hover:text-white hover:bg-white/[0.04] border border-transparent'
+                    ? 'sagb-on-red'
+                    : 'text-[var(--text)] opacity-75 hover:opacity-100 hover:bg-[var(--hover-bg)]'
                 }`}
               >
-                <span className="flex items-center gap-3">
-                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#FF1E2D]' : 'text-zinc-400'}`} />
-                  <span>{item.label}</span>
+                {active && (
+                  <motion.span
+                    layoutId="sidebar-active-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="absolute inset-0 z-0 rounded-xl bg-[#E50914] shadow-lg shadow-[#E50914]/35"
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-3">
+                  <Icon
+                    className={`w-4 h-4 shrink-0 transition-transform duration-200 group-hover:scale-110 ${
+                      active ? 'text-white' : 'text-[#E50914]'
+                    }`}
+                  />
+                  <span className={active ? 'text-white' : ''}>{item.label}</span>
                 </span>
                 {item.route === 'admin-requests' && pendingRequestsCount > 0 && (
-                  <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#E50914] text-white font-mono text-[11px] font-bold flex items-center justify-center tabular-nums">
+                  <span className="relative z-10 sagb-badge-white min-w-[20px] h-5 px-1.5 rounded-full bg-white text-[#0A0A0A] font-mono text-[11px] font-extrabold flex items-center justify-center tabular-nums shadow-sm sagb-pulse-dot">
                     {pendingRequestsCount}
                   </span>
                 )}
-              </button>
+              </motion.button>
             );
           })}
         </div>
@@ -239,29 +265,38 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
             const Icon = item.icon;
             const active = activeRoute === item.route;
             return (
-              <button
+              <motion.button
                 key={item.route}
                 type="button"
                 disabled={!allowed}
+                whileHover={allowed ? { x: -3 } : undefined}
+                whileTap={allowed ? { scale: 0.98 } : undefined}
                 onClick={() => handleSelectRoute(item.route, !allowed)}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
+                className={`group relative isolate w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-bold transition-colors whitespace-nowrap ${
                   !allowed
-                    ? 'text-zinc-600 cursor-not-allowed opacity-75 border border-transparent'
+                    ? 'text-[var(--text)] opacity-40 cursor-not-allowed'
                     : active
-                    ? 'bg-[#E50914]/15 text-white border border-[#E50914]/40 cursor-pointer'
-                    : 'text-[#A1A1AA] hover:text-white hover:bg-white/[0.04] border border-transparent cursor-pointer'
+                    ? 'sagb-on-red cursor-pointer'
+                    : 'text-[var(--text)] opacity-75 hover:opacity-100 hover:bg-[var(--hover-bg)] cursor-pointer'
                 }`}
               >
-                <span className="flex items-center gap-3">
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${
-                      !allowed ? 'text-zinc-600' : active ? 'text-[#FF1E2D]' : 'text-zinc-400'
-                    }`}
+                {active && allowed && (
+                  <motion.span
+                    layoutId="sidebar-active-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="absolute inset-0 z-0 rounded-xl bg-[#E50914] shadow-lg shadow-[#E50914]/35"
                   />
-                  <span>{item.label}</span>
+                )}
+                <span className="relative z-10 flex items-center gap-3">
+                  <Icon
+                    className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                      allowed ? 'group-hover:scale-110' : ''
+                    } ${!allowed ? 'text-zinc-500' : active ? 'text-white' : 'text-[#E50914]'}`}
+                  />
+                  <span className={active && allowed ? 'text-white' : ''}>{item.label}</span>
                 </span>
-                {!allowed && <Lock className="w-3.5 h-3.5 text-zinc-600 shrink-0" aria-label="قسم مقفل" />}
-              </button>
+                {!allowed && <Lock className="relative z-10 w-3.5 h-3.5 text-zinc-500 shrink-0" aria-label="قسم مقفل" />}
+              </motion.button>
             );
           })}
         </div>
@@ -357,19 +392,21 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
           </div>
 
           <div className="flex items-center gap-3 shrink-0 relative">
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.06, y: -1 }}
+              whileTap={{ scale: 0.94 }}
               aria-label={`الإشعارات (${unreadCount} غير مقروءة)`}
               onClick={() => setNotifOpen((prev) => !prev)}
-              className="relative p-2.5 rounded-lg bg-[#14141A] hover:bg-[#1C1C24] border border-white/[0.08] text-zinc-200 transition-colors cursor-pointer"
+              className="sagb-btn-white sagb-bell-hover relative p-2.5 rounded-xl cursor-pointer"
             >
-              <Bell className="w-4 h-4" />
+              <Bell className="w-4 h-4 text-[#E50914]" />
               {unreadCount > 0 && (
-                <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#E50914] text-white font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
+                <span className="absolute -top-1.5 -left-1.5 min-w-[19px] h-[19px] px-1 rounded-full bg-[#E50914] text-white font-mono text-[10px] font-extrabold flex items-center justify-center tabular-nums sagb-pulse-dot shadow-md">
                   {unreadCount}
                 </span>
               )}
-            </button>
+            </motion.button>
 
             <AnimatePresence>
               {notifOpen && (

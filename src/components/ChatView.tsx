@@ -1373,9 +1373,9 @@ export const ChatView: React.FC = () => {
             <button
               type="button"
               onClick={() => setControlsOpen(true)}
-              className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#0F0F13] hover:bg-white/[0.06] border border-white/[0.08] text-xs font-bold text-white transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              className="sagb-btn-white sagb-btn-sheen inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer shrink-0 whitespace-nowrap"
             >
-              <Settings2 className="w-4 h-4 text-[#FF1E2D]" />
+              <Settings2 className="w-4 h-4 text-[#E50914]" />
               <span>إعدادات القناة</span>
             </button>
           )}
@@ -1438,7 +1438,7 @@ export const ChatView: React.FC = () => {
                     type="button"
                     disabled={loadingOlder}
                     onClick={() => void handleLoadOlderMessages()}
-                    className="px-4 py-1.5 rounded-lg bg-[#0F0F13] hover:bg-white/[0.06] border border-white/[0.1] text-xs font-semibold text-zinc-300 disabled:opacity-50 cursor-pointer transition-colors"
+                    className="sagb-btn-white sagb-btn-sheen px-4 py-1.5 rounded-xl text-xs font-extrabold disabled:opacity-50 cursor-pointer"
                   >
                     {loadingOlder ? 'جارٍ تحميل الرسائل الأقدم...' : 'تحميل الرسائل الأقدم'}
                   </button>

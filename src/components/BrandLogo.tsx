@@ -35,7 +35,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   if (safeUrl && !imgFailed) {
     return (
       <span
-        className={`inline-flex items-center justify-center shrink-0 overflow-hidden bg-[#14141A] border border-white/[0.1] ${SIZE_CLASSES[size]} ${className}`}
+        className={`inline-flex items-center justify-center shrink-0 overflow-hidden bg-white dark:bg-[#14141A] border border-black/10 dark:border-white/15 shadow-md transition-transform duration-200 ${SIZE_CLASSES[size]} ${className}`}
       >
         <img
           src={safeUrl}
@@ -50,7 +50,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
 
   return (
     <span
-      className={`inline-flex items-center justify-center shrink-0 bg-[#E50914] text-white font-extrabold tracking-wide ${SIZE_CLASSES[size]} ${className}`}
+      className={`inline-flex items-center justify-center shrink-0 bg-[#E50914] text-white font-extrabold tracking-wide shadow-lg shadow-[#E50914]/35 transition-transform duration-200 ${SIZE_CLASSES[size]} ${className}`}
     >
       {(logoMark || 'س').slice(0, 3)}
     </span>

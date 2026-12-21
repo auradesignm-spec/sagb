@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ImagePlus, Link2, RotateCcw, Upload, X } from 'lucide-react';
+import { Check, ImagePlus, Link2, RotateCcw, Sparkles, Upload, X } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import {
   BRANDING_MAX_BYTES,
@@ -13,7 +13,8 @@ import { BrandLogo } from './BrandLogo';
 
 interface BrandEditModalProps {
   open: boolean;
-  initialFocus?: 'name' | 'logo';
+  initialFocus?: 'name' | 'logo' | 'title';
+  context?: 'global' | 'auth';
   onClose: () => void;
 }
 
@@ -35,21 +36,31 @@ function readFileAsDataUrl(file: File): Promise<string> {
 export const BrandEditModal: React.FC<BrandEditModalProps> = ({
   open,
   initialFocus = 'name',
+  context = 'global',
   onClose,
 }) => {
   const {
     branding,
     resolvedLogoUrl,
     hasLocalLogo,
+    currentUser,
     saveLocalLogo,
     clearLocalLogo,
     uploadBrandLogo,
     updateSiteBranding,
     showToast,
   } = usePortal();
+
+  const isAdminSession = currentUser?.role === 'admin';
+
   const [siteName, setSiteName] = useState(branding.siteName);
   const [logoMark, setLogoMark] = useState(branding.logoMark);
   const [logoUrl, setLogoUrl] = useState(branding.logoUrl);
+  const [authTitle, setAuthTitle] = useState(branding.authTitle || DEFAULT_BRANDING.authTitle || '');
+  const [authSubtitle, setAuthSubtitle] = useState(
+    branding.authSubtitle || DEFAULT_BRANDING.authSubtitle || ''
+  );
+  const [heroTitle, setHeroTitle] = useState(branding.heroTitle || DEFAULT_BRANDING.heroTitle || '');
   const [pendingLocal, setPendingLocal] = useState<PendingLocalLogo | null>(null);
   const [dropLocalLogo, setDropLocalLogo] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -57,7 +68,9 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
   const [error, setError] = useState('');
   const [localNotice, setLocalNotice] = useState('');
   const [showUrlInput, setShowUrlInput] = useState(false);
+
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pendingPreviewRef = useRef<string>('');
 
@@ -86,6 +99,9 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
     setSiteName(branding.siteName);
     setLogoMark(branding.logoMark);
     setLogoUrl(branding.logoUrl);
+    setAuthTitle(branding.authTitle || DEFAULT_BRANDING.authTitle || '');
+    setAuthSubtitle(branding.authSubtitle || DEFAULT_BRANDING.authSubtitle || '');
+    setHeroTitle(branding.heroTitle || DEFAULT_BRANDING.heroTitle || '');
     replacePendingLocal(null);
     setDropLocalLogo(false);
     setError('');
@@ -95,7 +111,20 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
       const t = window.setTimeout(() => nameInputRef.current?.select(), 60);
       return () => window.clearTimeout(t);
     }
-  }, [open, branding.siteName, branding.logoMark, branding.logoUrl, initialFocus]);
+    if (initialFocus === 'title') {
+      const t = window.setTimeout(() => titleInputRef.current?.select(), 60);
+      return () => window.clearTimeout(t);
+    }
+  }, [
+    open,
+    branding.siteName,
+    branding.logoMark,
+    branding.logoUrl,
+    branding.authTitle,
+    branding.authSubtitle,
+    branding.heroTitle,
+    initialFocus,
+  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -108,6 +137,30 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
 
   const previewLogoUrl =
     pendingLocal?.previewUrl || (!dropLocalLogo && hasLocalLogo ? resolvedLogoUrl : logoUrl);
+
+  const stageLocalFile = async (file: File): Promise<boolean> => {
+    const rawBytes = new Uint8Array(await file.arrayBuffer());
+    const inspection = validateLogoBuffer(rawBytes);
+    if (!inspection.valid || !inspection.mimeType || !inspection.extension) {
+      setError(inspection.error || 'ملف الصورة المختار غير صالح.');
+      return false;
+    }
+    const safeBytes =
+      inspection.extension === 'svg' && inspection.sanitizedSvg
+        ? new TextEncoder().encode(inspection.sanitizedSvg)
+        : rawBytes;
+    const copy = new Uint8Array(safeBytes.byteLength);
+    copy.set(safeBytes);
+    const previewUrl = URL.createObjectURL(new Blob([copy], { type: inspection.mimeType }));
+    replacePendingLocal({ bytes: copy, mimeType: inspection.mimeType, previewUrl });
+    setDropLocalLogo(false);
+    setLocalNotice(
+      isAdminSession
+        ? 'تم تحميل الشعار من جهازك بنجاح (بما في ذلك الحركة الأصلية) وسيُحفظ في هذا المتصفح مباشرة.'
+        : 'تم تحميل الشعار بنجاح! سيُحفظ مباشرة في هذا المتصفح لعرضه في صفحة تسجيل الدخول. سجّل الدخول كأدمن لمزامنته لجميع الأجهزة.'
+    );
+    return true;
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -125,7 +178,13 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
 
     setUploading(true);
     try {
-      // Read verbatim so animated GIF / WebP / APNG / SVG frames are preserved untouched
+      // On the login page (not signed in as admin), validate & stage locally into IndexedDB
+      if (!isAdminSession) {
+        await stageLocalFile(file);
+        return;
+      }
+
+      // Admin session: try server upload first so all members see it
       const dataUrl = await readFileAsDataUrl(file);
       const res = await uploadBrandLogo(dataUrl);
 
@@ -136,27 +195,8 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
         return;
       }
 
-      // On static/shared preview links where /api/branding/logo is unavailable (404),
-      // validate magic bytes + sanitize SVG locally and store in IndexedDB immediately.
-      if (res.status === 404) {
-        const rawBytes = new Uint8Array(await file.arrayBuffer());
-        const inspection = validateLogoBuffer(rawBytes);
-        if (!inspection.valid || !inspection.mimeType || !inspection.extension) {
-          setError(inspection.error || 'ملف الصورة المختار غير صالح.');
-          return;
-        }
-        const safeBytes =
-          inspection.extension === 'svg' && inspection.sanitizedSvg
-            ? new TextEncoder().encode(inspection.sanitizedSvg)
-            : rawBytes;
-        const copy = new Uint8Array(safeBytes.byteLength);
-        copy.set(safeBytes);
-        const previewUrl = URL.createObjectURL(new Blob([copy], { type: inspection.mimeType }));
-        replacePendingLocal({ bytes: copy, mimeType: inspection.mimeType, previewUrl });
-        setDropLocalLogo(false);
-        setLocalNotice(
-          'تم تحميل الشعار من جهازك بنجاح (بما في ذلك الحركة الأصلية). لأن رابط المعاينة الحالي لا يشغّل خادم الرفع، سيُحفظ في هذا المتصفح مباشرة؛ لمشاركته مع كل الأعضاء ارفعه من رابط التطوير (ais-dev).'
-        );
+      if (res.status === 404 || res.status === 401 || res.status === 403) {
+        await stageLocalFile(file);
         return;
       }
 
@@ -177,6 +217,13 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
     setLocalNotice('');
   };
 
+  const handleResetCopy = () => {
+    setAuthTitle(DEFAULT_BRANDING.authTitle || '');
+    setAuthSubtitle(DEFAULT_BRANDING.authSubtitle || '');
+    setHeroTitle(DEFAULT_BRANDING.heroTitle || '');
+    setError('');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -185,6 +232,9 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
       siteName,
       logoMark: nextMark,
       logoUrl: pendingLocal ? branding.logoUrl : logoUrl,
+      authTitle: authTitle.trim() || DEFAULT_BRANDING.authTitle,
+      authSubtitle: authSubtitle.trim() || DEFAULT_BRANDING.authSubtitle,
+      heroTitle: heroTitle.trim() || DEFAULT_BRANDING.heroTitle,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message || 'تحقق من بيانات الهوية.');
@@ -200,18 +250,15 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
           return;
         }
         replacePendingLocal(null);
-        // Only write siteName / logoMark to Firestore if they changed (keeps Firestore valid & zero blobs)
-        if (
-          parsed.data.siteName !== branding.siteName ||
-          parsed.data.logoMark !== branding.logoMark
-        ) {
-          await updateSiteBranding({
-            siteName: parsed.data.siteName,
-            logoMark: parsed.data.logoMark,
-            logoUrl: branding.logoUrl,
-          });
-        }
-        showToast('تم حفظ الشعار المتحرك من جهازك في هذا المتصفح بنجاح.', 'info');
+        await updateSiteBranding({
+          siteName: parsed.data.siteName,
+          logoMark: parsed.data.logoMark,
+          logoUrl: branding.logoUrl,
+          authTitle: parsed.data.authTitle,
+          authSubtitle: parsed.data.authSubtitle,
+          heroTitle: parsed.data.heroTitle,
+        });
+        showToast('تم حفظ الشعار وعنوان الصفحة بنجاح.', 'success');
         onClose();
         return;
       }
@@ -238,47 +285,60 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
           dir="rtl"
           role="dialog"
           aria-modal="true"
-          aria-label="تعديل اسم الموقع والشعار"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          aria-label="تعديل الشعار وعنوان الصفحة"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
         >
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
             onClick={() => !saving && !uploading && onClose()}
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm"
+            className="fixed inset-0 bg-black/75 backdrop-blur-md"
           />
 
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 10 }}
+            initial={{ opacity: 0, scale: 0.94, y: 16 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 6 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 w-full max-w-md rounded-2xl bg-[#14141A] border border-white/[0.12] shadow-2xl overflow-hidden"
+            exit={{ opacity: 0, scale: 0.95, y: 10 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            className="relative z-10 w-full max-w-lg my-auto rounded-2xl sagb-modal-surface shadow-2xl overflow-hidden"
           >
-            <div className="h-1 bg-[#E50914]" />
+            <div className="h-1.5 bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A]" />
 
-            <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-extrabold text-white">تعديل هوية الموقع</h2>
-                <p className="text-xs text-[#A1A1AA]">
-                  صلاحية سوبر أدمن — يتحدّث الاسم والشعار في كامل البوابة
-                </p>
+            <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#E50914] text-white flex items-center justify-center shrink-0 shadow-lg shadow-[#E50914]/35">
+                  <Sparkles className="w-4 h-4 text-white" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base font-extrabold text-[var(--text)] leading-tight">
+                    {context === 'auth' ? 'تعديل شعار وعنوان صفحة الدخول' : 'تعديل هوية الموقع'}
+                  </h2>
+                  <p className="text-xs text-[var(--text)] opacity-70 truncate">
+                    {isAdminSession
+                      ? 'يتحدّث الاسم والشعار في كامل البوابة مباشرة'
+                      : 'التعديلات تُحفظ فوراً في هذا المتصفح (سجّل كأدمن للمزامنة)'}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 aria-label="إغلاق"
                 disabled={saving || uploading}
                 onClick={onClose}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer disabled:opacity-50"
+                className="p-2 rounded-xl text-[var(--text)] opacity-70 hover:opacity-100 hover:bg-[var(--hover-bg)] transition-all cursor-pointer disabled:opacity-40"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="p-6 space-y-5">
+            <form onSubmit={handleSubmit} className="p-6 space-y-5 max-h-[78vh] overflow-y-auto">
               {/* Live Preview Bar */}
-              <div className="p-4 rounded-xl bg-[#0F0F13] border border-white/[0.08] flex items-center justify-between gap-4">
+              <motion.div
+                layout
+                className="p-4 rounded-xl border border-[var(--border)] bg-[var(--hover-bg)] flex items-center justify-between gap-4"
+              >
                 <div className="flex items-center gap-3 min-w-0">
                   <BrandLogo
                     logoUrl={previewLogoUrl}
@@ -287,10 +347,12 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                     size="lg"
                   />
                   <div className="min-w-0">
-                    <div className="text-lg font-extrabold text-white truncate">
+                    <div className="text-base font-extrabold text-[var(--text)] truncate">
                       {siteName.trim() || DEFAULT_BRANDING.siteName}
                     </div>
-                    <div className="text-[11px] text-[#A1A1AA]">معاينة مباشرة للشريط الجانبي</div>
+                    <div className="text-xs text-[var(--text)] opacity-70 truncate">
+                      {authTitle.trim() || DEFAULT_BRANDING.authTitle}
+                    </div>
                   </div>
                 </div>
 
@@ -298,46 +360,140 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                   <button
                     type="button"
                     onClick={handleResetDefault}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-zinc-300 hover:text-white bg-white/[0.05] hover:bg-white/[0.1] transition-colors cursor-pointer shrink-0"
+                    className="sagb-btn-white inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer shrink-0"
                     title="استعادة الشعار النصي الافتراضي"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-3.5 h-3.5 text-[#E50914]" />
                     <span>افتراضي</span>
                   </button>
                 )}
+              </motion.div>
+
+              {/* Site Name + Monogram */}
+              <div className="grid sm:grid-cols-4 gap-3">
+                <div className="sm:col-span-3 space-y-1.5">
+                  <label
+                    htmlFor="brand-site-name"
+                    className="block text-xs font-bold text-[var(--text)]"
+                  >
+                    اسم العلامة / الموقع <span className="text-[#E50914]">*</span>
+                  </label>
+                  <input
+                    id="brand-site-name"
+                    ref={nameInputRef}
+                    type="text"
+                    maxLength={40}
+                    value={siteName}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setSiteName(next);
+                      if (!logoMark || logoMark === deriveLogoMark(siteName)) {
+                        setLogoMark(deriveLogoMark(next));
+                      }
+                    }}
+                    placeholder="مثال: ساجب"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] focus:border-[#E50914] focus:outline-none text-sm font-semibold transition-colors"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="brand-logo-mark"
+                    className="block text-xs font-bold text-[var(--text)]"
+                  >
+                    حرف الشعار
+                  </label>
+                  <input
+                    id="brand-logo-mark"
+                    type="text"
+                    maxLength={3}
+                    value={logoMark}
+                    placeholder={deriveLogoMark(siteName, DEFAULT_BRANDING.logoMark)}
+                    onChange={(e) => setLogoMark(e.target.value)}
+                    className="w-full text-center px-2.5 py-2.5 rounded-xl border border-[var(--border)] focus:border-[#E50914] focus:outline-none text-sm font-extrabold"
+                  />
+                </div>
               </div>
 
-              {/* Site Name */}
-              <div className="space-y-1.5">
-                <label htmlFor="brand-site-name" className="block text-xs font-bold text-zinc-200">
-                  اسم الموقع <span className="text-[#FF1E2D]">*</span>
-                </label>
-                <input
-                  id="brand-site-name"
-                  ref={nameInputRef}
-                  type="text"
-                  maxLength={40}
-                  value={siteName}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setSiteName(next);
-                    if (!logoMark || logoMark === deriveLogoMark(siteName)) {
-                      setLogoMark(deriveLogoMark(next));
-                    }
-                  }}
-                  placeholder="مثال: ساجب"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#070709] border border-white/[0.12] focus:border-[#E50914] focus:outline-none text-sm text-white placeholder:text-zinc-600 transition-colors"
-                />
+              {/* Login Page Titles */}
+              <div className="space-y-3 pt-1 border-t border-[var(--border-subtle)]">
+                <div className="flex items-center justify-between gap-2 pt-2">
+                  <span className="text-xs font-extrabold text-[var(--text)]">
+                    نصوص صفحة تسجيل الدخول
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleResetCopy}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#E50914] hover:underline cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>استعادة النصوص الافتراضية</span>
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="brand-auth-title"
+                    className="block text-xs font-bold text-[var(--text)]"
+                  >
+                    عنوان نموذج الدخول
+                  </label>
+                  <input
+                    id="brand-auth-title"
+                    ref={titleInputRef}
+                    type="text"
+                    maxLength={80}
+                    value={authTitle}
+                    onChange={(e) => setAuthTitle(e.target.value)}
+                    placeholder={DEFAULT_BRANDING.authTitle}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] focus:border-[#E50914] focus:outline-none text-sm font-semibold transition-colors"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="brand-auth-subtitle"
+                    className="block text-xs font-bold text-[var(--text)]"
+                  >
+                    الوصف الفرعي أسفل العنوان
+                  </label>
+                  <input
+                    id="brand-auth-subtitle"
+                    type="text"
+                    maxLength={160}
+                    value={authSubtitle}
+                    onChange={(e) => setAuthSubtitle(e.target.value)}
+                    placeholder={DEFAULT_BRANDING.authSubtitle}
+                    className="w-full px-3.5 py-2 rounded-xl border border-[var(--border)] focus:border-[#E50914] focus:outline-none text-sm transition-colors"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="brand-hero-title"
+                    className="block text-xs font-bold text-[var(--text)]"
+                  >
+                    العنوان الرئيسي للواجهة الجانبية
+                  </label>
+                  <input
+                    id="brand-hero-title"
+                    type="text"
+                    maxLength={100}
+                    value={heroTitle}
+                    onChange={(e) => setHeroTitle(e.target.value)}
+                    placeholder={DEFAULT_BRANDING.heroTitle}
+                    className="w-full px-3.5 py-2 rounded-xl border border-[var(--border)] focus:border-[#E50914] focus:outline-none text-sm transition-colors"
+                  />
+                </div>
               </div>
 
-              {/* Logo Upload & Fallback Mark */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-zinc-200">صورة الشعار</span>
+              {/* Logo Upload */}
+              <div className="space-y-2.5 pt-1 border-t border-[var(--border-subtle)]">
+                <div className="flex items-center justify-between gap-2 pt-2">
+                  <span className="text-xs font-extrabold text-[var(--text)]">صورة الشعار</span>
                   <button
                     type="button"
                     onClick={() => setShowUrlInput((prev) => !prev)}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-400 hover:text-white cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#E50914] hover:underline cursor-pointer"
                   >
                     <Link2 className="w-3.5 h-3.5" />
                     <span>{showUrlInput ? 'إخفاء الرابط' : 'استخدام رابط صورة'}</span>
@@ -356,20 +512,20 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                   type="button"
                   disabled={uploading || saving}
                   onClick={() => fileInputRef.current?.click()}
-                  className="w-full flex items-center justify-center gap-2.5 px-4 py-3 rounded-xl border border-dashed border-white/[0.18] hover:border-[#E50914]/70 bg-[#0F0F13] hover:bg-[#E50914]/[0.06] text-sm font-semibold text-zinc-200 hover:text-white transition-colors cursor-pointer disabled:opacity-60"
+                  className="sagb-btn-white sagb-btn-sheen w-full flex items-center justify-center gap-2.5 px-4 py-3 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-60"
                 >
                   {uploading ? (
                     <>
-                      <Upload className="w-4 h-4 animate-pulse text-[#FF1E2D]" />
+                      <Upload className="w-4 h-4 animate-bounce text-[#E50914]" />
                       <span>جارٍ رفع الشعار...</span>
                     </>
                   ) : (
                     <>
-                      <ImagePlus className="w-4 h-4 text-[#FF1E2D]" />
+                      <ImagePlus className="w-4 h-4 text-[#E50914]" />
                       <span>
                         {previewLogoUrl
                           ? 'تغيير صورة الشعار (ثابتة أو متحركة)'
-                          : 'رفع صورة الشعار — كل الصيغ والمتحركة (حتى 15MB)'}
+                          : 'رفع صورة الشعار من جهازك (حتى 15MB)'}
                       </span>
                     </>
                   )}
@@ -389,60 +545,46 @@ export const BrandEditModal: React.FC<BrandEditModalProps> = ({
                         setLogoUrl(e.target.value);
                       }}
                       placeholder="https://example.com/logo.gif"
-                      className="w-full px-3.5 py-2 rounded-xl bg-[#070709] border border-white/[0.12] focus:border-[#E50914] focus:outline-none text-xs font-mono text-zinc-200 placeholder:text-zinc-600 transition-colors"
+                      className="w-full px-3.5 py-2 rounded-xl border border-[var(--border)] focus:border-[#E50914] focus:outline-none text-xs font-mono transition-colors"
                     />
-                    <p className="text-[11px] text-[#A1A1AA]">
-                      يدعم روابط https:// المباشرة (بما في ذلك GIF وWebP المتحركة وPNG وSVG) وتعمل على جميع الأجهزة.
+                    <p className="text-[11px] text-[var(--text)] opacity-70">
+                      يدعم روابط https:// المباشرة (GIF، WebP متحركة، PNG، SVG).
                     </p>
-                  </div>
-                )}
-
-                {!previewLogoUrl && (
-                  <div className="flex items-center justify-between gap-3 pt-1">
-                    <label htmlFor="brand-logo-mark" className="text-xs text-[#A1A1AA]">
-                      الحرف داخل الشعار الافتراضي
-                    </label>
-                    <input
-                      id="brand-logo-mark"
-                      type="text"
-                      maxLength={3}
-                      value={logoMark}
-                      placeholder={deriveLogoMark(siteName, DEFAULT_BRANDING.logoMark)}
-                      onChange={(e) => setLogoMark(e.target.value)}
-                      className="w-20 text-center px-2.5 py-1.5 rounded-lg bg-[#070709] border border-white/[0.12] focus:border-[#E50914] focus:outline-none text-sm font-extrabold text-white"
-                    />
                   </div>
                 )}
               </div>
 
               {localNotice && (
-                <div className="p-3 rounded-xl bg-[#0F0F13] border border-[#E50914]/50 text-xs font-semibold text-white leading-relaxed">
+                <div className="p-3 rounded-xl border border-[#E50914]/50 bg-[#E50914]/10 text-xs font-semibold text-[var(--text)] leading-relaxed">
                   {localNotice}
                 </div>
               )}
 
               {error && (
-                <div className="p-3 rounded-xl bg-[#220B0E] border border-red-500/35 text-xs font-semibold text-red-200">
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl border border-[#E50914] bg-[#E50914]/12 text-xs font-bold text-[#E50914]"
+                >
                   {error}
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/[0.08]">
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-[var(--border-subtle)]">
                 <button
                   type="button"
                   disabled={saving || uploading}
                   onClick={onClose}
-                  className="px-4 py-2.5 rounded-xl text-sm font-semibold text-zinc-300 hover:text-white hover:bg-white/[0.06] cursor-pointer disabled:opacity-50"
+                  className="sagb-btn-white px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-50"
                 >
                   إلغاء
                 </button>
                 <button
                   type="submit"
                   disabled={saving || uploading}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#E50914] hover:bg-[#FF1E2D] text-white text-sm font-bold shadow-lg shadow-[#E50914]/20 transition-colors cursor-pointer disabled:opacity-60"
+                  className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer disabled:opacity-60"
                 >
                   <Check className="w-4 h-4" />
-                  <span>{saving ? 'جارٍ الحفظ...' : 'حفظ الهوية'}</span>
+                  <span>{saving ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}</span>
                 </button>
               </div>
             </form>
