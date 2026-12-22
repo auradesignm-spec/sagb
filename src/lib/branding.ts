@@ -10,14 +10,37 @@ export interface SiteBranding {
   updatedAt?: string;
 }
 
+export const OFFICIAL_SAGB_SITE_NAME = 'ساجب | SAGB';
+export const OFFICIAL_SAGB_LOGO_URL = '/assets/aistudio/qqqq_2__99941ff8.png';
+
 export const DEFAULT_BRANDING: SiteBranding = {
-  siteName: 'ساجب',
-  logoUrl: '',
-  logoMark: 'س',
+  siteName: OFFICIAL_SAGB_SITE_NAME,
+  logoUrl: OFFICIAL_SAGB_LOGO_URL,
+  logoMark: 'S',
   authTitle: 'تسجيل الدخول إلى البوابة',
   authSubtitle: 'أدخل بيانات حسابك للوصول إلى أقسامك وصلاحياتك المعتمدة.',
   heroTitle: 'بوابة القيادة الداخلية لوكالة التسويق الإبداعي',
 };
+
+/**
+ * Ensures legacy defaults ("ساجب" / "س" / empty logo / unreachable server logo paths)
+ * consistently resolve to the official "ساجب | SAGB" brand name and S-emblem across all devices.
+ */
+export function normalizeLegacyBranding(raw: {
+  siteName?: string;
+  logoMark?: string;
+  logoUrl?: string;
+}): { siteName: string; logoMark: string; logoUrl: string } {
+  const rawName = (raw.siteName || '').trim();
+  const rawMark = (raw.logoMark || '').trim();
+  const rawLogo = (raw.logoUrl || '').trim();
+
+  const siteName = !rawName || rawName === 'ساجب' ? OFFICIAL_SAGB_SITE_NAME : rawName;
+  const logoMark = !rawMark || rawMark === 'س' ? 'S' : rawMark;
+  const logoUrl = !rawLogo ? OFFICIAL_SAGB_LOGO_URL : rawLogo;
+
+  return { siteName, logoMark, logoUrl };
+}
 
 export const BRANDING_MAX_BYTES = 15 * 1024 * 1024; // 15 MB cap (supports high-res & animated GIF/WebP/APNG)
 export const BRANDING_STORAGE_KEY = 'sagb_branding_v1';
@@ -394,10 +417,15 @@ export function loadCachedBranding(): SiteBranding {
     const raw = window.localStorage.getItem(BRANDING_STORAGE_KEY);
     if (!raw) return DEFAULT_BRANDING;
     const parsed = JSON.parse(raw) as Partial<SiteBranding>;
+    const normalized = normalizeLegacyBranding({
+      siteName: typeof parsed.siteName === 'string' ? parsed.siteName : undefined,
+      logoMark: typeof parsed.logoMark === 'string' ? parsed.logoMark : undefined,
+      logoUrl: typeof parsed.logoUrl === 'string' ? parsed.logoUrl : undefined,
+    });
     const check = siteBrandingSchema.safeParse({
-      siteName: typeof parsed.siteName === 'string' ? parsed.siteName : DEFAULT_BRANDING.siteName,
-      logoMark: typeof parsed.logoMark === 'string' ? parsed.logoMark : DEFAULT_BRANDING.logoMark,
-      logoUrl: typeof parsed.logoUrl === 'string' ? parsed.logoUrl : DEFAULT_BRANDING.logoUrl,
+      siteName: normalized.siteName,
+      logoMark: normalized.logoMark,
+      logoUrl: normalized.logoUrl,
       authTitle: typeof parsed.authTitle === 'string' ? parsed.authTitle : DEFAULT_BRANDING.authTitle,
       authSubtitle:
         typeof parsed.authSubtitle === 'string' ? parsed.authSubtitle : DEFAULT_BRANDING.authSubtitle,

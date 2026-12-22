@@ -67,6 +67,8 @@ import {
   DEFAULT_BRANDING,
   deriveLogoMark,
   loadCachedBranding,
+  normalizeLegacyBranding,
+  OFFICIAL_SAGB_LOGO_URL,
   saveCachedBranding,
   siteBrandingSchema,
   type SiteBranding,
@@ -615,10 +617,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         trackRead(1, 'site_settings/branding');
         if (!active || !snap.exists()) return;
         const d = snap.data() as Record<string, unknown>;
+        const normalized = normalizeLegacyBranding({
+          siteName: typeof d.siteName === 'string' ? d.siteName : undefined,
+          logoMark: typeof d.logoMark === 'string' ? d.logoMark : undefined,
+          logoUrl: typeof d.logoUrl === 'string' ? d.logoUrl : undefined,
+        });
         const parsed = siteBrandingSchema.safeParse({
-          siteName: typeof d.siteName === 'string' ? d.siteName : DEFAULT_BRANDING.siteName,
-          logoMark: typeof d.logoMark === 'string' ? d.logoMark : DEFAULT_BRANDING.logoMark,
-          logoUrl: typeof d.logoUrl === 'string' ? d.logoUrl : DEFAULT_BRANDING.logoUrl,
+          siteName: normalized.siteName,
+          logoMark: normalized.logoMark,
+          logoUrl: normalized.logoUrl,
         });
         if (!parsed.success) return;
         const localCached = loadCachedBranding();
@@ -2571,7 +2578,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         batch.set(doc(db, 'site_settings', 'branding'), {
           siteName: nextClean.siteName,
           logoMark: nextClean.logoMark,
-          logoUrl: nextClean.logoUrl,
+          logoUrl: nextClean.logoUrl === OFFICIAL_SAGB_LOGO_URL ? '' : nextClean.logoUrl,
           updatedBy: fbUser.uid,
           updatedAt: serverTimestamp(),
         });
