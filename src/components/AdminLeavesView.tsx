@@ -34,7 +34,8 @@ import {
   mapLeaveDoc,
   mapLeaveErrorMessage,
 } from '../lib/leaves';
-import { generateSafeId, isAdminUser } from '../lib/rbac';
+import { canApproveLeaves } from '../lib/permissions';
+import { generateSafeId } from '../lib/rbac';
 import type { LeaveRequest, LeaveStatus } from '../types/sagb';
 import { AccessLockedView } from './AccessLockedView';
 import { Avatar } from './Avatar';
@@ -46,7 +47,7 @@ const ADMIN_PAGE_SIZE = 20;
 export const AdminLeavesView: React.FC = () => {
   const { currentUser, sessionMode, showToast } = usePortal();
   const lang = useLang();
-  const isAdmin = isAdminUser(currentUser);
+  const isAdmin = canApproveLeaves(currentUser);
 
   const [filter, setFilter] = useState<AdminLeaveFilter>('pending');
   const [items, setItems] = useState<LeaveRequest[]>([]);

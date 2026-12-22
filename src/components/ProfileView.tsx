@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Award, CalendarDays, Camera, CheckCircle2, Clock, Flame, Mail, Pencil, Phone, Save, Shield, Sparkles, UserRound, X } from 'lucide-react';
+import { Award, CalendarDays, Camera, CheckCircle2, Clock, Flag, Flame, Mail, Pencil, Phone, Save, Shield, Sparkles, UserRound, X } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import {
   buildFeaturedCountMap,
@@ -25,6 +25,7 @@ import {
 import { calculateTier, isAdminUser } from '../lib/rbac';
 import { Avatar } from './Avatar';
 import { MemberLeavesTab } from './MemberLeavesTab';
+import { MemberReportModal } from './MemberReportModal';
 import { ProfilePhotoModal } from './ProfilePhotoModal';
 
 export const ProfileView: React.FC = () => {
@@ -56,6 +57,7 @@ export const ProfileView: React.FC = () => {
   const [editError, setEditError] = useState('');
   const [saving, setSaving] = useState(false);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'leaves'>('overview');
 
   const streak = useMemo(() => {
@@ -282,6 +284,16 @@ export const ProfileView: React.FC = () => {
                       {isAdmin
                         ? pickText(lang, 'تعديل ملفي الشخصي والمسمى الوظيفي', 'Edit Profile & Title')
                         : pickText(lang, 'تعديل البيانات الشخصية', 'Edit Personal Info')}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReportModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#5A0A0E] hover:bg-[#6E0C12] text-xs font-bold text-white cursor-pointer transition-colors"
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                    <span>
+                      {pickText(lang, 'بلاغ للإدارة العليا', 'Report to Executives')}
                     </span>
                   </button>
                 </div>
@@ -616,6 +628,7 @@ export const ProfileView: React.FC = () => {
       )}
 
       <ProfilePhotoModal open={photoModalOpen} onClose={() => setPhotoModalOpen(false)} />
+      <MemberReportModal open={reportModalOpen} onClose={() => setReportModalOpen(false)} />
     </div>
   );
 };

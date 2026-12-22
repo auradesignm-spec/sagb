@@ -1,4 +1,30 @@
-export type UserRole = 'admin' | 'head' | 'department_head' | 'deputy_head' | 'member';
+export type UserRole =
+  | 'executive'
+  | 'admin'
+  | 'head'
+  | 'department_head'
+  | 'deputy_head'
+  | 'member';
+
+export type ModuleAccess = 'none' | 'view' | 'edit';
+
+export type PermissionModule =
+  | 'ideas'
+  | 'planning'
+  | 'reports'
+  | 'adminAlerts'
+  | 'events';
+
+export interface UserPermissions {
+  ideas?: ModuleAccess;
+  planning?: ModuleAccess;
+  reports?: ModuleAccess;
+  adminAlerts?: ModuleAccess;
+  events?: ModuleAccess;
+  dm?: boolean;
+  canExportPdf?: boolean;
+  canApproveLeaves?: boolean;
+}
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
@@ -26,11 +52,21 @@ export type NotificationType =
   | 'ON_CHAT_MENTION'
   | 'ON_CHAT_ANNOUNCEMENT'
   | 'ON_LEAVE_REQUEST_SUBMITTED'
-  | 'ON_LEAVE_REQUEST_DECIDED';
+  | 'ON_LEAVE_REQUEST_DECIDED'
+  | 'ON_ADMIN_INCIDENT'
+  | 'ON_MEMBER_REPORT'
+  | 'ON_DM_MESSAGE'
+  | 'ON_EVENT_CREATED'
+  | 'ON_PERMISSIONS_UPDATED';
 
 export type AppRoute =
   | 'dashboard'
   | 'chat'
+  | 'messages'
+  | 'events'
+  | 'executive'
+  | 'admin-reports'
+  | 'admin-incidents'
   | 'admin-requests'
   | 'admin-roles'
   | 'admin-leaves'
@@ -165,6 +201,7 @@ export interface MemberProfile {
   assignedDepartments?: DepartmentSlug[];
   headDepartmentIds: DepartmentSlug[];
   writeDepartmentIds: DepartmentSlug[];
+  permissions?: UserPermissions;
   achievements: string[];
   createdAt: string;
   updatedAt: string;
@@ -329,3 +366,108 @@ export interface LeaveRequest {
   createdAt: string;
   updatedAt: string;
 }
+
+export type ReportStatus = 'draft' | 'published' | 'archived';
+
+export interface AdminReport {
+  id: string;
+  title: string;
+  departmentId: DepartmentSlug | 'all';
+  period: string;
+  summary: string;
+  metrics: string;
+  actionItems: string;
+  status: ReportStatus;
+  authorId: string;
+  authorName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type IncidentCategory = 'behavior' | 'performance' | 'attendance' | 'other';
+export type IncidentSeverity = 'low' | 'medium' | 'high';
+export type IncidentStatus = 'open' | 'reviewed' | 'resolved';
+
+export interface AdminIncident {
+  id: string;
+  targetUserId: string;
+  targetUserName: string;
+  category: IncidentCategory;
+  severity: IncidentSeverity;
+  description: string;
+  actionTaken: string;
+  visibleTo: string[]; // ['executives_only'] | ['all_admins'] | specific uid[]
+  status: IncidentStatus;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MemberReportCategory = 'conduct' | 'harassment' | 'unfairness' | 'technical' | 'other';
+export type MemberReportStatus = 'new' | 'reviewing' | 'resolved';
+
+export interface MemberReport {
+  id: string;
+  subject: string;
+  reportedUserId: string;
+  reportedUserName: string;
+  category: MemberReportCategory;
+  details: string;
+  isAnonymous: boolean;
+  submitterUid: string; // '' when anonymous
+  submitterName: string; // 'هوية مخفية' when anonymous
+  status: MemberReportStatus;
+  executiveNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type EventType = 'meeting' | 'shoot' | 'launch' | 'workshop' | 'other';
+export type EventRsvpStatus = 'going' | 'declined';
+
+export interface AgencyEvent {
+  id: string;
+  title: string;
+  description: string;
+  type: EventType;
+  startsAt: string;
+  endsAt: string;
+  locationOrLink: string;
+  targetDepartments: Array<DepartmentSlug | 'all'>;
+  goingCount: number;
+  declinedCount: number;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EventRsvp {
+  uid: string;
+  displayName: string;
+  status: EventRsvpStatus;
+  updatedAt: string;
+}
+
+export interface DmThread {
+  id: string; // [uidA, uidB].sort().join('_')
+  participants: string[];
+  participantNames: Record<string, string>;
+  participantPhotos: Record<string, string>;
+  lastMessage: string;
+  lastMessageBy: string;
+  lastMessageAt: string;
+  unreadBy: Record<string, number>;
+}
+
+export interface DmMessage {
+  id: string;
+  threadId: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  createdAt: string;
+  pending?: boolean;
+}
+

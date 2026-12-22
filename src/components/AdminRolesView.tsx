@@ -19,6 +19,7 @@ import {
   PenLine,
   Phone,
   Plus,
+  ShieldCheck,
   Trash2,
   UserCog,
 } from 'lucide-react';
@@ -32,11 +33,13 @@ import {
   useLang,
 } from '../lib/i18n';
 import { departmentLabelArabic } from '../lib/onboarding';
+import { canManagePermissions } from '../lib/permissions';
 import { isAdminUser } from '../lib/rbac';
 import type { Department, DepartmentSlug, JoinRequest, MemberProfile } from '../types/sagb';
 import { AccessLockedView } from './AccessLockedView';
 import { AdminEditMemberModal } from './AdminEditMemberModal';
 import { Avatar } from './Avatar';
+import { PermissionsDrawer } from './PermissionsDrawer';
 
 const DraggablePoolMember: React.FC<{
   member: MemberProfile;
@@ -44,7 +47,8 @@ const DraggablePoolMember: React.FC<{
   departments: Department[];
   onQuickAdd: (uid: string, deptId: DepartmentSlug) => void;
   onEdit: (member: MemberProfile) => void;
-}> = ({ member, joinReq, departments, onQuickAdd, onEdit }) => {
+  onOpenPermissions: (member: MemberProfile) => void;
+}> = ({ member, joinReq, departments, onQuickAdd, onEdit, onOpenPermissions }) => {
   const lang = useLang();
   const isEn = lang === 'en';
   const isPending = member.approvalStatus !== 'approved';
@@ -122,23 +126,41 @@ const DraggablePoolMember: React.FC<{
             ) : (
               <>
                 <div className="text-[11px] font-semibold text-zinc-300 truncate">{member.title}</div>
-                <div className="text-[11px] text-[#A1A1AA] truncate">
-                  {roleLabel(member.role, lang)} ·{' '}
-                  <span className="font-mono tabular-nums">{member.points}</span>
+                <div className="text-[11px] text-[#A1A1AA] truncate flex items-center gap-1">
+                  {member.role === 'admin' && member.headDepartmentIds.length > 0 && (
+                    <Crown className="w-3 h-3 text-amber-400 shrink-0" aria-label={roleLabel('head', lang)} />
+                  )}
+                  <span className="truncate">
+                    {member.role === 'admin' && member.headDepartmentIds.length > 0
+                      ? `${roleLabel('admin', lang)} · ${roleLabel('head', lang)}`
+                      : roleLabel(member.role, lang)}
+                  </span>{' '}
+                  · <span className="font-mono tabular-nums">{member.points}</span>
                 </div>
               </>
             )}
           </div>
         </div>
-        <button
-          type="button"
-          aria-label={pickText(lang, `تعديل ملف ${member.displayName}`, `Edit ${member.displayName}`)}
-          title={pickText(lang, 'تعديل المسمى الوظيفي والملف الشخصي', 'Edit title & profile')}
-          onClick={() => onEdit(member)}
-          className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-[#630404]/20 border border-transparent hover:border-[#630404]/40 transition-colors cursor-pointer shrink-0"
-        >
-          <UserCog className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            aria-label={pickText(lang, `الصلاحيات الدقيقة لـ ${member.displayName}`, `Granular permissions for ${member.displayName}`)}
+            title={pickText(lang, 'تعديل الصلاحيات الدقيقة', 'Granular Permissions')}
+            onClick={() => onOpenPermissions(member)}
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-[#5A0A0E]/30 border border-transparent hover:border-[#6E0C12]/50 transition-colors cursor-pointer shrink-0"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label={pickText(lang, `تعديل ملف ${member.displayName}`, `Edit ${member.displayName}`)}
+            title={pickText(lang, 'تعديل المسمى الوظيفي والملف الشخصي', 'Edit title & profile')}
+            onClick={() => onEdit(member)}
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-[#630404]/20 border border-transparent hover:border-[#630404]/40 transition-colors cursor-pointer shrink-0"
+          >
+            <UserCog className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
 
       {/* Accessible quick-assign buttons for keyboard/touch users */}
@@ -184,7 +206,8 @@ const DepartmentColumn: React.FC<{
   onToggleWrite: (uid: string, deptId: DepartmentSlug) => void;
   onRemove: (uid: string, deptId: DepartmentSlug) => void;
   onEdit: (member: MemberProfile) => void;
-}> = ({ department, members, onToggleHead, onToggleWrite, onRemove, onEdit }) => {
+  onOpenPermissions: (member: MemberProfile) => void;
+}> = ({ department, members, onToggleHead, onToggleWrite, onRemove, onEdit, onOpenPermissions }) => {
   const lang = useLang();
   const { isOver, setNodeRef } = useDroppable({
     id: department.id,
@@ -259,7 +282,12 @@ const DepartmentColumn: React.FC<{
                         {member.title}
                       </div>
                       <div className="text-[11px] text-[#A1A1AA] truncate">
-                        {isHead ? roleLabel('head', lang) : roleLabel(member.role, lang)} ·{' '}
+                        {isHead && member.role === 'admin'
+                          ? `${roleLabel('admin', lang)} · ${roleLabel('head', lang)}`
+                          : isHead
+                          ? roleLabel('head', lang)
+                          : roleLabel(member.role, lang)}{' '}
+                        ·{' '}
                         {canWrite
                           ? pickText(lang, 'قراءة وكتابة', 'Read & Write')
                           : pickText(lang, 'قراءة فقط', 'Read Only')}
@@ -267,6 +295,15 @@ const DepartmentColumn: React.FC<{
                     </div>
                   </div>
                   <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={pickText(lang, `الصلاحيات الدقيقة لـ ${member.displayName}`, `Granular permissions for ${member.displayName}`)}
+                      title={pickText(lang, 'تعديل الصلاحيات الدقيقة', 'Granular Permissions')}
+                      onClick={() => onOpenPermissions(member)}
+                      className="p-1.5 rounded text-zinc-400 hover:text-white hover:bg-[#5A0A0E]/30 transition-colors cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                    </button>
                     <button
                       type="button"
                       aria-label={pickText(lang, `تعديل ملف ${member.displayName}`, `Edit ${member.displayName}`)}
@@ -345,6 +382,7 @@ export const AdminRolesView: React.FC = () => {
   const lang = useLang();
   const [activeMember, setActiveMember] = useState<MemberProfile | null>(null);
   const [editingMember, setEditingMember] = useState<MemberProfile | null>(null);
+  const [permissionsMember, setPermissionsMember] = useState<MemberProfile | null>(null);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 250);
   const inFlightDropRef = useRef<Set<string>>(new Set());
@@ -354,8 +392,13 @@ export const AdminRolesView: React.FC = () => {
     useSensor(KeyboardSensor)
   );
 
-  if (!isAdminUser(currentUser)) {
-    return <AccessLockedView variant="admin" />;
+  if (!canManagePermissions(currentUser) && !isAdminUser(currentUser)) {
+    return (
+      <AccessLockedView
+        variant="admin"
+        sectionName={pickText(lang, 'قسم الصلاحيات والأدوار', 'Permissions & Roles')}
+      />
+    );
   }
 
   const joinReqByUid = new Map(joinRequests.map((r) => [r.uid, r]));
@@ -462,6 +505,7 @@ export const AdminRolesView: React.FC = () => {
                       departments={departments}
                       onQuickAdd={safeGrantMember}
                       onEdit={setEditingMember}
+                      onOpenPermissions={setPermissionsMember}
                     />
                   ))}
                 </div>
@@ -486,6 +530,7 @@ export const AdminRolesView: React.FC = () => {
                     departments={departments}
                     onQuickAdd={safeGrantMember}
                     onEdit={setEditingMember}
+                    onOpenPermissions={setPermissionsMember}
                   />
                 ))}
                 {approvedMembers.length === 0 && (
@@ -508,6 +553,7 @@ export const AdminRolesView: React.FC = () => {
                 onToggleWrite={(uid, deptId) => void toggleDepartmentWrite(uid, deptId)}
                 onRemove={(uid, deptId) => void removeMemberFromDepartment(uid, deptId)}
                 onEdit={setEditingMember}
+                onOpenPermissions={setPermissionsMember}
               />
             ))}
           </section>
@@ -536,6 +582,11 @@ export const AdminRolesView: React.FC = () => {
         joinReq={editingMember ? joinReqByUid.get(editingMember.uid) : undefined}
         isSelf={Boolean(editingMember && currentUser && editingMember.uid === currentUser.uid)}
         onClose={() => setEditingMember(null)}
+      />
+
+      <PermissionsDrawer
+        member={permissionsMember}
+        onClose={() => setPermissionsMember(null)}
       />
     </div>
   );

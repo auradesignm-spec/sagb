@@ -1,9 +1,10 @@
 import { MAX_HEADS_PER_DEPARTMENT } from '../config/ideaFormFields';
 import {
   canAccessDepartment as permCanAccessDepartment,
+  canExportPdfPermission,
   canManageDepartment as permCanManageDepartment,
   getAssignedDepartments,
-  isAdmin as permIsAdmin,
+  isTopManagement,
 } from './permissions';
 import type {
   AppRoute,
@@ -57,7 +58,7 @@ export function calculateTier(points: number): TierInfo {
 }
 
 export function isAdminUser(user: MemberProfile | null): boolean {
-  return permIsAdmin(user);
+  return isTopManagement(user);
 }
 
 export function canAccessDepartment(
@@ -79,17 +80,17 @@ export function canWriteInDepartment(
   deptSlug: DepartmentSlug
 ): boolean {
   if (!user) return false;
-  if (permIsAdmin(user)) return true;
+  if (isTopManagement(user)) return true;
   if (permCanManageDepartment(user, deptSlug)) return true;
   return getAssignedDepartments(user).includes(deptSlug) && user.writeDepartmentIds.includes(deptSlug);
 }
 
 export function canAwardPoints(user: MemberProfile | null): boolean {
-  return permIsAdmin(user);
+  return isTopManagement(user);
 }
 
 export function canExportIdeasPdf(user: MemberProfile | null): boolean {
-  return permCanManageDepartment(user, 'ideas');
+  return canExportPdfPermission(user);
 }
 
 /**
@@ -98,7 +99,7 @@ export function canExportIdeasPdf(user: MemberProfile | null): boolean {
  */
 export function getSafeFallbackRoute(user: MemberProfile | null): AppRoute {
   if (!user) return 'dashboard';
-  if (user.role === 'admin' || user.approvalStatus === 'approved') {
+  if (isTopManagement(user) || user.approvalStatus === 'approved') {
     return 'dashboard';
   }
   const deptOrder: Array<{ slug: DepartmentSlug; route: AppRoute }> = [
@@ -129,6 +130,7 @@ export function canPromoteToHead(
 }
 
 export function computeEffectiveRole(member: MemberProfile): MemberProfile['role'] {
+  if (member.role === 'executive') return 'executive';
   if (member.role === 'admin') return 'admin';
   if (member.role === 'deputy_head') return 'deputy_head';
   if (member.role === 'department_head') return 'department_head';
@@ -136,6 +138,7 @@ export function computeEffectiveRole(member: MemberProfile): MemberProfile['role
 }
 
 export function roleLabelArabic(role: MemberProfile['role']): string {
+  if (role === 'executive') return 'الإدارة العليا';
   if (role === 'admin') return 'أدمن';
   if (role === 'head' || role === 'department_head') return 'مدير قسم';
   if (role === 'deputy_head') return 'نائب مدير القسم';

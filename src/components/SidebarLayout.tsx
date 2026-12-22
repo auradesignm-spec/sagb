@@ -1,20 +1,25 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertTriangle,
   Award,
   Bell,
   Building2,
+  Calendar,
   CalendarClock,
   Camera,
   CheckCheck,
   ClipboardCheck,
   Compass,
+  Crown,
+  FileBarChart2,
   LayoutDashboard,
   Lightbulb,
   Lock,
   LogOut,
   Menu,
   MessageSquare,
+  MessageSquareLock,
   Pencil,
   Shield,
   UserPlus,
@@ -26,6 +31,13 @@ import { usePortal } from '../context/PortalContext';
 import { db } from '../lib/firebase';
 import { LEAVES_CHANGED_EVENT } from '../lib/leaves';
 import { notificationTypeLabel } from '../lib/notifications';
+import {
+  canAccessExecutive,
+  canAccessManagement,
+  canManagePermissions,
+  canUseDm,
+  canViewModule,
+} from '../lib/permissions';
 import {
   canAccessDepartment,
   isAdminUser,
@@ -61,6 +73,11 @@ const getRouteMeta = (route: AppRoute, lang: LangMode): { title: string; section
       ? {
           dashboard: { title: 'Main Dashboard', section: 'Home' },
           chat: { title: 'Internal Chat', section: 'Comms' },
+          messages: { title: 'Direct Messages', section: 'Comms' },
+          events: { title: 'Events & Schedule', section: 'Agency' },
+          executive: { title: 'Executive Suite', section: 'Executive' },
+          'admin-reports': { title: 'Admin Reports', section: 'Admin' },
+          'admin-incidents': { title: 'Management Incidents', section: 'Admin' },
           'admin-requests': { title: 'Join Requests', section: 'Admin' },
           'admin-roles': { title: 'Roles & Departments', section: 'Admin' },
           'admin-leaves': { title: 'Leave Requests', section: 'Admin' },
@@ -73,6 +90,11 @@ const getRouteMeta = (route: AppRoute, lang: LangMode): { title: string; section
       : {
           dashboard: { title: 'لوحة القيادة الرئيسية', section: 'الرئيسية' },
           chat: { title: 'المحادثات الداخلية', section: 'التواصل' },
+          messages: { title: 'الرسائل الخاصة', section: 'التواصل' },
+          events: { title: 'الفعاليات والمواعيد', section: 'الوكالة' },
+          executive: { title: 'جناح الإدارة العليا', section: 'الإدارة العليا' },
+          'admin-reports': { title: 'التقارير الإدارية', section: 'الإدارة' },
+          'admin-incidents': { title: 'التنبيهات والمخالفات', section: 'الإدارة' },
           'admin-requests': { title: 'طلبات الانضمام', section: 'الإدارة' },
           'admin-roles': { title: 'إدارة الصلاحيات والأقسام', section: 'الإدارة' },
           'admin-leaves': { title: 'طلبات الإجازة', section: 'الإدارة' },
@@ -209,13 +231,30 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
   const primaryNav: NavItem[] = [
     { route: 'dashboard', label: pickText(lang, 'لوحة القيادة', 'Dashboard'), icon: LayoutDashboard },
     { route: 'chat', label: pickText(lang, 'المحادثات', 'Chat'), icon: MessageSquare },
+    ...(canUseDm(currentUser)
+      ? [{ route: 'messages' as AppRoute, label: pickText(lang, 'الرسائل الخاصة', 'Direct Messages'), icon: MessageSquareLock }]
+      : []),
+    ...(canViewModule(currentUser, 'events')
+      ? [{ route: 'events' as AppRoute, label: pickText(lang, 'الفعاليات', 'Events'), icon: Calendar }]
+      : []),
     { route: 'profile', label: pickText(lang, 'الملف الشخصي', 'Profile'), icon: UserRound },
   ];
 
   const adminNav: NavItem[] = [
+    ...(canAccessExecutive(currentUser)
+      ? [{ route: 'executive' as AppRoute, label: pickText(lang, 'الإدارة العليا', 'Executive Suite'), icon: Crown, adminOnly: true }]
+      : []),
+    ...(canViewModule(currentUser, 'reports')
+      ? [{ route: 'admin-reports' as AppRoute, label: pickText(lang, 'التقارير الإدارية', 'Admin Reports'), icon: FileBarChart2 }]
+      : []),
+    ...(isAdmin || canViewModule(currentUser, 'adminAlerts')
+      ? [{ route: 'admin-incidents' as AppRoute, label: pickText(lang, 'التنبيهات والمخالفات', 'Incidents'), icon: AlertTriangle }]
+      : []),
     { route: 'admin-requests', label: pickText(lang, 'طلبات الانضمام', 'Join Requests'), icon: UserPlus, adminOnly: true },
     { route: 'admin-leaves', label: pickText(lang, 'طلبات الإجازة', 'Leave Requests'), icon: ClipboardCheck, adminOnly: true },
-    { route: 'admin-roles', label: pickText(lang, 'الصلاحيات والأقسام', 'Roles & Depts'), icon: Shield, adminOnly: true },
+    ...(canManagePermissions(currentUser)
+      ? [{ route: 'admin-roles' as AppRoute, label: pickText(lang, 'الصلاحيات والأقسام', 'Roles & Depts'), icon: Shield, adminOnly: true }]
+      : []),
     { route: 'admin-points', label: pickText(lang, 'النقاط والترتيب', 'Points & Rank'), icon: Award },
   ];
 
@@ -405,7 +444,12 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
             {pickText(lang, 'الأقسام', 'Departments')}
           </div>
           {departmentNav.map((item) => {
-            const allowed = item.department ? canAccessDepartment(currentUser, item.department) : true;
+            const allowed =
+              item.department === 'management'
+                ? canAccessManagement(currentUser)
+                : item.department
+                ? canAccessDepartment(currentUser, item.department)
+                : true;
             const Icon = item.icon;
             const active = activeRoute === item.route;
             return (

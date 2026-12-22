@@ -36,7 +36,8 @@ fs.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
 
 const BOOTSTRAP_ADMIN_EMAILS = new Set([
   'auradesignm@gmail.com',
-  'qusainab2016@gmail.com',
+  'mysteriousblackbearblake@gmail.com',
+  'ceosagb@gmail.com',
 ]);
 
 const PORT = Number(process.env.PORT || 3000);
@@ -201,7 +202,7 @@ async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedAuthUser 
     if (!u?.localId) return null;
     const verified: VerifiedAuthUser = {
       uid: u.localId,
-      email: (u.email || '').toLowerCase(),
+      email: (u.email || '').trim().toLowerCase(),
       emailVerified: Boolean(u.emailVerified),
     };
     authTokenCache.set(cacheKey, verified);
@@ -993,8 +994,11 @@ app.post(
             if (targetScope === 'all') return true;
             if (role === 'admin') return true;
             const depts = Array.isArray(data.departmentIds) ? (data.departmentIds as string[]) : [];
+            const assigned = Array.isArray(data.assignedDepartments) ? (data.assignedDepartments as string[]) : [];
             const heads = Array.isArray(data.headDepartmentIds) ? (data.headDepartmentIds as string[]) : [];
-            return depts.includes(targetScope) || heads.includes(targetScope);
+            const isDeptMgr = role === 'head' || role === 'department_head' || role === 'deputy_head';
+            if (targetScope === 'management' && isDeptMgr) return true;
+            return depts.includes(targetScope) || assigned.includes(targetScope) || heads.includes(targetScope);
           })
           .map(({ id }) => id);
 

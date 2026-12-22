@@ -4,6 +4,7 @@ import { AccessLockedView } from './AccessLockedView';
 import { PlanningInboxSection } from './PlanningInboxSection';
 import { usePortal } from '../context/PortalContext';
 import { pickText, priorityLabel, useLang } from '../lib/i18n';
+import { getModuleAccess } from '../lib/permissions';
 import { canAccessDepartment, isAdminUser, isDepartmentHead } from '../lib/rbac';
 import { createTaskSchema } from '../lib/validation';
 import type { TaskPriority, TaskStatus } from '../types/sagb';
@@ -42,7 +43,8 @@ export const PlanningDeptView: React.FC = () => {
 
   const isAdmin = isAdminUser(currentUser);
   const isPlanningManager = isAdmin || isDepartmentHead(currentUser, 'planning');
-  const canCreate = isPlanningManager;
+  const canEditPlanning = getModuleAccess(currentUser, 'planning') === 'edit';
+  const canCreate = isPlanningManager && canEditPlanning;
   const deptTasks = tasks.filter((t) => t.departmentId === 'planning');
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -255,7 +257,7 @@ export const PlanningDeptView: React.FC = () => {
                         )}
                         <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
                           <span className="text-xs text-zinc-400 truncate">{task.assigneeName}</span>
-                          {(isPlanningManager || task.assigneeId === currentUser?.uid) && (
+                          {canEditPlanning && (isPlanningManager || task.assigneeId === currentUser?.uid) && (
                             <div className="flex items-center gap-1.5 shrink-0">
                               {prev && (
                                 <button

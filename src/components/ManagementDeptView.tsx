@@ -7,8 +7,8 @@ import {
   roleLabel,
   useLang,
 } from '../lib/i18n';
+import { canAccessManagement } from '../lib/permissions';
 import {
-  canAccessDepartment,
   isAdminUser,
   isDepartmentHead,
 } from '../lib/rbac';
@@ -24,7 +24,7 @@ export const ManagementDeptView: React.FC = () => {
   const [error, setError] = useState('');
 
   const lang = useLang();
-  if (!canAccessDepartment(currentUser, 'management')) {
+  if (!canAccessManagement(currentUser)) {
     return <AccessLockedView variant="management" />;
   }
 

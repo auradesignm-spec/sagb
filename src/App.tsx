@@ -1,11 +1,16 @@
 import React, { useEffect } from 'react';
+import { AdminIncidentsView } from './components/AdminIncidentsView';
 import { AdminLeavesView } from './components/AdminLeavesView';
+import { AdminReportsView } from './components/AdminReportsView';
 import { AdminRequestsView } from './components/AdminRequestsView';
 import { AdminRolesView } from './components/AdminRolesView';
 import { AuthPortal } from './components/AuthPortal';
 import { ChatView } from './components/ChatView';
 import { DashboardView } from './components/DashboardView';
+import { DirectMessagesView } from './components/DirectMessagesView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { EventsView } from './components/EventsView';
+import { ExecutiveSuiteView } from './components/ExecutiveSuiteView';
 import { IdeasDeptView } from './components/IdeasDeptView';
 import { ManagementDeptView } from './components/ManagementDeptView';
 import { OnboardingView } from './components/OnboardingView';
@@ -19,6 +24,7 @@ import { BrandLogo } from './components/BrandLogo';
 import { CelebrationBurst } from './components/CelebrationBurst';
 import { PortalProvider, usePortal } from './context/PortalContext';
 import { useLang } from './lib/i18n';
+import { isAdmin } from './lib/permissions';
 
 const PortalRouter: React.FC = () => {
   const { branding, resolvedLogoUrl, authReady, workspaceLoading, sessionMode, currentUser, activeRoute } = usePortal();
@@ -49,11 +55,11 @@ const PortalRouter: React.FC = () => {
     return <AuthPortal />;
   }
 
-  if (currentUser.role !== 'admin' && !currentUser.onboardingCompleted) {
+  if (!isAdmin(currentUser) && !currentUser.onboardingCompleted) {
     return <OnboardingView />;
   }
 
-  if (currentUser.role !== 'admin' && currentUser.approvalStatus !== 'approved') {
+  if (!isAdmin(currentUser) && currentUser.approvalStatus !== 'approved') {
     return <PendingApprovalView />;
   }
 
@@ -63,6 +69,16 @@ const PortalRouter: React.FC = () => {
         return <DashboardView />;
       case 'chat':
         return <ChatView />;
+      case 'messages':
+        return <DirectMessagesView />;
+      case 'events':
+        return <EventsView />;
+      case 'executive':
+        return <ExecutiveSuiteView />;
+      case 'admin-reports':
+        return <AdminReportsView />;
+      case 'admin-incidents':
+        return <AdminIncidentsView />;
       case 'admin-requests':
         return <AdminRequestsView />;
       case 'admin-roles':

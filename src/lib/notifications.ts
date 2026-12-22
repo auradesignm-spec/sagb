@@ -82,6 +82,16 @@ export function notificationTypeLabel(type: NotificationType, lang: 'ar' | 'en' 
         return 'Leave Request';
       case 'ON_LEAVE_REQUEST_DECIDED':
         return 'Leave Decision';
+      case 'ON_ADMIN_INCIDENT':
+        return 'Admin Alert';
+      case 'ON_MEMBER_REPORT':
+        return 'Executive Report';
+      case 'ON_DM_MESSAGE':
+        return 'Direct Message';
+      case 'ON_EVENT_CREATED':
+        return 'New Event';
+      case 'ON_PERMISSIONS_UPDATED':
+        return 'Permissions Updated';
     }
   }
   switch (type) {
@@ -109,6 +119,16 @@ export function notificationTypeLabel(type: NotificationType, lang: 'ar' | 'en' 
       return 'طلب إجازة';
     case 'ON_LEAVE_REQUEST_DECIDED':
       return 'قرار إجازة';
+    case 'ON_ADMIN_INCIDENT':
+      return 'تنبيه إداري';
+    case 'ON_MEMBER_REPORT':
+      return 'بلاغ للإدارة العليا';
+    case 'ON_DM_MESSAGE':
+      return 'رسالة خاصة';
+    case 'ON_EVENT_CREATED':
+      return 'فعالية جديدة';
+    case 'ON_PERMISSIONS_UPDATED':
+      return 'تحديث الصلاحيات';
   }
 }
 

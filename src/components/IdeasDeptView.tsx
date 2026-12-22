@@ -31,6 +31,7 @@ import {
   pickText,
   useLang,
 } from '../lib/i18n';
+import { getModuleAccess } from '../lib/permissions';
 import {
   canAccessDepartment,
   canExportIdeasPdf,
@@ -260,6 +261,7 @@ export const IdeasDeptView: React.FC = () => {
   const isAdmin = isAdminUser(currentUser);
   const isHead = isDepartmentHead(currentUser, 'ideas');
   const canExport = canExportIdeasPdf(currentUser);
+  const canEditIdeas = getModuleAccess(currentUser, 'ideas') === 'edit';
 
   const sourceList = activeTab === 'featured' ? featuredIdeas : ideas;
 
@@ -423,14 +425,16 @@ export const IdeasDeptView: React.FC = () => {
                 <span>{pickText(lang, 'تحويل إلى التخطيط', 'Send to Planning')}</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setSuggestOpen(true)}
-              className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-add inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{pickText(lang, 'اقترح فكرة', 'Suggest Idea')}</span>
-            </button>
+            {canEditIdeas && (
+              <button
+                type="button"
+                onClick={() => setSuggestOpen(true)}
+                className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-add inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{pickText(lang, 'اقترح فكرة', 'Suggest Idea')}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -747,7 +751,7 @@ export const IdeasDeptView: React.FC = () => {
                   <IdeaRatingBar
                     idea={idea}
                     myScore={myIdeaVotes[idea.id]}
-                    disabled={ratingBusyId === idea.id}
+                    disabled={ratingBusyId === idea.id || !canEditIdeas}
                     onRate={(score) => handleRate(idea.id, score)}
                   />
 

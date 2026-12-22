@@ -80,10 +80,10 @@ test('department access & admin point-awarding RBAC invariants', () => {
 
   assert.equal(canAccessDepartment(head, 'ideas'), true);
   assert.equal(canAccessDepartment(head, 'planning'), false);
-  assert.equal(canAccessDepartment(head, 'management'), false);
+  assert.equal(canAccessDepartment(head, 'management'), true);
   assert.equal(canWriteInDepartment(head, 'ideas'), true);
   assert.equal(canWriteInDepartment(head, 'planning'), false);
-  assert.equal(canWriteInDepartment(head, 'management'), false);
+  assert.equal(canWriteInDepartment(head, 'management'), true);
 
   assert.equal(canAccessDepartment(headOnlyFlag, 'planning'), true);
   assert.equal(canWriteInDepartment(headOnlyFlag, 'planning'), true);

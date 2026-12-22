@@ -14,6 +14,7 @@ export type AccessLockedVariant =
 
 interface AccessLockedViewProps {
   variant?: AccessLockedVariant;
+  sectionName?: string;
   onReturnHome?: () => void;
   compact?: boolean;
 }
@@ -209,6 +210,7 @@ const LockedPlaceholderLayout: React.FC<{ variant: AccessLockedVariant }> = ({ v
  */
 export const AccessLockedView: React.FC<AccessLockedViewProps> = ({
   variant = 'generic',
+  sectionName,
   onReturnHome,
   compact = false,
 }) => {
@@ -260,6 +262,12 @@ export const AccessLockedView: React.FC<AccessLockedViewProps> = ({
               'Sorry, you do not have permission for this section'
             )}
           </h2>
+
+          {sectionName && (
+            <p className="mt-1.5 text-sm font-bold text-[#5A0A0E] dark:text-[#f07b7b]">
+              {sectionName}
+            </p>
+          )}
 
           <p className="mt-2.5 text-sm leading-relaxed text-[var(--text)]/70">
             {pickText(

@@ -56,6 +56,7 @@ import {
   canAccessDepartment,
   canManageDepartment,
   isAdmin as isAdminPermission,
+  sanitizePermissionsOverride,
 } from '../lib/permissions';
 import {
   canPromoteToHead,
@@ -398,8 +399,11 @@ function mapMemberDoc(data: Record<string, unknown>): MemberProfile {
     ...(assignedDepts ? { assignedDepartments: assignedDepts } : {}),
     headDepartmentIds: headIds,
     writeDepartmentIds: writeIds,
+    ...(data.permissions && typeof data.permissions === 'object'
+      ? { permissions: sanitizePermissionsOverride(data.permissions) }
+      : {}),
     achievements:
-      role === 'admin'
+      role === 'admin' || role === 'executive'
         ? ['قيادة ساجب', 'صلاحيات الإدارة الكاملة']
         : pts >= 500
         ? ['مساهم مميز', 'عضو معتمد']
@@ -989,7 +993,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             departmentIds: isBootstrapAdmin
               ? (['management', 'planning', 'ideas'] as DepartmentSlug[])
               : ([] as DepartmentSlug[]),
-            headDepartmentIds: isBootstrapAdmin ? (['management'] as DepartmentSlug[]) : ([] as DepartmentSlug[]),
+            headDepartmentIds: isBootstrapAdmin
+              ? (['management', 'planning', 'ideas'] as DepartmentSlug[])
+              : ([] as DepartmentSlug[]),
             writeDepartmentIds: isBootstrapAdmin
               ? (['management', 'planning', 'ideas'] as DepartmentSlug[])
               : ([] as DepartmentSlug[]),
@@ -1070,39 +1076,51 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         } else {
           profile = mapMemberDoc(profileSnap.data() as Record<string, unknown>);
 
-          // Ensure bootstrap admin always has approved admin privileges
+          // Ensure bootstrap admin always has approved admin privileges across all departments
+          const allAdminDepts: DepartmentSlug[] = ['management', 'planning', 'ideas'];
+          const missingAdminDept =
+            isBootstrapAdmin &&
+            (allAdminDepts.some((d) => !profile.departmentIds.includes(d)) ||
+              allAdminDepts.some((d) => !profile.headDepartmentIds.includes(d)) ||
+              allAdminDepts.some((d) => !profile.writeDepartmentIds.includes(d)));
+
           if (
             isBootstrapAdmin &&
             (profile.role !== 'admin' ||
               profile.approvalStatus !== 'approved' ||
-              !profile.onboardingCompleted)
+              !profile.onboardingCompleted ||
+              missingAdminDept)
           ) {
-            const batch = writeBatch(db);
-            batch.update(memberRef, {
-              role: 'admin',
-              approvalStatus: 'approved',
-              onboardingCompleted: true,
-              onboardingStatus: 'approved',
-              departmentIds: ['management', 'planning', 'ideas'],
-              headDepartmentIds: ['management'],
-              writeDepartmentIds: ['management', 'planning', 'ideas'],
-              updatedAt: serverTimestamp(),
-            });
-            batch.set(doc(db, 'admins', user.uid), {
-              uid: user.uid,
-              grantedBy: user.uid,
-              createdAt: serverTimestamp(),
-            });
-            await batch.commit();
+            try {
+              const batch = writeBatch(db);
+              batch.update(memberRef, {
+                role: 'admin',
+                approvalStatus: 'approved',
+                onboardingCompleted: true,
+                onboardingStatus: 'approved',
+                departmentIds: allAdminDepts,
+                headDepartmentIds: allAdminDepts,
+                writeDepartmentIds: allAdminDepts,
+                updatedAt: serverTimestamp(),
+              });
+              batch.set(doc(db, 'admins', user.uid), {
+                uid: user.uid,
+                grantedBy: user.uid,
+                createdAt: serverTimestamp(),
+              });
+              await batch.commit();
+            } catch (syncErr) {
+              console.warn('[bootstrap-admin] Could not sync admin member profile:', syncErr);
+            }
             profile = {
               ...profile,
               role: 'admin',
               approvalStatus: 'approved',
               onboardingCompleted: true,
               onboardingStatus: 'approved',
-              departmentIds: ['management', 'planning', 'ideas'],
-              headDepartmentIds: ['management'],
-              writeDepartmentIds: ['management', 'planning', 'ideas'],
+              departmentIds: allAdminDepts,
+              headDepartmentIds: allAdminDepts,
+              writeDepartmentIds: allAdminDepts,
             };
           } else if (isBootstrapAdmin) {
             try {
