@@ -32,6 +32,8 @@ export interface IdeaHandoffItem {
   createdAt: string;
   rating: HandoffRatingSummary;
   comments: HandoffComment[];
+  linkedTaskId?: string;
+  linkedTaskTitle?: string;
 }
 
 export interface IdeaHandoffSnapshot {
@@ -192,4 +194,106 @@ export function saveIdeaHandoffSnapshot(snapshot: IdeaHandoffSnapshot): IdeaHand
     }
   }
   return next;
+}
+
+function persistHandoffSnapshots(next: IdeaHandoffSnapshot[]): IdeaHandoffSnapshot[] {
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(HANDOFF_STORAGE_KEY, JSON.stringify(next));
+      window.dispatchEvent(new CustomEvent(HANDOFF_UPDATED_EVENT));
+    } catch {
+      // Ignore storage quota / privacy mode errors safely.
+    }
+  }
+  return next;
+}
+
+export interface HandoffIdeaEditPatch {
+  title?: string;
+  category?: string;
+  description?: string;
+  goal?: string;
+  status?: IdeaStatus;
+}
+
+/** Pure helper: updates matching idea across snapshots without mutating inputs. */
+export function applyIdeaPatchToSnapshots(
+  snapshots: IdeaHandoffSnapshot[],
+  ideaId: string,
+  patch: HandoffIdeaEditPatch
+): IdeaHandoffSnapshot[] {
+  return snapshots.map((snap) => ({
+    ...snap,
+    items: snap.items.map((item) =>
+      item.id === ideaId
+        ? {
+            ...item,
+            title: patch.title ?? item.title,
+            category: patch.category ?? item.category,
+            description: patch.description ?? item.description,
+            goal: patch.goal ?? item.goal,
+            status: patch.status ?? item.status,
+          }
+        : item
+    ),
+  }));
+}
+
+/** Pure helper: removes one or more idea IDs from snapshots (drops empty snapshots). */
+export function removeIdeasFromSnapshots(
+  snapshots: IdeaHandoffSnapshot[],
+  ideaIds: string[]
+): IdeaHandoffSnapshot[] {
+  const dropSet = new Set(ideaIds);
+  return snapshots
+    .map((snap) => ({
+      ...snap,
+      items: snap.items.filter((item) => !dropSet.has(item.id)),
+    }))
+    .filter((snap) => snap.items.length > 0);
+}
+
+/** Pure helper: attaches or clears a linked task reference on matching handed-off ideas. */
+export function applyTaskLinkToSnapshots(
+  snapshots: IdeaHandoffSnapshot[],
+  ideaIds: string[],
+  link: { taskId?: string; taskTitle: string } | null
+): IdeaHandoffSnapshot[] {
+  const targetSet = new Set(ideaIds);
+  return snapshots.map((snap) => ({
+    ...snap,
+    items: snap.items.map((item) => {
+      if (!targetSet.has(item.id)) return item;
+      if (!link) {
+        const { linkedTaskId: _id, linkedTaskTitle: _title, ...rest } = item;
+        return rest;
+      }
+      return {
+        ...item,
+        linkedTaskId: link.taskId,
+        linkedTaskTitle: link.taskTitle,
+      };
+    }),
+  }));
+}
+
+export function updateIdeaInHandoffSnapshots(
+  ideaId: string,
+  patch: HandoffIdeaEditPatch
+): IdeaHandoffSnapshot[] {
+  const next = applyIdeaPatchToSnapshots(loadIdeaHandoffSnapshots(), ideaId, patch);
+  return persistHandoffSnapshots(next);
+}
+
+export function removeIdeasFromHandoffSnapshots(ideaIds: string[]): IdeaHandoffSnapshot[] {
+  const next = removeIdeasFromSnapshots(loadIdeaHandoffSnapshots(), ideaIds);
+  return persistHandoffSnapshots(next);
+}
+
+export function linkTaskToHandoffIdeas(
+  ideaIds: string[],
+  link: { taskId?: string; taskTitle: string } | null
+): IdeaHandoffSnapshot[] {
+  const next = applyTaskLinkToSnapshots(loadIdeaHandoffSnapshots(), ideaIds, link);
+  return persistHandoffSnapshots(next);
 }
