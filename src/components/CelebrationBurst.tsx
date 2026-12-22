@@ -307,24 +307,24 @@ export const CelebrationBurst: React.FC = () => {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.94, y: -12 }}
               transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-              className="flex items-center gap-3 max-w-[calc(100vw-1.5rem)] px-4 sm:px-5 py-3 sm:py-3.5 rounded-2xl bg-[#0A0A0A] text-white border-2 border-[#6E0C12] shadow-[0_18px_50px_-10px_rgba(90,10,14,0.55)]"
+              className="sagb-celebration-card flex items-center gap-3 max-w-[calc(100vw-1.5rem)] px-4 sm:px-5 py-3 sm:py-3.5 rounded-2xl"
             >
-              <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#5A0A0E] text-white flex items-center justify-center shrink-0 shadow-lg shadow-[#5A0A0E]/50">
-                <Icon className="w-5 h-5 text-white" />
+              <div className="sagb-celebration-icon w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0">
+                <Icon className="w-5 h-5" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center flex-wrap gap-2">
-                  <span className="text-sm sm:text-base font-extrabold text-white break-words">
+                  <span className="sagb-celebration-title text-sm sm:text-base font-extrabold break-words">
                     {active.title}
                   </span>
                   {active.badge && (
-                    <span className="px-2 py-0.5 rounded-full bg-white text-[#0A0A0A] font-mono text-xs font-extrabold tabular-nums shrink-0">
+                    <span className="sagb-celebration-badge px-2 py-0.5 rounded-full font-mono text-xs font-extrabold tabular-nums shrink-0">
                       {active.badge}
                     </span>
                   )}
                 </div>
                 {active.subtitle && (
-                  <p className="text-xs text-zinc-200 mt-0.5 break-words">{active.subtitle}</p>
+                  <p className="sagb-celebration-subtitle text-xs mt-0.5 break-words">{active.subtitle}</p>
                 )}
               </div>
             </motion.div>

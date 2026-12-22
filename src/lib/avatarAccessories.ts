@@ -113,6 +113,84 @@ export function useAvatarAccessory(uid?: string | null): AvatarAccessoryId {
   return accessory;
 }
 
+export const LOCAL_AVATAR_EVENT = 'sagb-local-avatar-change';
+const SAFE_LOCAL_AVATAR_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+export function getLocalAvatarStorageKey(uid: string): string {
+  return `sagb_local_avatar_v1:${uid}`;
+}
+
+export function isSafeLocalAvatarDataUrl(val: unknown): val is string {
+  return (
+    typeof val === 'string' &&
+    val.length > 32 &&
+    val.length <= 450_000 &&
+    SAFE_LOCAL_AVATAR_RE.test(val)
+  );
+}
+
+export function loadLocalAvatar(uid?: string | null): string {
+  if (typeof window === 'undefined' || !uid) return '';
+  try {
+    const raw = window.localStorage.getItem(getLocalAvatarStorageKey(uid));
+    return isSafeLocalAvatarDataUrl(raw) ? raw : '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveLocalAvatar(uid: string, dataUrl: string): boolean {
+  if (typeof window === 'undefined' || !uid || !isSafeLocalAvatarDataUrl(dataUrl)) return false;
+  try {
+    window.localStorage.setItem(getLocalAvatarStorageKey(uid), dataUrl);
+    window.dispatchEvent(new CustomEvent(LOCAL_AVATAR_EVENT, { detail: { uid, dataUrl } }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearLocalAvatar(uid: string): void {
+  if (typeof window === 'undefined' || !uid) return;
+  try {
+    window.localStorage.removeItem(getLocalAvatarStorageKey(uid));
+    window.dispatchEvent(new CustomEvent(LOCAL_AVATAR_EVENT, { detail: { uid, dataUrl: '' } }));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function useLocalAvatar(uid?: string | null): string {
+  const [dataUrl, setDataUrl] = useState<string>(() => loadLocalAvatar(uid));
+
+  useEffect(() => {
+    setDataUrl(loadLocalAvatar(uid));
+    if (!uid || typeof window === 'undefined') return;
+
+    const handleCustom = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ uid?: string; dataUrl?: string }>).detail;
+      if (detail?.uid === uid) {
+        setDataUrl(isSafeLocalAvatarDataUrl(detail.dataUrl) ? detail.dataUrl : '');
+      }
+    };
+
+    const handleStorage = (ev: StorageEvent) => {
+      if (ev.key === getLocalAvatarStorageKey(uid)) {
+        setDataUrl(isSafeLocalAvatarDataUrl(ev.newValue) ? ev.newValue : '');
+      }
+    };
+
+    window.addEventListener(LOCAL_AVATAR_EVENT, handleCustom);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener(LOCAL_AVATAR_EVENT, handleCustom);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, [uid]);
+
+  return dataUrl;
+}
+
 const ALLOWED_CLIENT_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -120,6 +198,18 @@ const ALLOWED_CLIENT_TYPES = new Set([
   'image/webp',
   'image/gif',
 ]);
+
+function inferImageType(file: File): string {
+  const mime = (file.type || '').toLowerCase();
+  if (mime) return mime;
+  const ext = file.name.split('.').pop()?.toLowerCase() || '';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'heic' || ext === 'heif') return 'image/heic';
+  return '';
+}
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -144,7 +234,11 @@ function loadImage(dataUrl: string): Promise<HTMLImageElement> {
  * so uploads stay crisp and fast on mobile. Keeps animated GIFs intact.
  */
 export async function prepareAvatarUploadDataUrl(file: File): Promise<string> {
-  if (!ALLOWED_CLIENT_TYPES.has(file.type.toLowerCase())) {
+  const inferredType = inferImageType(file);
+  if (inferredType === 'image/heic' || inferredType === 'image/heif') {
+    throw new Error('صيغة HEIC غير مدعومة مباشرة؛ اختر صورة PNG أو JPG أو WebP.');
+  }
+  if (!ALLOWED_CLIENT_TYPES.has(inferredType)) {
     throw new Error('الصيغ المدعومة للصورة الشخصية: PNG أو JPG أو WebP أو GIF.');
   }
   if (file.size > AVATAR_MAX_BYTES) {
@@ -152,7 +246,7 @@ export async function prepareAvatarUploadDataUrl(file: File): Promise<string> {
   }
 
   const rawDataUrl = await readFileAsDataUrl(file);
-  if (file.type.toLowerCase() === 'image/gif') {
+  if (inferredType === 'image/gif') {
     return rawDataUrl;
   }
 
@@ -174,9 +268,43 @@ export async function prepareAvatarUploadDataUrl(file: File): Promise<string> {
     if (!ctx) return rawDataUrl;
     ctx.drawImage(img, 0, 0, width, height);
 
-    const outType = file.type.toLowerCase() === 'image/png' ? 'image/png' : 'image/jpeg';
+    const outType = inferredType === 'image/png' ? 'image/png' : 'image/jpeg';
     return canvas.toDataURL(outType, 0.88);
   } catch {
     return rawDataUrl;
   }
 }
+
+/**
+ * Compresses an avatar data URL to fit reliably inside localStorage when server upload
+ * is unavailable (e.g., static Vercel deployment without Express disk storage).
+ */
+export async function compactAvatarDataUrlForLocal(dataUrl: string): Promise<string> {
+  if (isSafeLocalAvatarDataUrl(dataUrl) && dataUrl.length <= 220_000) {
+    return dataUrl;
+  }
+  try {
+    const img = await loadImage(dataUrl);
+    const maxDim = 256;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const width = Math.max(1, Math.round((img.naturalWidth || maxDim) * scale));
+    const height = Math.max(1, Math.round((img.naturalHeight || maxDim) * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return dataUrl;
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const qualities = [0.84, 0.72, 0.58];
+    for (const q of qualities) {
+      const candidate = canvas.toDataURL('image/jpeg', q);
+      if (isSafeLocalAvatarDataUrl(candidate)) return candidate;
+    }
+    return canvas.toDataURL('image/jpeg', 0.45);
+  } catch {
+    return dataUrl;
+  }
+}
+

@@ -4,9 +4,13 @@ import { Camera, Link2, Save, Trash2, Upload, X } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import {
   AVATAR_ACCESSORIES,
+  clearLocalAvatar,
+  compactAvatarDataUrlForLocal,
   loadAvatarAccessory,
+  loadLocalAvatar,
   prepareAvatarUploadDataUrl,
   saveAvatarAccessory,
+  saveLocalAvatar,
   type AvatarAccessoryId,
 } from '../lib/avatarAccessories';
 import { pickText, useLang } from '../lib/i18n';
@@ -34,7 +38,9 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
 
   useEffect(() => {
     if (!open || !currentUser) return;
-    setPhotoDraft(currentUser.photoURL || '');
+    const savedLocal = loadLocalAvatar(currentUser.uid);
+    const initialPhoto = savedLocal || currentUser.photoURL || '';
+    setPhotoDraft(initialPhoto);
     setUrlInput(currentUser.photoURL || '');
     setShowUrlField(false);
     setPendingDataUrl(null);
@@ -100,19 +106,41 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
     setSaving(true);
     try {
       let nextUrl = photoDraft.trim();
+      let savedLocally = false;
 
       if (pendingDataUrl) {
         const uploaded = await uploadMyAvatar(pendingDataUrl);
-        if (!uploaded.ok || !uploaded.url) {
+        if (uploaded.localFallback) {
+          const compact = await compactAvatarDataUrlForLocal(pendingDataUrl);
+          if (!saveLocalAvatar(currentUser.uid, compact)) {
+            setError(
+              pickText(
+                lang,
+                'مساحة التخزين على الجهاز غير كافية لحفظ الصورة. جرّب صورة أصغر أو رابطاً مباشراً.',
+                'Not enough device storage to save this image. Try a smaller photo or an image URL.'
+              )
+            );
+            setSaving(false);
+            return;
+          }
+          savedLocally = true;
+        } else if (!uploaded.ok || !uploaded.url) {
           setError(
             uploaded.error ||
               pickText(lang, 'تعذّر رفع الصورة الشخصية حالياً.', 'Failed to upload profile photo.')
           );
           setSaving(false);
           return;
+        } else {
+          nextUrl = uploaded.url;
+          clearLocalAvatar(currentUser.uid);
         }
-        nextUrl = uploaded.url;
-      } else if (nextUrl && !isSafePhotoUrl(nextUrl)) {
+      } else if (!nextUrl) {
+        clearLocalAvatar(currentUser.uid);
+      } else if (nextUrl.startsWith('data:image/')) {
+        // Already saved locally and unchanged
+        savedLocally = true;
+      } else if (!isSafePhotoUrl(nextUrl)) {
         setError(
           pickText(
             lang,
@@ -124,23 +152,32 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
         return;
       }
 
-      const photoChanged = nextUrl !== (currentUser.photoURL || '');
-      if (photoChanged) {
-        const res = await updateMyAvatarUrl(nextUrl);
-        if (!res.ok) {
-          setError(res.error || pickText(lang, 'تعذّر حفظ الصورة.', 'Failed to save photo.'));
-          setSaving(false);
-          return;
+      if (!savedLocally) {
+        const photoChanged = nextUrl !== (currentUser.photoURL || '');
+        if (photoChanged) {
+          const res = await updateMyAvatarUrl(nextUrl);
+          if (!res.ok) {
+            setError(res.error || pickText(lang, 'تعذّر حفظ الصورة.', 'Failed to save photo.'));
+            setSaving(false);
+            return;
+          }
         }
+        clearLocalAvatar(currentUser.uid);
       }
 
       saveAvatarAccessory(currentUser.uid, accessory);
       showToast(
-        pickText(
-          lang,
-          'تم تحديث الصورة والإكسسوار الشخصي بنجاح.',
-          'Profile photo and accessory updated.'
-        )
+        savedLocally && pendingDataUrl
+          ? pickText(
+              lang,
+              'تم حفظ الصورة والإكسسوار الشخصي على هذا الجهاز.',
+              'Profile photo and accessory saved on this device.'
+            )
+          : pickText(
+              lang,
+              'تم تحديث الصورة والإكسسوار الشخصي بنجاح.',
+              'Profile photo and accessory updated.'
+            )
       );
       onClose();
     } finally {

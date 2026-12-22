@@ -2122,3 +2122,48 @@ html.light .sagb-seg-btn-inactive:hover {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 1px 1px rgba(0, 0, 0, 0.12);
 }
 
+/* =====================================================================
+ * Celebration Welcome / Achievement Banner (High-Contrast in BOTH Modes)
+ * Protected from global html.light .text-white overrides.
+ * ===================================================================== */
+.sagb-celebration-card {
+  background-color: #0a0a0a !important;
+  color: #ffffff !important;
+  border: 2px solid #6e0c12 !important;
+  box-shadow: 0 18px 50px -10px rgba(90, 10, 14, 0.55) !important;
+}
+.sagb-celebration-icon {
+  background-color: #5a0a0e !important;
+  color: #ffffff !important;
+  box-shadow: 0 10px 24px -6px rgba(90, 10, 14, 0.55) !important;
+}
+.sagb-celebration-icon svg {
+  color: #ffffff !important;
+}
+.sagb-celebration-title {
+  color: #ffffff !important;
+}
+.sagb-celebration-subtitle {
+  color: #e4e4e7 !important;
+}
+.sagb-celebration-badge {
+  background-color: #ffffff !important;
+  color: #0a0a0a !important;
+}
+
+html.light .sagb-celebration-card {
+  background-color: #ffffff !important;
+  color: #0a0a0a !important;
+  border: 2px solid #630404 !important;
+  box-shadow: 0 20px 50px -12px rgba(99, 4, 4, 0.26), 0 4px 16px -4px rgba(0, 0, 0, 0.12) !important;
+}
+html.light .sagb-celebration-title {
+  color: #0a0a0a !important;
+}
+html.light .sagb-celebration-subtitle {
+  color: #3f3f46 !important;
+}
+html.light .sagb-celebration-badge {
+  background-color: #5a0a0e !important;
+  color: #ffffff !important;
+}

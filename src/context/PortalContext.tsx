@@ -76,6 +76,7 @@ import {
   loadLocalBrandingLogo,
   saveLocalBrandingLogo,
 } from '../lib/localLogoStore';
+import { clearLocalAvatar } from '../lib/avatarAccessories';
 import { ideaRatingSchema, sanitizePlainText, suggestIdeaSchema } from '../lib/validation';
 import type {
   AgencyAnnouncement,
@@ -203,7 +204,7 @@ interface PortalContextValue {
   updateMyProfile: (input: UpdateMyProfileInput) => Promise<{ ok: boolean; error?: string }>;
   uploadMyAvatar: (
     dataBase64: string
-  ) => Promise<{ ok: boolean; url?: string; error?: string }>;
+  ) => Promise<{ ok: boolean; url?: string; localFallback?: boolean; error?: string }>;
   updateMyAvatarUrl: (photoURL: string) => Promise<{ ok: boolean; error?: string }>;
   loadMemberPrivateInfo: (uid: string) => Promise<MemberPrivateInfo | null>;
   adminUpdateMemberProfile: (input: AdminUpdateMemberInput) => Promise<{ ok: boolean; error?: string }>;
@@ -1922,7 +1923,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const uploadMyAvatar = useCallback(
-    async (dataBase64: string): Promise<{ ok: boolean; url?: string; error?: string }> => {
+    async (
+      dataBase64: string
+    ): Promise<{ ok: boolean; url?: string; localFallback?: boolean; error?: string }> => {
       if (!fbUser) {
         return { ok: false, error: 'يجب تسجيل الدخول أولاً لرفع الصورة الشخصية.' };
       }
@@ -1937,18 +1940,30 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           body: JSON.stringify({ dataBase64 }),
         });
         const contentType = res.headers.get('content-type') || '';
-        const payload = contentType.includes('application/json')
+        const isJson = contentType.includes('application/json');
+        const payload = isJson
           ? ((await res.json()) as { url?: string; error?: string })
           : {};
-        if (!res.ok || !payload.url) {
-          return {
-            ok: false,
-            error: payload.error || 'تعذّر رفع الصورة الشخصية على الخادم.',
-          };
+
+        if (res.ok && payload.url) {
+          clearLocalAvatar(fbUser.uid);
+          return { ok: true, url: payload.url };
         }
-        return { ok: true, url: payload.url };
+
+        // Static deployments (e.g., Vercel SPA without Express server.ts) return 404/405/HTML.
+        // Fall back seamlessly to local device storage instead of failing the user's save.
+        const serverUnavailable =
+          !isJson || res.status === 404 || res.status === 405 || res.status === 501 || res.status === 502 || res.status === 503;
+        if (serverUnavailable) {
+          return { ok: true, localFallback: true };
+        }
+
+        return {
+          ok: false,
+          error: payload.error || 'تعذّر رفع الصورة الشخصية على الخادم.',
+        };
       } catch {
-        return { ok: false, error: 'تعذّر الاتصال بخادم رفع الصور حالياً.' };
+        return { ok: true, localFallback: true };
       }
     },
     [fbUser]
@@ -1973,6 +1988,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt: serverTimestamp(),
         });
         trackWrite(1);
+        clearLocalAvatar(fbUser.uid);
         const nowIso = new Date().toISOString();
         setCurrentUser((prev) =>
           prev ? { ...prev, photoURL: cleanPhoto || undefined, updatedAt: nowIso } : prev

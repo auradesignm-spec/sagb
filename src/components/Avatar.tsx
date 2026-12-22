@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useAvatarAccessory, type AvatarAccessoryId } from '../lib/avatarAccessories';
+import { useAvatarAccessory, useLocalAvatar, type AvatarAccessoryId } from '../lib/avatarAccessories';
 
 interface AvatarProps {
   name: string;
@@ -141,13 +141,15 @@ export const Avatar: React.FC<AvatarProps> = ({
 }) => {
   const [failed, setFailed] = useState(false);
   const storedAccessory = useAvatarAccessory(accessory === undefined ? uid : null);
+  const localAvatar = useLocalAvatar(uid);
   const resolvedAccessory: AvatarAccessoryId = accessory ?? storedAccessory;
+  const resolvedSrc = localAvatar || src;
 
   useEffect(() => {
     setFailed(false);
-  }, [src]);
+  }, [resolvedSrc]);
 
-  const showImage = Boolean(src) && !failed;
+  const showImage = Boolean(resolvedSrc) && !failed;
   const scale = ACCESSORY_SCALE[size];
 
   return (
@@ -157,7 +159,7 @@ export const Avatar: React.FC<AvatarProps> = ({
       >
         {showImage ? (
           <img
-            src={src}
+            src={resolvedSrc}
             alt={name}
             referrerPolicy="no-referrer"
             onError={() => setFailed(true)}
