@@ -412,7 +412,7 @@ export const EventsView: React.FC = () => {
                       onClick={() => void handleRsvp(ev, 'declined')}
                       className={`h-8 px-3 rounded-lg text-xs font-bold border inline-flex items-center gap-1 ${
                         myStatus === 'declined'
-                          ? 'bg-zinc-700 border-zinc-500 text-white'
+                          ? 'bg-[#5A0A0E]/15 border-[#6E0C12]/60 text-[var(--text)]'
                           : 'border-white/[0.12] text-zinc-300 hover:border-zinc-500'
                       }`}
                     >

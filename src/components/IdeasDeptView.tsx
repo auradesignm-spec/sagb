@@ -465,7 +465,13 @@ export const IdeasDeptView: React.FC = () => {
               <Star className="w-4 h-4" />
               <span>{pickText(lang, 'أبرز الأفكار', 'Featured')}</span>
               {featuredCountBadge > 0 && (
-                <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-black/30 tabular-nums">
+                <span
+                  className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded tabular-nums ${
+                    activeTab === 'featured'
+                      ? 'bg-black/30 text-white'
+                      : 'bg-[var(--hover-bg)] text-[var(--text)]'
+                  }`}
+                >
                   {featuredCountBadge}
                 </span>
               )}
