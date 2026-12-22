@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   BookmarkPlus,
@@ -152,6 +152,56 @@ function clearIdeaDraft(): void {
   }
 }
 
+type TextFieldKey =
+  | 'submitterName'
+  | 'title'
+  | 'description'
+  | 'goalAndAudience'
+  | 'executionSummary'
+  | 'estimatedDuration'
+  | 'uniqueValue'
+  | 'attachmentsOrNotes';
+
+const DRAFT_PERSIST_DEBOUNCE_MS = 350;
+
+interface FieldErrorProps {
+  message?: string;
+}
+
+const FieldError: React.FC<FieldErrorProps> = ({ message }) => {
+  if (!message) return null;
+  return (
+    <p role="alert" className="mt-1 text-xs font-bold text-[#8A0B0B] dark:text-red-400">
+      {message}
+    </p>
+  );
+};
+
+function writeLocalIdeaDraft(form: StoredQuickDraft): void {
+  if (typeof window === 'undefined') return;
+  const hasContent = hasDraftContent({
+    title: form.title,
+    category: form.category,
+    description: form.description,
+    goal: form.goalAndAudience,
+    domain: form.domain,
+    executionSummary: form.executionSummary,
+    requirements: form.requirements,
+    estimatedDuration: form.estimatedDuration,
+    uniqueValue: form.uniqueValue,
+    attachmentsOrNotes: form.attachmentsOrNotes,
+  });
+  try {
+    if (!hasContent) {
+      window.localStorage.removeItem(IDEA_DRAFT_KEY);
+    } else {
+      window.localStorage.setItem(IDEA_DRAFT_KEY, JSON.stringify(form));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
   open,
   defaultSubmitterName = '',
@@ -167,15 +217,88 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
   const [submitFailed, setSubmitFailed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
+
   const submittingRef = useRef(false);
-  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const dirtyRef = useRef(false);
+  const wasOpenRef = useRef(false);
+  const loadedDraftIdRef = useRef<string | null>(null);
+  const latestFormRef = useRef<StoredQuickDraft>(form);
+  const latestActiveDraftIdRef = useRef<string | undefined>(activeDraftId);
+  const latestOnSaveDraftRef = useRef(onSaveDraft);
+  const latestOnCloseRef = useRef(onClose);
+  const categoryTouchedRef = useRef(categoryTouched);
+  const draftTimerRef = useRef<number | null>(null);
+
+  // Stable DOM references for viewport clamping and every input field
+  const dialogOverlayRef = useRef<HTMLDivElement | null>(null);
+  const formScrollRef = useRef<HTMLFormElement | null>(null);
+  const submitterNameInputRef = useRef<HTMLInputElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const descriptionInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const goalAndAudienceInputRef = useRef<HTMLInputElement | null>(null);
+  const executionSummaryInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const estimatedDurationInputRef = useRef<HTMLInputElement | null>(null);
+  const uniqueValueInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const attachmentsOrNotesInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Focus & Arabic IME composition tracking to prevent unintended focus drops
+  const activeFieldRef = useRef<TextFieldKey | null>(null);
+  const composingRef = useRef(false);
+  const intentionalBlurRef = useRef(false);
+  const lastFormUpdateAtRef = useRef(0);
+  const blurIntentTimerRef = useRef<number | null>(null);
+  const restoreFocusRafRef = useRef<number | null>(null);
+
+  latestFormRef.current = form;
+  latestActiveDraftIdRef.current = activeDraftId;
+  latestOnSaveDraftRef.current = onSaveDraft;
+  latestOnCloseRef.current = onClose;
+  categoryTouchedRef.current = categoryTouched;
 
   const submittedDate = useMemo(() => getTodayIsoDate(), [open]);
 
-  // Load selected draft from the visible Drafts tab when opening
+  const getFieldElement = useCallback(
+    (key: TextFieldKey): HTMLInputElement | HTMLTextAreaElement | null => {
+      switch (key) {
+        case 'submitterName':
+          return submitterNameInputRef.current;
+        case 'title':
+          return titleInputRef.current;
+        case 'description':
+          return descriptionInputRef.current;
+        case 'goalAndAudience':
+          return goalAndAudienceInputRef.current;
+        case 'executionSummary':
+          return executionSummaryInputRef.current;
+        case 'estimatedDuration':
+          return estimatedDurationInputRef.current;
+        case 'uniqueValue':
+          return uniqueValueInputRef.current;
+        case 'attachmentsOrNotes':
+          return attachmentsOrNotesInputRef.current;
+      }
+    },
+    []
+  );
+
+  // Initialize state ONLY when transitioning closed -> open or switching to a different draft ID
   useEffect(() => {
-    if (!open) return;
+    const openingNow = open && !wasOpenRef.current;
+    const incomingDraftId = initialDraft?.id ?? null;
+    const switchingDraft = open && incomingDraftId !== loadedDraftIdRef.current;
+    wasOpenRef.current = open;
+
+    if (!open) {
+      loadedDraftIdRef.current = null;
+      activeFieldRef.current = null;
+      composingRef.current = false;
+      intentionalBlurRef.current = false;
+      return;
+    }
+
+    if (!openingNow && !switchingDraft) return;
+    loadedDraftIdRef.current = incomingDraftId;
+
     if (initialDraft) {
       setActiveDraftId(initialDraft.id);
       setCategoryTouched(Boolean(initialDraft.category));
@@ -197,6 +320,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
       setSubmitFailed(false);
       return;
     }
+
     setActiveDraftId(undefined);
     setCategoryTouched(false);
     setForm((prev) =>
@@ -205,126 +329,340 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
     dirtyRef.current = false;
   }, [open, initialDraft, defaultSubmitterName]);
 
-  // Persist backup draft locally so users never lose long entries
-  useEffect(() => {
-    if (typeof window === 'undefined' || activeDraftId) return;
-    const hasContent = hasDraftContent({
-      title: form.title,
-      category: form.category,
-      description: form.description,
-      goal: form.goalAndAudience,
-      domain: form.domain,
-      executionSummary: form.executionSummary,
-      requirements: form.requirements,
-      estimatedDuration: form.estimatedDuration,
-      uniqueValue: form.uniqueValue,
-      attachmentsOrNotes: form.attachmentsOrNotes,
-    });
-    try {
-      if (!hasContent) {
-        window.localStorage.removeItem(IDEA_DRAFT_KEY);
-      } else {
-        window.localStorage.setItem(IDEA_DRAFT_KEY, JSON.stringify(form));
-      }
-    } catch {
-      // Ignore storage quota errors
+  // Debounced localStorage draft backup so rapid Arabic typing never blocks the main thread
+  const scheduleDraftPersist = useCallback((nextForm: StoredQuickDraft, draftId?: string) => {
+    if (typeof window === 'undefined' || draftId) return;
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
     }
-  }, [form, activeDraftId]);
+    draftTimerRef.current = window.setTimeout(() => {
+      draftTimerRef.current = null;
+      writeLocalIdeaDraft(nextForm);
+    }, DRAFT_PERSIST_DEBOUNCE_MS);
+  }, []);
 
-  const toDraftInput = (draftIdOverride?: string): IdeaDraftSaveInput => ({
-    id: draftIdOverride ?? activeDraftId,
-    title: form.title,
-    category: form.category,
-    description: form.description,
-    goal: form.goalAndAudience,
-    submitterName: form.submitterName,
-    domain: form.domain,
-    executionSummary: form.executionSummary,
-    requirements: form.requirements,
-    estimatedDuration: form.estimatedDuration,
-    uniqueValue: form.uniqueValue,
-    attachmentsOrNotes: form.attachmentsOrNotes,
-  });
+  const flushDraftPersist = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    if (!latestActiveDraftIdRef.current) {
+      writeLocalIdeaDraft(latestFormRef.current);
+    }
+  }, []);
 
-  const hasDraft = hasDraftContent({
-    title: form.title,
-    category: form.category,
-    description: form.description,
-    goal: form.goalAndAudience,
-    domain: form.domain,
-    executionSummary: form.executionSummary,
-    requirements: form.requirements,
-    estimatedDuration: form.estimatedDuration,
-    uniqueValue: form.uniqueValue,
-    attachmentsOrNotes: form.attachmentsOrNotes,
-  });
+  useEffect(() => {
+    return () => {
+      if (draftTimerRef.current !== null) {
+        window.clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = null;
+        if (!latestActiveDraftIdRef.current) {
+          writeLocalIdeaDraft(latestFormRef.current);
+        }
+      }
+      if (blurIntentTimerRef.current !== null) {
+        window.clearTimeout(blurIntentTimerRef.current);
+        blurIntentTimerRef.current = null;
+      }
+      if (restoreFocusRafRef.current !== null) {
+        window.cancelAnimationFrame(restoreFocusRafRef.current);
+        restoreFocusRafRef.current = null;
+      }
+    };
+  }, []);
 
-  const closeKeepingDraft = async () => {
+  const hasDraft = useMemo(
+    () =>
+      hasDraftContent({
+        title: form.title,
+        category: form.category,
+        description: form.description,
+        goal: form.goalAndAudience,
+        domain: form.domain,
+        executionSummary: form.executionSummary,
+        requirements: form.requirements,
+        estimatedDuration: form.estimatedDuration,
+        uniqueValue: form.uniqueValue,
+        attachmentsOrNotes: form.attachmentsOrNotes,
+      }),
+    [form]
+  );
+
+  const buildDraftInput = useCallback((draftIdOverride?: string): IdeaDraftSaveInput => {
+    const current = latestFormRef.current;
+    return {
+      id: draftIdOverride ?? latestActiveDraftIdRef.current,
+      title: current.title,
+      category: current.category,
+      description: current.description,
+      goal: current.goalAndAudience,
+      submitterName: current.submitterName,
+      domain: current.domain,
+      executionSummary: current.executionSummary,
+      requirements: current.requirements,
+      estimatedDuration: current.estimatedDuration,
+      uniqueValue: current.uniqueValue,
+      attachmentsOrNotes: current.attachmentsOrNotes,
+    };
+  }, []);
+
+  const closeKeepingDraft = useCallback(async () => {
     if (submittingRef.current) return;
-    if (onSaveDraft && hasDraft && dirtyRef.current) {
+    flushDraftPersist();
+    const current = latestFormRef.current;
+    const currentHasDraft = hasDraftContent({
+      title: current.title,
+      category: current.category,
+      description: current.description,
+      goal: current.goalAndAudience,
+      domain: current.domain,
+      executionSummary: current.executionSummary,
+      requirements: current.requirements,
+      estimatedDuration: current.estimatedDuration,
+      uniqueValue: current.uniqueValue,
+      attachmentsOrNotes: current.attachmentsOrNotes,
+    });
+    const saveFn = latestOnSaveDraftRef.current;
+    if (saveFn && currentHasDraft && dirtyRef.current) {
       try {
-        await onSaveDraft(toDraftInput(), { silent: true });
+        await saveFn(buildDraftInput(), { silent: true });
       } catch {
         // Never block modal close if backup fails
       }
     }
     dirtyRef.current = false;
+    activeFieldRef.current = null;
     setFieldErrors({});
     setSubmitFailed(false);
-    onClose();
-  };
+    latestOnCloseRef.current();
+  }, [buildDraftInput, flushDraftPersist]);
 
+  // Lock page background scroll and pin modal to iOS Safari visualViewport without React re-renders
   useEffect(() => {
-    if (!open) return;
+    if (!open || typeof window === 'undefined') return;
+
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverscroll = document.documentElement.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overscrollBehavior = 'none';
+
+    const vv = window.visualViewport;
+    let rafId: number | null = null;
+    let lastHeight = -1;
+    let lastTop = -1;
+
+    const syncViewportBounds = () => {
+      rafId = null;
+      const overlay = dialogOverlayRef.current;
+      if (!overlay) return;
+      if (!vv) {
+        overlay.style.height = '';
+        overlay.style.top = '';
+        overlay.style.bottom = '';
+        return;
+      }
+      const nextHeight = Math.round(vv.height);
+      const nextTop = Math.round(vv.offsetTop);
+      if (nextHeight === lastHeight && nextTop === lastTop) return;
+      // If viewport grew significantly while blurred, user likely dismissed iOS keyboard intentionally
+      if (lastHeight > 0 && nextHeight > lastHeight + 60) {
+        intentionalBlurRef.current = true;
+        if (blurIntentTimerRef.current !== null) {
+          window.clearTimeout(blurIntentTimerRef.current);
+        }
+        blurIntentTimerRef.current = window.setTimeout(() => {
+          intentionalBlurRef.current = false;
+          blurIntentTimerRef.current = null;
+        }, 320);
+      }
+      lastHeight = nextHeight;
+      lastTop = nextTop;
+      overlay.style.height = `${nextHeight}px`;
+      overlay.style.top = `${nextTop}px`;
+      overlay.style.bottom = 'auto';
+    };
+
+    const scheduleViewportSync = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(syncViewportBounds);
+    };
+
+    syncViewportBounds();
+    vv?.addEventListener('resize', scheduleViewportSync);
+    vv?.addEventListener('scroll', scheduleViewportSync);
+
+    const markIntentionalBlur = (target: EventTarget | null) => {
+      const currentFieldKey = activeFieldRef.current;
+      const currentFieldEl = currentFieldKey ? getFieldElement(currentFieldKey) : null;
+      if (currentFieldEl && target instanceof Node && currentFieldEl.contains(target)) {
+        return;
+      }
+      intentionalBlurRef.current = true;
+      if (blurIntentTimerRef.current !== null) {
+        window.clearTimeout(blurIntentTimerRef.current);
+      }
+      blurIntentTimerRef.current = window.setTimeout(() => {
+        intentionalBlurRef.current = false;
+        blurIntentTimerRef.current = null;
+      }, 280);
+    };
+
+    const handlePointerDown = (e: Event) => markIntentionalBlur(e.target);
+
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submittingRef.current) {
+      if (e.key === 'Tab') {
+        intentionalBlurRef.current = true;
+        if (blurIntentTimerRef.current !== null) {
+          window.clearTimeout(blurIntentTimerRef.current);
+        }
+        blurIntentTimerRef.current = window.setTimeout(() => {
+          intentionalBlurRef.current = false;
+          blurIntentTimerRef.current = null;
+        }, 120);
+      } else if (e.key === 'Escape' && !submittingRef.current) {
+        intentionalBlurRef.current = true;
         void closeKeepingDraft();
       }
     };
+
+    document.addEventListener('pointerdown', handlePointerDown, { capture: true, passive: true });
     window.addEventListener('keydown', handleKey);
-    const timer = window.setTimeout(() => {
-      titleInputRef.current?.focus();
-    }, 60);
+
+    // Autofocus title ONCE on open for fine-pointer (desktop) devices only.
+    // On mobile/touch (iOS Safari), skipping forced autofocus prevents keyboard-open scroll jump.
+    const isFinePointer =
+      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches;
+    const focusTimer = isFinePointer
+      ? window.setTimeout(() => {
+          if (!activeFieldRef.current) {
+            titleInputRef.current?.focus({ preventScroll: true });
+          }
+        }, 60)
+      : null;
+
     return () => {
+      vv?.removeEventListener('resize', scheduleViewportSync);
+      vv?.removeEventListener('scroll', scheduleViewportSync);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (focusTimer !== null) window.clearTimeout(focusTimer);
+      document.removeEventListener('pointerdown', handlePointerDown, { capture: true });
       window.removeEventListener('keydown', handleKey);
-      window.clearTimeout(timer);
-    };
-  }, [open, hasDraft, form, activeDraftId]);
-
-  const setField = <K extends keyof StoredQuickDraft>(key: K, value: StoredQuickDraft[K]) => {
-    dirtyRef.current = true;
-    setForm((prev) => {
-      const next: StoredQuickDraft = { ...prev, [key]: value };
-      if (key === 'domain' && value && !categoryTouched && !prev.category) {
-        next.category = getIdeaDomainMeta(String(value)).legacyCategory;
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overscrollBehavior = prevHtmlOverscroll;
+      const overlay = dialogOverlayRef.current;
+      if (overlay) {
+        overlay.style.height = '';
+        overlay.style.top = '';
+        overlay.style.bottom = '';
       }
-      return next;
-    });
-    if (key === 'category') {
-      setCategoryTouched(true);
-    }
-    if (fieldErrors[key]) {
-      setFieldErrors((prev) => ({ ...prev, [key]: '' }));
-    }
-  };
+    };
+  }, [open, closeKeepingDraft, getFieldElement]);
 
-  const toggleRequirement = (reqId: IdeaRequirementId) => {
-    dirtyRef.current = true;
-    setForm((prev) => {
-      const exists = prev.requirements.includes(reqId);
-      const next = exists
-        ? prev.requirements.filter((r) => r !== reqId)
-        : [...prev.requirements, reqId];
-      return { ...prev, requirements: next };
-    });
-    if (fieldErrors.requirements) {
-      setFieldErrors((prev) => ({ ...prev, requirements: '' }));
+  const handleFieldFocus = useCallback((key: TextFieldKey) => {
+    activeFieldRef.current = key;
+    intentionalBlurRef.current = false;
+    if (restoreFocusRafRef.current !== null) {
+      window.cancelAnimationFrame(restoreFocusRafRef.current);
+      restoreFocusRafRef.current = null;
     }
-  };
+  }, []);
+
+  const handleFieldBlur = useCallback(
+    (key: TextFieldKey, el: HTMLInputElement | HTMLTextAreaElement) => {
+      if (composingRef.current) return;
+      const selectionStart = el.selectionStart;
+      const selectionEnd = el.selectionEnd;
+      const wasActive = activeFieldRef.current === key;
+      const blurWasIntentional = intentionalBlurRef.current;
+      const msSinceTyping = Date.now() - lastFormUpdateAtRef.current;
+
+      if (blurWasIntentional || msSinceTyping > 120) {
+        if (wasActive) activeFieldRef.current = null;
+        return;
+      }
+
+      if (!wasActive) return;
+
+      // Guard strictly against accidental blur caused by a re-render right during active typing
+      if (restoreFocusRafRef.current !== null) {
+        window.cancelAnimationFrame(restoreFocusRafRef.current);
+      }
+      restoreFocusRafRef.current = window.requestAnimationFrame(() => {
+        restoreFocusRafRef.current = null;
+        if (!wasOpenRef.current || submittingRef.current || intentionalBlurRef.current) {
+          return;
+        }
+        const active = document.activeElement;
+        if (active && active !== document.body && active !== document.documentElement) {
+          // User legitimately moved focus to another interactive element
+          return;
+        }
+        const target = getFieldElement(key);
+        if (!target || !target.isConnected) return;
+        target.focus({ preventScroll: true });
+        if (
+          selectionStart !== null &&
+          selectionEnd !== null &&
+          !composingRef.current &&
+          typeof target.setSelectionRange === 'function'
+        ) {
+          try {
+            target.setSelectionRange(selectionStart, selectionEnd);
+          } catch {
+            // Ignore selection range errors on unsupported input types
+          }
+        }
+      });
+    },
+    [getFieldElement]
+  );
+
+  const setField = useCallback(
+    <K extends keyof StoredQuickDraft>(key: K, value: StoredQuickDraft[K]) => {
+      dirtyRef.current = true;
+      lastFormUpdateAtRef.current = Date.now();
+      setForm((prev) => {
+        const next: StoredQuickDraft = { ...prev, [key]: value };
+        if (key === 'domain' && value && !categoryTouchedRef.current && !prev.category) {
+          next.category = getIdeaDomainMeta(String(value)).legacyCategory;
+        }
+        scheduleDraftPersist(next, latestActiveDraftIdRef.current);
+        return next;
+      });
+      if (key === 'category') {
+        setCategoryTouched(true);
+      }
+      setFieldErrors((prev) => (prev[key] ? { ...prev, [key]: '' } : prev));
+    },
+    [scheduleDraftPersist]
+  );
+
+  const toggleRequirement = useCallback(
+    (reqId: IdeaRequirementId) => {
+      dirtyRef.current = true;
+      setForm((prev) => {
+        const exists = prev.requirements.includes(reqId);
+        const nextReqs = exists
+          ? prev.requirements.filter((r) => r !== reqId)
+          : [...prev.requirements, reqId];
+        const next = { ...prev, requirements: nextReqs };
+        scheduleDraftPersist(next, latestActiveDraftIdRef.current);
+        return next;
+      });
+      setFieldErrors((prev) => (prev.requirements ? { ...prev, requirements: '' } : prev));
+    },
+    [scheduleDraftPersist]
+  );
 
   const handleClearDraft = () => {
     if (submittingRef.current) return;
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
     dirtyRef.current = false;
+    activeFieldRef.current = null;
     setActiveDraftId(undefined);
     setCategoryTouched(false);
     setForm(emptyDraft(defaultSubmitterName));
@@ -346,10 +684,15 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
     submittingRef.current = true;
     setSavingDraft(true);
     try {
-      const saved = await onSaveDraft(toDraftInput(), { silent: false });
+      const saved = await onSaveDraft(buildDraftInput(), { silent: false });
       if (saved) {
+        if (draftTimerRef.current !== null) {
+          window.clearTimeout(draftTimerRef.current);
+          draftTimerRef.current = null;
+        }
         setActiveDraftId(saved.id);
         dirtyRef.current = false;
+        activeFieldRef.current = null;
         clearIdeaDraft();
         onClose();
       }
@@ -408,7 +751,12 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
         submittedDate,
       });
       if (ok) {
+        if (draftTimerRef.current !== null) {
+          window.clearTimeout(draftTimerRef.current);
+          draftTimerRef.current = null;
+        }
         dirtyRef.current = false;
+        activeFieldRef.current = null;
         setActiveDraftId(undefined);
         setCategoryTouched(false);
         setForm(emptyDraft(defaultSubmitterName));
@@ -419,7 +767,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
       } else {
         setSubmitFailed(true);
         if (onSaveDraft && hasDraft) {
-          const backup = await onSaveDraft(toDraftInput(), { silent: true });
+          const backup = await onSaveDraft(buildDraftInput(), { silent: true });
           if (backup) {
             setActiveDraftId(backup.id);
             dirtyRef.current = false;
@@ -433,47 +781,44 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
   };
 
   const inputClass =
-    'w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] text-sm font-medium focus:border-[#630404] focus:outline-none transition-colors';
-
-  const errorText = (key: string) =>
-    fieldErrors[key] ? (
-      <p role="alert" className="mt-1 text-xs font-bold text-[#8A0B0B] dark:text-red-400">
-        {fieldErrors[key]}
-      </p>
-    ) : null;
+    'w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] text-base sm:text-sm font-medium focus:border-[#630404] focus:outline-none transition-colors';
 
   return (
     <AnimatePresence>
       {open && (
         <div
+          ref={dialogOverlayRef}
           dir="rtl"
           role="dialog"
           aria-modal="true"
           aria-labelledby="quick-idea-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+          className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-5 overflow-hidden overscroll-none"
         >
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            onClick={closeKeepingDraft}
-            className="fixed inset-0 bg-black/75 backdrop-blur-md"
+            transition={{ duration: 0.18 }}
+            onClick={() => {
+              intentionalBlurRef.current = true;
+              void closeKeepingDraft();
+            }}
+            className="fixed inset-0 bg-black/75 backdrop-blur-md touch-none"
           />
 
           <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 18 }}
+            initial={{ opacity: 0, scale: 0.97, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 10 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            exit={{ opacity: 0, scale: 0.97, y: 8 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="relative z-10 w-full max-w-2xl max-h-[92vh] flex flex-col rounded-2xl sagb-modal-surface shadow-2xl overflow-hidden my-auto"
+            className="relative z-10 w-full max-w-2xl max-h-full sm:max-h-[min(92dvh,880px)] flex flex-col rounded-2xl sagb-modal-surface shadow-2xl overflow-hidden"
           >
-            {/* Top Maroon Identity Bar */}
+            {/* Top Maroon Identity Bar (Pinned) */}
             <div className="h-1.5 shrink-0 bg-gradient-to-l from-[#8A0B0B] via-[#630404] to-[#3F0202]" />
 
-            {/* Sticky Header */}
-            <div className="shrink-0 px-5 sm:px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+            {/* Sticky Header (Pinned outside scroll region) */}
+            <div className="shrink-0 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 bg-[var(--surface)]">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-[#630404] text-white flex items-center justify-center shrink-0 shadow-lg shadow-[#630404]/30">
                   <Lightbulb className="w-5 h-5 text-white" />
@@ -494,18 +839,23 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                 type="button"
                 aria-label="إغلاق نموذج تقديم الفكرة"
                 disabled={submitting}
-                onClick={closeKeepingDraft}
-                className="p-2 rounded-xl text-[var(--text)] opacity-70 hover:opacity-100 hover:bg-[var(--hover-bg)] transition-colors cursor-pointer disabled:opacity-40"
+                onClick={() => {
+                  intentionalBlurRef.current = true;
+                  void closeKeepingDraft();
+                }}
+                className="p-2 rounded-xl text-[var(--text)] opacity-70 hover:opacity-100 hover:bg-[var(--hover-bg)] transition-colors cursor-pointer disabled:opacity-40 touch-manipulation"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Single-page Scrollable Form */}
+            {/* Scrollable Form Body ONLY */}
             <form
+              ref={formScrollRef}
+              id="quick-idea-form"
               onSubmit={(e) => void handleSubmit(e)}
               noValidate
-              className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-6"
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-5 space-y-6 touch-pan-y"
             >
               {/* 1. البيانات الأساسية */}
               <section className="space-y-3.5">
@@ -530,15 +880,24 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                     الاسم <span className="text-[#630404]">*</span>
                   </label>
                   <input
+                    ref={submitterNameInputRef}
                     id="qi-submitter-name"
                     type="text"
                     value={form.submitterName}
+                    onFocus={() => handleFieldFocus('submitterName')}
+                    onBlur={(e) => handleFieldBlur('submitterName', e.currentTarget)}
+                    onCompositionStart={() => {
+                      composingRef.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composingRef.current = false;
+                    }}
                     onChange={(e) => setField('submitterName', e.target.value)}
                     maxLength={80}
                     placeholder="اسم مقدم الفكرة"
                     className={inputClass}
                   />
-                  {errorText('submitterName')}
+                  <FieldError message={fieldErrors.submitterName} />
                 </div>
               </section>
 
@@ -563,13 +922,23 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                     id="qi-title"
                     type="text"
                     value={form.title}
+                    onFocus={() => handleFieldFocus('title')}
+                    onBlur={(e) => handleFieldBlur('title', e.currentTarget)}
+                    onCompositionStart={() => {
+                      composingRef.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composingRef.current = false;
+                    }}
                     onChange={(e) => setField('title', e.target.value)}
                     maxLength={140}
                     placeholder="اكتب عنواناً واضحاً ومختصراً للفكرة"
                     className={inputClass}
                   />
                   <div className="mt-1 flex items-center justify-between gap-2">
-                    <div className="min-w-0">{errorText('title')}</div>
+                    <div className="min-w-0">
+                      <FieldError message={fieldErrors.title} />
+                    </div>
                     <span className="text-[11px] text-[var(--text)] opacity-60 tabular-nums shrink-0">
                       {form.title.length}/140
                     </span>
@@ -586,7 +955,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                       return (
                         <label
                           key={domain.id}
-                          className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border-2 text-xs font-bold transition-colors cursor-pointer select-none ${
+                          className={`relative overflow-hidden flex items-center gap-2 px-3 py-2.5 rounded-xl border-2 text-xs font-bold transition-colors cursor-pointer select-none touch-manipulation ${
                             selected
                               ? 'bg-[#630404]/12 border-[#630404] text-[var(--text)]'
                               : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[#630404]/60'
@@ -598,7 +967,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                             value={domain.id}
                             checked={selected}
                             onChange={() => setField('domain', domain.id)}
-                            className="sr-only"
+                            className="appearance-none absolute inset-0 w-full h-full opacity-0 m-0 cursor-pointer"
                           />
                           <span
                             aria-hidden="true"
@@ -613,7 +982,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                       );
                     })}
                   </div>
-                  {errorText('domain')}
+                  <FieldError message={fieldErrors.domain} />
                 </fieldset>
 
                 <fieldset>
@@ -629,7 +998,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                       return (
                         <label
                           key={cat.id}
-                          className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border-2 text-xs font-bold transition-colors cursor-pointer select-none ${
+                          className={`relative overflow-hidden flex items-center gap-2 px-3 py-2.5 rounded-xl border-2 text-xs font-bold transition-colors cursor-pointer select-none touch-manipulation ${
                             selected
                               ? 'bg-[#630404]/12 border-[#630404] text-[var(--text)]'
                               : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[#630404]/60'
@@ -641,7 +1010,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                             value={cat.id}
                             checked={selected}
                             onChange={() => setField('category', cat.id)}
-                            className="sr-only"
+                            className="appearance-none absolute inset-0 w-full h-full opacity-0 m-0 cursor-pointer"
                           />
                           <span
                             aria-hidden="true"
@@ -656,7 +1025,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                       );
                     })}
                   </div>
-                  {errorText('category')}
+                  <FieldError message={fieldErrors.category} />
                 </fieldset>
 
                 <div>
@@ -667,16 +1036,27 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                     وصف الفكرة والمشكلة التي تعالجها <span className="text-[#630404]">*</span>
                   </label>
                   <textarea
+                    ref={descriptionInputRef}
                     id="qi-description"
                     rows={4}
                     value={form.description}
+                    onFocus={() => handleFieldFocus('description')}
+                    onBlur={(e) => handleFieldBlur('description', e.currentTarget)}
+                    onCompositionStart={() => {
+                      composingRef.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composingRef.current = false;
+                    }}
                     onChange={(e) => setField('description', e.target.value)}
                     maxLength={1200}
                     placeholder="اشرح الفكرة بوضوح مع توضيح المشكلة أو الحاجة التي تعالجها..."
                     className={`${inputClass} resize-y leading-relaxed`}
                   />
                   <div className="mt-1 flex items-center justify-between gap-2">
-                    <div className="min-w-0">{errorText('description')}</div>
+                    <div className="min-w-0">
+                      <FieldError message={fieldErrors.description} />
+                    </div>
                     <span className="text-[11px] text-[var(--text)] opacity-60 tabular-nums shrink-0">
                       {form.description.length}/1200
                     </span>
@@ -691,15 +1071,24 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                     الهدف والفئة المستهدفة <span className="text-[#630404]">*</span>
                   </label>
                   <input
+                    ref={goalAndAudienceInputRef}
                     id="qi-goal-audience"
                     type="text"
                     value={form.goalAndAudience}
+                    onFocus={() => handleFieldFocus('goalAndAudience')}
+                    onBlur={(e) => handleFieldBlur('goalAndAudience', e.currentTarget)}
+                    onCompositionStart={() => {
+                      composingRef.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composingRef.current = false;
+                    }}
                     onChange={(e) => setField('goalAndAudience', e.target.value)}
                     maxLength={400}
                     placeholder="سطر مختصر يوضح الهدف الرئيسي ومن يستفيد من الفكرة"
                     className={inputClass}
                   />
-                  {errorText('goalAndAudience')}
+                  <FieldError message={fieldErrors.goalAndAudience} />
                 </div>
               </section>
 
@@ -720,15 +1109,24 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                     طريقة التنفيذ بإيجاز <span className="text-[#630404]">*</span>
                   </label>
                   <textarea
+                    ref={executionSummaryInputRef}
                     id="qi-execution"
                     rows={2}
                     value={form.executionSummary}
+                    onFocus={() => handleFieldFocus('executionSummary')}
+                    onBlur={(e) => handleFieldBlur('executionSummary', e.currentTarget)}
+                    onCompositionStart={() => {
+                      composingRef.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composingRef.current = false;
+                    }}
                     onChange={(e) => setField('executionSummary', e.target.value)}
                     maxLength={500}
                     placeholder="الخطوات الأساسية المقترحة لتنفيذ الفكرة..."
                     className={`${inputClass} resize-y leading-relaxed`}
                   />
-                  {errorText('executionSummary')}
+                  <FieldError message={fieldErrors.executionSummary} />
                 </div>
 
                 <fieldset>
@@ -745,7 +1143,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                           type="button"
                           aria-pressed={checked}
                           onClick={() => toggleRequirement(req.id)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border-2 text-xs font-bold transition-colors cursor-pointer ${
+                          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border-2 text-xs font-bold transition-colors cursor-pointer touch-manipulation ${
                             checked
                               ? 'bg-[#630404] border-[#630404] text-white'
                               : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[#630404]/60'
@@ -757,7 +1155,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                       );
                     })}
                   </div>
-                  {errorText('requirements')}
+                  <FieldError message={fieldErrors.requirements} />
                 </fieldset>
 
                 <div>
@@ -768,15 +1166,24 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                     المدة المتوقعة <span className="text-[#630404]">*</span>
                   </label>
                   <input
+                    ref={estimatedDurationInputRef}
                     id="qi-duration"
                     type="text"
                     value={form.estimatedDuration}
+                    onFocus={() => handleFieldFocus('estimatedDuration')}
+                    onBlur={(e) => handleFieldBlur('estimatedDuration', e.currentTarget)}
+                    onCompositionStart={() => {
+                      composingRef.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composingRef.current = false;
+                    }}
                     onChange={(e) => setField('estimatedDuration', e.target.value)}
                     maxLength={100}
                     placeholder="مثال: أسبوعان / شهر / ربع سنة"
                     className={inputClass}
                   />
-                  {errorText('estimatedDuration')}
+                  <FieldError message={fieldErrors.estimatedDuration} />
                 </div>
               </section>
 
@@ -796,15 +1203,24 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                     ما الذي يميز هذه الفكرة عن غيرها؟ <span className="text-[#630404]">*</span>
                   </label>
                   <textarea
+                    ref={uniqueValueInputRef}
                     id="qi-unique-value"
                     rows={2}
                     value={form.uniqueValue}
+                    onFocus={() => handleFieldFocus('uniqueValue')}
+                    onBlur={(e) => handleFieldBlur('uniqueValue', e.currentTarget)}
+                    onCompositionStart={() => {
+                      composingRef.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composingRef.current = false;
+                    }}
                     onChange={(e) => setField('uniqueValue', e.target.value)}
                     maxLength={300}
                     placeholder="أبرز عنصر التميز أو الأثر المباشر الذي تقدمه الفكرة..."
                     className={`${inputClass} resize-y leading-relaxed`}
                   />
-                  {errorText('uniqueValue')}
+                  <FieldError message={fieldErrors.uniqueValue} />
                 </div>
               </section>
 
@@ -825,19 +1241,28 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                     <span className="font-medium opacity-60">(اختياري)</span>
                   </label>
                   <input
+                    ref={attachmentsOrNotesInputRef}
                     id="qi-attachments"
                     type="text"
                     value={form.attachmentsOrNotes}
+                    onFocus={() => handleFieldFocus('attachmentsOrNotes')}
+                    onBlur={(e) => handleFieldBlur('attachmentsOrNotes', e.currentTarget)}
+                    onCompositionStart={() => {
+                      composingRef.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composingRef.current = false;
+                    }}
                     onChange={(e) => setField('attachmentsOrNotes', e.target.value)}
                     maxLength={300}
                     placeholder="رابط عرض / ملف مرجعي أو أي ملاحظة مختصرة"
                     className={inputClass}
                   />
-                  {errorText('attachmentsOrNotes')}
+                  <FieldError message={fieldErrors.attachmentsOrNotes} />
                 </div>
               </section>
 
-              {/* Footer Notice */}
+              {/* Notice */}
               <div className="flex items-start gap-2.5 p-3 rounded-xl border border-[var(--border)] bg-[var(--hover-bg)] text-xs font-semibold text-[var(--text)]">
                 <Info className="w-4 h-4 text-[#630404] dark:text-red-300 shrink-0 mt-0.5" />
                 <p className="leading-relaxed opacity-85">
@@ -856,55 +1281,65 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                 </div>
               )}
 
-              {errorText('form')}
+              <FieldError message={fieldErrors.form} />
+            </form>
 
-              {/* Sticky-feel Actions */}
-              <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  {hasDraft && (
-                    <button
-                      type="button"
-                      disabled={submitting || savingDraft}
-                      onClick={handleClearDraft}
-                      className="text-xs font-bold text-[var(--text)] opacity-65 hover:opacity-100 hover:underline cursor-pointer disabled:opacity-30"
-                    >
-                      مسح الحقول
-                    </button>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
+            {/* Pinned Footer Actions (Outside scroll region) */}
+            <div className="shrink-0 px-4 sm:px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-[var(--border-subtle)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-2.5">
+              <div>
+                {hasDraft && (
                   <button
                     type="button"
                     disabled={submitting || savingDraft}
-                    onClick={() => void closeKeepingDraft()}
-                    className="sagb-btn-white px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-40"
+                    onClick={handleClearDraft}
+                    className="text-xs font-bold text-[var(--text)] opacity-65 hover:opacity-100 hover:underline cursor-pointer disabled:opacity-30 touch-manipulation"
                   >
-                    إغلاق
+                    مسح الحقول
                   </button>
-                  {onSaveDraft && (
-                    <button
-                      type="button"
-                      disabled={submitting || savingDraft}
-                      onClick={() => void handleSaveDraftClick()}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#630404]/45 bg-[#630404]/10 text-[#8A0B0B] dark:text-red-300 hover:bg-[#630404]/20 text-sm font-extrabold transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      <BookmarkPlus className="w-4 h-4" />
-                      <span>{savingDraft ? 'جارٍ الحفظ...' : 'حفظ كمسودة'}</span>
-                    </button>
-                  )}
-                  <motion.button
-                    type="submit"
-                    disabled={submitting || savingDraft}
-                    whileHover={{ y: -1, scale: 1.02 }}
-                    whileTap={{ scale: 0.97 }}
-                    className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-send inline-flex items-center gap-2 px-6 py-2.5 rounded-xl disabled:opacity-60 disabled:cursor-not-allowed text-sm font-extrabold cursor-pointer min-w-[132px] justify-center"
-                  >
-                    <Send className="w-4 h-4" />
-                    <span>{submitting ? 'جارٍ الإرسال...' : 'إرسال الفكرة'}</span>
-                  </motion.button>
-                </div>
+                )}
               </div>
-            </form>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={submitting || savingDraft}
+                  onClick={() => {
+                    intentionalBlurRef.current = true;
+                    void closeKeepingDraft();
+                  }}
+                  className="sagb-btn-white px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-40 touch-manipulation"
+                >
+                  إغلاق
+                </button>
+                {onSaveDraft && (
+                  <button
+                    type="button"
+                    disabled={submitting || savingDraft}
+                    onClick={() => {
+                      intentionalBlurRef.current = true;
+                      void handleSaveDraftClick();
+                    }}
+                    className="inline-flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl border border-[#630404]/45 bg-[#630404]/10 text-[#8A0B0B] dark:text-red-300 hover:bg-[#630404]/20 text-xs sm:text-sm font-extrabold transition-colors cursor-pointer disabled:opacity-50 touch-manipulation"
+                  >
+                    <BookmarkPlus className="w-4 h-4" />
+                    <span>{savingDraft ? 'جارٍ الحفظ...' : 'حفظ كمسودة'}</span>
+                  </button>
+                )}
+                <motion.button
+                  type="submit"
+                  form="quick-idea-form"
+                  disabled={submitting || savingDraft}
+                  whileHover={{ y: -1, scale: 1.02 }}
+                  whileTap={{ scale: 0.97 }}
+                  onClick={() => {
+                    intentionalBlurRef.current = true;
+                  }}
+                  className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-send inline-flex items-center gap-1.5 sm:gap-2 px-5 sm:px-6 py-2.5 rounded-xl disabled:opacity-60 disabled:cursor-not-allowed text-xs sm:text-sm font-extrabold cursor-pointer min-w-[120px] sm:min-w-[132px] justify-center touch-manipulation"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>{submitting ? 'جارٍ الإرسال...' : 'إرسال الفكرة'}</span>
+                </motion.button>
+              </div>
+            </div>
           </motion.div>
         </div>
       )}

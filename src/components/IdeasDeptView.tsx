@@ -248,6 +248,9 @@ export const IdeasDeptView: React.FC = () => {
   const [editingDraft, setEditingDraft] = useState<IdeaDraft | null>(null);
   const [publishingDraftId, setPublishingDraftId] = useState<string | null>(null);
   const [deletingDraftId, setDeletingDraftId] = useState<string | null>(null);
+  const [draftPublishErrors, setDraftPublishErrors] = useState<
+    Record<string, { code: string; message: string; status: number | null }>
+  >({});
 
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [pdfOpen, setPdfOpen] = useState(false);
@@ -676,14 +679,39 @@ export const IdeasDeptView: React.FC = () => {
         goalToPublish = packed.goal;
       }
 
-      const ok = await submitIdea({
-        title: base.title,
-        category: base.category,
-        description: descriptionToPublish,
-        goal: goalToPublish,
-      });
+      const ok = await submitIdea(
+        {
+          title: base.title,
+          category: base.category,
+          description: descriptionToPublish,
+          goal: goalToPublish,
+        },
+        {
+          onError: (details) => {
+            console.error('[handlePublishDraft] Failed publishing draft to /ideas', {
+              draftId: draft.id,
+              synced: draft.synced,
+              authorId: currentUid,
+              code: details.code,
+              message: details.message,
+              status: details.status,
+              category: base.category,
+              titleLen: base.title.length,
+              descLen: descriptionToPublish.length,
+              goalLen: goalToPublish.length,
+            });
+            setDraftPublishErrors((prev) => ({ ...prev, [draft.id]: details }));
+          },
+        }
+      );
 
       if (ok) {
+        setDraftPublishErrors((prev) => {
+          if (!prev[draft.id]) return prev;
+          const next = { ...prev };
+          delete next[draft.id];
+          return next;
+        });
         if (sessionMode === 'firebase' && auth.currentUser) {
           await deleteDoc(doc(db, 'idea_drafts', draft.id)).catch(() => undefined);
         }
@@ -1218,6 +1246,43 @@ export const IdeasDeptView: React.FC = () => {
                           'Incomplete draft — open it to finish required fields before publishing.'
                         )}
                       </p>
+                    )}
+
+                    {draftPublishErrors[draft.id] && (
+                      <div
+                        role="alert"
+                        className="rounded-xl border border-[#630404]/45 bg-[#630404]/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <p className="text-xs font-extrabold text-[#8A0B0B] dark:text-red-300">
+                            {pickText(
+                              lang,
+                              'تعذر النشر حالياً، فكرتك محفوظة محلياً ولن تضيع',
+                              'Unable to publish right now. Your idea is saved locally and will not be lost.'
+                            )}
+                          </p>
+                          <p
+                            dir="ltr"
+                            className="text-[11px] font-mono text-[var(--text)] opacity-75 break-words text-left"
+                          >
+                            [{draftPublishErrors[draft.id].code}]{' '}
+                            {draftPublishErrors[draft.id].message}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isBusyPublish || isBusyDelete}
+                          onClick={() => void handlePublishDraft(draft)}
+                          className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#630404]/50 bg-[#630404] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 touch-manipulation"
+                        >
+                          {isBusyPublish ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Send className="w-3.5 h-3.5" />
+                          )}
+                          <span>{pickText(lang, 'إعادة إرسال', 'Resend')}</span>
+                        </button>
+                      </div>
                     )}
 
                     <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center gap-2">

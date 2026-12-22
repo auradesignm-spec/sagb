@@ -326,7 +326,12 @@ interface PortalContextValue {
     category: string;
     reason: string;
   }) => Promise<boolean>;
-  submitIdea: (payload: Record<string, string>) => Promise<boolean>;
+  submitIdea: (
+    payload: Record<string, string>,
+    options?: {
+      onError?: (details: { code: string; message: string; status: number | null }) => void;
+    }
+  ) => Promise<boolean>;
   loadMoreIdeas: () => Promise<void>;
   loadFeaturedIdeas: (force?: boolean) => Promise<void>;
   rateIdea: (ideaId: string, score: number) => Promise<boolean>;
@@ -4562,17 +4567,35 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const submitIdea = useCallback(
-    async (payload: Record<string, string>): Promise<boolean> => {
+    async (
+      payload: Record<string, string>,
+      options?: {
+        onError?: (details: { code: string; message: string; status: number | null }) => void;
+      }
+    ): Promise<boolean> => {
       const isEn =
         typeof document !== 'undefined' &&
         document.documentElement.getAttribute('data-lang') === 'en';
 
       if (!currentUser) return false;
       if (!canCreateIdea(currentUser)) {
+        const deniedDetails = {
+          code: 'permission-denied',
+          message: 'Client guard: account lacks create access in Ideas module.',
+          status: null,
+        };
+        console.error('[submitIdea] Blocked by client permission guard', {
+          uid: currentUser.uid,
+          role: currentUser.role,
+          departmentIds: currentUser.departmentIds,
+          assignedDepartments: currentUser.assignedDepartments,
+          permissions: currentUser.permissions,
+        });
+        options?.onError?.(deniedDetails);
         showToast(
           isEn
-            ? 'Your account does not have permission to create ideas in the Ideas department. Your draft is saved.'
-            : 'حسابك لا يملك صلاحية إضافة أفكار في قسم الأفكار حالياً. مسودتك محفوظة.',
+            ? 'Unable to publish right now. Your idea is saved locally and will not be lost (permission-denied).'
+            : 'تعذر النشر حالياً، فكرتك محفوظة محلياً ولن تضيع (permission-denied).',
           'error'
         );
         return false;
@@ -4701,10 +4724,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch (err) {
         const details = extractFirestoreErrorDetails(err);
         console.error('[submitIdea] Firestore write failed', {
+          collection: 'ideas',
+          docId: newIdea.id,
           code: details.code,
           message: details.message,
           status: details.status,
           uid: activeAuthUser.uid,
+          authorId: newIdea.authorId,
           email: activeAuthUser.email,
           role: currentUser.role,
           departmentIds: currentUser.departmentIds,
@@ -4712,22 +4738,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           headDepartmentIds: currentUser.headDepartmentIds,
           permissions: currentUser.permissions,
           category: newIdea.category,
+          ideaStatus: newIdea.status,
           titleLen: newIdea.title.length,
           descLen: newIdea.description.length,
+          goalLen: newIdea.goal.length,
+          authorPhotoURLLen: (newIdea.authorPhotoURL || '').length,
+          payloadKeys: Object.keys(writePayload),
         });
         setIdeas((prev) => prev.filter((i) => i.id !== newIdea.id));
+        options?.onError?.(details);
 
-        showToast(
-          formatFirestoreOperationError(err, {
-            lang: isEn ? 'en' : 'ar',
-            actionAr: 'نشر الفكرة',
-            actionEn: 'publish the idea',
-            moduleLabelAr: 'قسم الأفكار',
-            moduleLabelEn: 'Ideas',
-            draftSaved: true,
-          }),
-          'error'
-        );
+        const friendlyMsg = isEn
+          ? `Unable to publish right now. Your idea is saved locally and will not be lost (${details.code}).`
+          : `تعذر النشر حالياً، فكرتك محفوظة محلياً ولن تضيع (${details.code}).`;
+
+        showToast(friendlyMsg, 'error');
         return false;
       } finally {
         inFlightMutationsRef.current.delete(lockKey);

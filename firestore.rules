@@ -124,6 +124,14 @@ service cloud.firestore {
       return !exists(/databases/$(database)/documents/banned_users/$(uid));
     }
 
+    function isNotSuspendedMember() {
+      let memberPath = /databases/$(database)/documents/members/$(request.auth.uid);
+      return !exists(memberPath) || (
+        !('approvalStatus' in get(memberPath).data) ||
+        !(get(memberPath).data.approvalStatus in ['suspended', 'banned'])
+      );
+    }
+
     function isApprovedMember() {
       let memberPath = /databases/$(database)/documents/members/$(request.auth.uid);
       return isAdmin() || (
@@ -978,14 +986,21 @@ service cloud.firestore {
 
     // 6. Ideas Department Submissions
     match /ideas/{ideaId} {
-      allow get: if isValidId(ideaId) && canAccessIdeas();
-      allow list: if canAccessIdeas();
-      allow create: if isVerified() && isValidId(ideaId) && isValidIdea(incoming()) &&
+      allow get: if isValidId(ideaId) && (canAccessIdeas() || (isSignedIn() && existing().authorId == request.auth.uid));
+      allow list: if canAccessIdeas() || (isSignedIn() && resource.data.authorId == request.auth.uid);
+      allow create: if isSignedIn() &&
+        isNotBanned(request.auth.uid) &&
+        isNotSuspendedMember() &&
+        !hasModuleExplicitNone('ideas') &&
+        !hasModulePermissionExact('ideas', 'view') &&
+        isValidId(ideaId) &&
+        isValidIdea(incoming()) &&
         incoming().id == ideaId &&
         incoming().authorId == request.auth.uid &&
         incoming().category in ['marketing', 'entertainment', 'advertising', 'educational'] &&
         incoming().status == 'new' &&
         incoming().feedback == '' &&
+        (!('reviewedBy' in incoming()) || incoming().reviewedBy == '') &&
         (!('ratingSum' in incoming()) || incoming().ratingSum == 0) &&
         (!('ratingCount' in incoming()) || incoming().ratingCount == 0) &&
         (!('ratingAvg' in incoming()) || incoming().ratingAvg == 0) &&
@@ -993,8 +1008,7 @@ service cloud.firestore {
         (!('featuredAt' in incoming()) || incoming().featuredAt == null) &&
         (!('featuredBy' in incoming()) || incoming().featuredBy == null) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        canCreateIdeaRule();
+        incoming().updatedAt == request.time;
       allow update: if isVerified() && isValidId(ideaId) && isValidIdea(incoming()) &&
         incoming().id == existing().id &&
         (isAdmin() || incoming().authorId == existing().authorId) &&
@@ -1464,13 +1478,13 @@ service cloud.firestore {
     match /idea_drafts/{draftId} {
       allow get: if isValidId(draftId) && (isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
       allow list: if isSignedIn() && (isAdmin() || resource.data.authorId == request.auth.uid);
-      allow create: if isVerified() && (isAdmin() || isApprovedMember()) && isValidId(draftId) &&
+      allow create: if isSignedIn() && isNotBanned(request.auth.uid) && isNotSuspendedMember() && isValidId(draftId) &&
         isValidIdeaDraft(incoming()) &&
         incoming().id == draftId &&
         incoming().authorId == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isVerified() && (isAdmin() || isApprovedMember()) && isValidId(draftId) &&
+      allow update: if isSignedIn() && isNotBanned(request.auth.uid) && isNotSuspendedMember() && isValidId(draftId) &&
         isValidIdeaDraft(incoming()) &&
         existing().authorId == request.auth.uid &&
         incoming().id == existing().id &&
