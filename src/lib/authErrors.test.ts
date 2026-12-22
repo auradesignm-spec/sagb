@@ -48,4 +48,14 @@ test('formatAuthError maps common email auth errors accurately', () => {
   assert.match(formatAuthError({ code: 'auth/invalid-email' }, 'email').message, /صيغة/);
   assert.match(formatAuthError({ code: 'auth/weak-password' }, 'email').message, /6/);
   assert.match(formatAuthError({ code: 'auth/too-many-requests' }, 'email').message, /المحاولات/);
+  assert.equal(
+    formatAuthError({ code: 'auth/email-already-in-use' }, 'email').message,
+    'هذا البريد مسجّل مسبقاً. انتقل إلى تسجيل الدخول أو استخدم «نسيت كلمة المرور؟».'
+  );
+  assert.equal(
+    formatAuthError({ code: 'auth/invalid-credential' }, 'email').message,
+    'البريد الإلكتروني أو كلمة المرور غير صحيحة (أو قد يكون الحساب مسجّلاً عبر Google سابقاً). جرّب «نسيت كلمة المرور؟».'
+  );
+  assert.match(formatAuthError({ code: 'auth/missing-email' }, 'reset').message, /بريدك/);
+  assert.match(formatAuthError(new Error('unknown'), 'reset').message, /إعادة تعيين/);
 });

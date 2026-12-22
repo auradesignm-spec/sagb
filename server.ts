@@ -5,6 +5,16 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { z } from 'zod';
 import { BRANDING_MAX_BYTES, validateLogoBuffer } from './src/lib/branding.ts';
+import {
+  formatDurationArabic,
+  formatMuscatDateTime,
+  isValidDiscordMeetingUrl,
+  isValidDiscordWebhookUrl,
+  scopeLabelArabic,
+  sendMeetingInvitesViaResend,
+  type EmailDispatchStats,
+  type MeetingTargetScope,
+} from './src/lib/email.ts';
 import { STICKER_MAX_BYTES, validateStickerBuffer } from './src/lib/stickers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -19,8 +29,10 @@ const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) a
 
 const UPLOAD_DIR = path.join(__dirname, '.uploads', 'stickers');
 const BRANDING_UPLOAD_DIR = path.join(__dirname, '.uploads', 'branding');
+const AVATAR_UPLOAD_DIR = path.join(__dirname, '.uploads', 'avatars');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(BRANDING_UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
 
 const BOOTSTRAP_ADMIN_EMAILS = new Set([
   'auradesignm@gmail.com',
@@ -39,6 +51,12 @@ const uploadBodySchema = z.object({
 
 const brandingLogoBodySchema = z.object({
   dataBase64: z.string().min(16).max(22_000_000),
+});
+
+const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
+const ALLOWED_AVATAR_EXTS = new Set(['png', 'webp', 'jpg', 'jpeg', 'gif']);
+const avatarUploadBodySchema = z.object({
+  dataBase64: z.string().min(16).max(7_500_000),
 });
 
 // --- Quota & Abuse Defense Primitives (bounded in-memory maps) ---
@@ -118,6 +136,8 @@ class BoundedTtlCache<T> {
 
 const uploadIpLimiter = new SlidingWindowRateLimiter(12, 60_000, 1000);
 const uploadUserLimiter = new SlidingWindowRateLimiter(6, 60_000, 1000);
+const meetingIpLimiter = new SlidingWindowRateLimiter(10, 60_000, 500);
+const meetingUserLimiter = new SlidingWindowRateLimiter(6, 60_000, 500);
 const stickerFileIpLimiter = new SlidingWindowRateLimiter(120, 60_000, 2000);
 
 interface VerifiedAuthUser {
@@ -139,6 +159,8 @@ const channelDocCache = new BoundedTtlCache<Record<string, unknown> | null>(30_0
 const memberDocCache = new BoundedTtlCache<Record<string, unknown> | null>(15_000, 200);
 const contentHashCache = new BoundedTtlCache<StoredStickerMeta>(24 * 60 * 60_000, 500);
 const idempotencyCache = new BoundedTtlCache<StoredStickerMeta>(10 * 60_000, 500);
+const meetingIdempotencyCache = new BoundedTtlCache<Record<string, unknown>>(5 * 60_000, 200);
+const inFlightMeetings = new Set<string>();
 
 function getClientIp(req: express.Request): string {
   const fwd = req.headers['x-forwarded-for'];
@@ -189,16 +211,10 @@ async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedAuthUser 
   }
 }
 
-async function fetchFirestoreDoc(docPath: string, idToken: string): Promise<Record<string, unknown> | null> {
-  const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${docPath}`;
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${idToken}` },
-  });
-  if (!res.ok) return null;
-  const json = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
-  if (!json.fields) return null;
+function parseFirestoreFields(fields?: Record<string, Record<string, unknown>>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(json.fields)) {
+  if (!fields) return out;
+  for (const [key, val] of Object.entries(fields)) {
     if ('stringValue' in val) out[key] = val.stringValue;
     else if ('booleanValue' in val) out[key] = val.booleanValue;
     else if ('integerValue' in val) out[key] = Number(val.integerValue);
@@ -208,6 +224,82 @@ async function fetchFirestoreDoc(docPath: string, idToken: string): Promise<Reco
     }
   }
   return out;
+}
+
+async function fetchFirestoreDoc(docPath: string, idToken: string): Promise<Record<string, unknown> | null> {
+  const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${docPath}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
+  if (!json.fields) return null;
+  return parseFirestoreFields(json.fields);
+}
+
+async function listFirestoreCollection(
+  collectionPath: string,
+  idToken: string,
+  maxDocs = 300
+): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
+  const docs: Array<{ id: string; data: Record<string, unknown> }> = [];
+  let pageToken = '';
+  while (docs.length < maxDocs) {
+    const pageSize = Math.min(100, maxDocs - docs.length);
+    const params = new URLSearchParams({ pageSize: String(pageSize) });
+    if (pageToken) params.set('pageToken', pageToken);
+    const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${collectionPath}?${params.toString()}`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!res.ok) break;
+    const json = (await res.json()) as {
+      documents?: Array<{ name?: string; fields?: Record<string, Record<string, unknown>> }>;
+      nextPageToken?: string;
+    };
+    for (const docItem of json.documents || []) {
+      const id = docItem.name?.split('/').pop() || '';
+      if (!id) continue;
+      docs.push({ id, data: parseFirestoreFields(docItem.fields) });
+    }
+    if (!json.nextPageToken) break;
+    pageToken = json.nextPageToken;
+  }
+  return docs;
+}
+
+async function saveMeetingAnnouncement(
+  announcement: { id: string; title: string; body: string; authorId: string; authorName: string },
+  idToken: string
+): Promise<boolean> {
+  const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/announcements/${announcement.id}`;
+  const commitUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents:commit`;
+  const res = await fetch(commitUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      writes: [
+        {
+          update: {
+            name: docName,
+            fields: {
+              id: { stringValue: announcement.id },
+              title: { stringValue: announcement.title.slice(0, 140) },
+              body: { stringValue: announcement.body.slice(0, 1500) },
+              authorId: { stringValue: announcement.authorId },
+              authorName: { stringValue: announcement.authorName.slice(0, 80) },
+            },
+          },
+          currentDocument: { exists: false },
+          updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+        },
+      ],
+    }),
+  });
+  return res.ok;
 }
 
 async function getCachedMemberDoc(uid: string, idToken: string): Promise<Record<string, unknown> | null> {
@@ -573,6 +665,379 @@ app.post(
     } catch (err) {
       console.error('Branding logo upload error:', err);
       res.status(500).json({ error: 'تعذّر حفظ شعار الموقع على الخادم.' });
+    }
+  }
+);
+
+// Serve validated user avatar images
+app.get('/api/avatars/file/:filename', (req, res) => {
+  const ipCheck = stickerFileIpLimiter.check(getClientIp(req));
+  if (!ipCheck.allowed) {
+    res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
+    res.status(429).json({ error: 'تم تجاوز الحد المسموح للطلبات مؤقتاً.' });
+    return;
+  }
+
+  const filename = req.params.filename;
+  if (!/^[a-f0-9\-]{8,64}\.(png|webp|jpg|jpeg|gif)$/.test(filename)) {
+    res.status(400).json({ error: 'Invalid avatar filename.' });
+    return;
+  }
+
+  const resolvedBase = path.resolve(AVATAR_UPLOAD_DIR);
+  const filePath = path.resolve(resolvedBase, filename);
+  if (!filePath.startsWith(resolvedBase + path.sep)) {
+    res.status(400).json({ error: 'Invalid avatar path.' });
+    return;
+  }
+  if (!fs.existsSync(filePath)) {
+    res.status(404).json({ error: 'Avatar not found.' });
+    return;
+  }
+
+  const ext = filename.split('.').pop()?.toLowerCase() || 'png';
+  const mimeType = LOGO_MIME_BY_EXT[ext] || 'image/png';
+  res.setHeader('Content-Type', mimeType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.sendFile(filePath);
+});
+
+const avatarJsonParser: express.RequestHandler = (req, res, next) => {
+  express.json({ limit: '8mb' })(req, res, (err) => {
+    if (err) {
+      if (
+        typeof err === 'object' &&
+        err !== null &&
+        'type' in err &&
+        (err as { type?: string }).type === 'entity.too.large'
+      ) {
+        res.status(413).json({ error: 'حجم الصورة الشخصية يتجاوز الحد المسموح (5 MB).' });
+        return;
+      }
+      res.status(400).json({ error: 'تعذّر قراءة بيانات الصورة المرفوعة.' });
+      return;
+    }
+    next();
+  });
+};
+
+// Authenticated user avatar upload endpoint (PNG, JPG, WebP, GIF up to 5 MB; SVG rejected)
+app.post(
+  '/api/avatars/upload',
+  preAuthUploadGate,
+  avatarJsonParser,
+  async (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      const authUser = await verifyFirebaseIdToken(token);
+      if (!authUser) {
+        res.status(401).json({ error: 'جلسة الدخول غير صالحة أو منتهية.' });
+        return;
+      }
+
+      const userCheck = uploadUserLimiter.check(`avatar:${authUser.uid}`);
+      if (!userCheck.allowed) {
+        res.setHeader('Retry-After', String(userCheck.retryAfterSec));
+        res.status(429).json({ error: 'وصلت للحد الأقصى المؤقت لرفع الصورة. انتظر دقيقة.' });
+        return;
+      }
+
+      const parsed = avatarUploadBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'بيانات الصورة غير صالحة.' });
+        return;
+      }
+
+      const rawBase64 = parsed.data.dataBase64.replace(/^data:[^;]*;base64,/i, '');
+      const buffer = Buffer.from(rawBase64, 'base64');
+      if (buffer.byteLength > AVATAR_MAX_BYTES) {
+        res.status(413).json({ error: 'حجم الصورة الشخصية يتجاوز الحد المسموح (5 MB).' });
+        return;
+      }
+
+      const inspection = validateLogoBuffer(new Uint8Array(buffer));
+      if (
+        !inspection.valid ||
+        !inspection.mimeType ||
+        !inspection.extension ||
+        !ALLOWED_AVATAR_EXTS.has(inspection.extension)
+      ) {
+        res.status(400).json({
+          error: 'صيغة الصورة غير مدعومة. استخدم PNG أو JPG أو WebP أو GIF.',
+        });
+        return;
+      }
+
+      const storageName = `${crypto.randomUUID()}.${inspection.extension}`;
+      const resolvedBase = path.resolve(AVATAR_UPLOAD_DIR);
+      const destPath = path.resolve(resolvedBase, storageName);
+      if (!destPath.startsWith(resolvedBase + path.sep)) {
+        res.status(400).json({ error: 'مسار الحفظ غير صالح.' });
+        return;
+      }
+
+      await fs.promises.mkdir(AVATAR_UPLOAD_DIR, { recursive: true });
+      await fs.promises.writeFile(destPath, buffer);
+
+      res.status(201).json({
+        url: `/api/avatars/file/${storageName}`,
+        mimeType: inspection.mimeType,
+        sizeBytes: buffer.byteLength,
+      });
+    } catch (err) {
+      console.error('Avatar upload error:', err);
+      res.status(500).json({ error: 'تعذّر حفظ الصورة الشخصية على الخادم.' });
+    }
+  }
+);
+
+const createMeetingBodySchema = z.object({
+  title: z.string().trim().min(3, 'عنوان الاجتماع يجب أن يكون 3 أحرف على الأقل.').max(140),
+  scheduledAt: z
+    .string()
+    .trim()
+    .refine((v) => !Number.isNaN(new Date(v).getTime()), 'تاريخ ووقت الاجتماع غير صالحين.'),
+  durationMinutes: z.coerce.number().int().min(10).max(480).default(45),
+  targetScope: z.enum(['all', 'management', 'planning', 'ideas']).default('all'),
+  discordUrl: z.string().trim().max(500).optional().default(''),
+  notes: z.string().trim().max(1000).optional().default(''),
+});
+
+// Admin-only Discord meeting creation + private-channel post + scoped RTL email dispatch (BCC privacy)
+app.post(
+  '/api/discord/meetings',
+  express.json({ limit: '64kb' }),
+  async (req, res) => {
+    const ipCheck = meetingIpLimiter.check(getClientIp(req));
+    if (!ipCheck.allowed) {
+      res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
+      res.status(429).json({ error: 'تم تجاوز الحد المسموح لإنشاء الاجتماعات مؤقتاً.' });
+      return;
+    }
+
+    const token = extractBearerToken(req);
+    if (!token) {
+      res.status(401).json({ error: 'يلزم تسجيل الدخول لإنشاء اجتماع.' });
+      return;
+    }
+
+    const authUser = await verifyFirebaseIdToken(token);
+    if (!authUser) {
+      res.status(401).json({ error: 'جلسة الدخول غير صالحة أو منتهية.' });
+      return;
+    }
+
+    const userCheck = meetingUserLimiter.check(authUser.uid);
+    if (!userCheck.allowed) {
+      res.setHeader('Retry-After', String(userCheck.retryAfterSec));
+      res.status(429).json({ error: 'وصلت للحد الأقصى المؤقت لإرسال دعوات الاجتماعات. انتظر دقيقة.' });
+      return;
+    }
+
+    const isBootstrapAdmin =
+      authUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(authUser.email);
+    const [adminMarker, callerMember] = await Promise.all([
+      isBootstrapAdmin ? Promise.resolve(null) : fetchFirestoreDoc(`admins/${authUser.uid}`, token),
+      getCachedMemberDoc(authUser.uid, token),
+    ]);
+    const isAdmin =
+      isBootstrapAdmin || Boolean(adminMarker) || String(callerMember?.role || '') === 'admin';
+    if (!isAdmin) {
+      res.status(403).json({ error: 'إنشاء اجتماعات Discord وإرسال الدعوات متاح للأدمن فقط.' });
+      return;
+    }
+
+    const parsed = createMeetingBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'بيانات الاجتماع غير صالحة.' });
+      return;
+    }
+
+    const { title, scheduledAt, durationMinutes, targetScope, notes } = parsed.data;
+    const rawDiscordUrl =
+      parsed.data.discordUrl.trim() || (process.env.DISCORD_DEFAULT_MEETING_URL || '').trim();
+    if (!rawDiscordUrl || !isValidDiscordMeetingUrl(rawDiscordUrl)) {
+      res.status(400).json({
+        error: 'أدخل رابط Discord صالحاً يبدأ بـ https://discord.gg/ أو https://discord.com/.',
+      });
+      return;
+    }
+
+    const rawIdemKey = req.headers['idempotency-key'];
+    const clientIdemKey =
+      typeof rawIdemKey === 'string' && rawIdemKey.trim().length > 0 && rawIdemKey.length <= 128
+        ? rawIdemKey.trim()
+        : '';
+    const dedupeKey = sha256Hex(
+      clientIdemKey
+        ? `${authUser.uid}:idem:${clientIdemKey}`
+        : `${authUser.uid}:${title}:${scheduledAt}:${targetScope}:${rawDiscordUrl}`
+    );
+
+    const cachedResponse = meetingIdempotencyCache.get(dedupeKey);
+    if (cachedResponse) {
+      res.status(200).json(cachedResponse);
+      return;
+    }
+    if (inFlightMeetings.has(dedupeKey)) {
+      res.status(409).json({ error: 'جارٍ إنشاء الاجتماع وإرسال الدعوات بالفعل. انتظر لحظة.' });
+      return;
+    }
+
+    inFlightMeetings.add(dedupeKey);
+    try {
+      const organizerName = String(callerMember?.displayName || authUser.email.split('@')[0] || 'الإدارة').slice(0, 80);
+      const meetingId = `mtg_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+      const normalizedIso = new Date(scheduledAt).toISOString();
+
+      const meeting = {
+        id: meetingId,
+        title,
+        scheduledAt: normalizedIso,
+        durationMinutes,
+        targetScope: targetScope as MeetingTargetScope,
+        discordUrl: rawDiscordUrl,
+        notes,
+        organizerId: authUser.uid,
+        organizerName,
+        createdAt: new Date().toISOString(),
+      };
+
+      // 1. Post announcement to private Discord channel if webhook URL is configured server-side
+      let discordPosted = false;
+      const webhookUrl = (process.env.DISCORD_WEBHOOK_URL || '').trim();
+      if (webhookUrl && isValidDiscordWebhookUrl(webhookUrl)) {
+        try {
+          const discordRes = await fetch(webhookUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              embeds: [
+                {
+                  title: `دعوة اجتماع | ${title}`,
+                  color: 0x5a0a0e,
+                  fields: [
+                    { name: 'التاريخ والوقت (مسقط)', value: formatMuscatDateTime(normalizedIso), inline: false },
+                    { name: 'المدة', value: formatDurationArabic(durationMinutes), inline: true },
+                    { name: 'النطاق', value: scopeLabelArabic(targetScope), inline: true },
+                    { name: 'المُنظِّم', value: organizerName, inline: true },
+                    { name: 'رابط الانضمام', value: rawDiscordUrl, inline: false },
+                  ],
+                  description: notes || undefined,
+                  footer: { text: 'وكالة ساجب (SAGB) — إشعار تلقائي للأعضاء المعتمدين' },
+                },
+              ],
+            }),
+          });
+          discordPosted = discordRes.ok;
+          if (!discordRes.ok) {
+            console.error('[SAGB Discord] Webhook returned HTTP', discordRes.status);
+          }
+        } catch (discordErr) {
+          console.error('[SAGB Discord] Webhook request failed:', discordErr);
+        }
+      } else {
+        console.info('[SAGB Discord] DISCORD_WEBHOOK_URL missing or invalid; skipping webhook post.');
+      }
+
+      // 2. Persist meeting record to Firestore announcements collection under the Admin caller's token
+      let saved = false;
+      try {
+        const bodyLines = [
+          `اجتماع Discord مباشر — ${formatMuscatDateTime(normalizedIso)} (بتوقيت مسقط)`,
+          `المدة: ${formatDurationArabic(durationMinutes)} | النطاق: ${scopeLabelArabic(targetScope)}`,
+          notes ? `ملاحظات: ${notes}` : '',
+          `رابط الانضمام: ${rawDiscordUrl}`,
+        ].filter(Boolean);
+        saved = await saveMeetingAnnouncement(
+          {
+            id: meetingId,
+            title: title.length >= 3 ? title : `اجتماع: ${title}`,
+            body: bodyLines.join('\n'),
+            authorId: authUser.uid,
+            authorName: organizerName.length >= 2 ? organizerName : 'الإدارة',
+          },
+          token
+        );
+      } catch (saveErr) {
+        console.error('[SAGB Meetings] Firestore save failed:', saveErr);
+      }
+
+      // 3. Resolve scoped approved member emails strictly on the server (never returned to client)
+      let emailStats: EmailDispatchStats = {
+        sent: 0,
+        failed: 0,
+        skipped: true,
+        recipientCount: 0,
+        skippedReason: 'no_eligible_recipients',
+      };
+      try {
+        const allMembers = await listFirestoreCollection('members', token, 300);
+        const eligibleUids = allMembers
+          .filter(({ data }) => {
+            const approvalStatus = String(data.approvalStatus || 'pending');
+            const role = String(data.role || 'member');
+            const isApproved = role === 'admin' || approvalStatus === 'approved';
+            if (!isApproved) return false;
+            if (data.emailNotifications === false) return false;
+            if (targetScope === 'all') return true;
+            if (role === 'admin') return true;
+            const depts = Array.isArray(data.departmentIds) ? (data.departmentIds as string[]) : [];
+            const heads = Array.isArray(data.headDepartmentIds) ? (data.headDepartmentIds as string[]) : [];
+            return depts.includes(targetScope) || heads.includes(targetScope);
+          })
+          .map(({ id }) => id);
+
+        const recipientEmails: string[] = [];
+        // Fetch private info docs in bounded chunks of 10 to avoid overwhelming Firestore or sockets
+        for (let i = 0; i < eligibleUids.length; i += 10) {
+          const chunk = eligibleUids.slice(i, i + 10);
+          const resolved = await Promise.all(
+            chunk.map(async (uid) => {
+              const info = await fetchFirestoreDoc(`users/${uid}/private/info`, token);
+              if (info && info.emailNotifications === false) return '';
+              const emailFromPrivate = typeof info?.email === 'string' ? info.email : '';
+              if (emailFromPrivate) return emailFromPrivate;
+              const joinReq = await fetchFirestoreDoc(`join_requests/${uid}`, token);
+              return typeof joinReq?.email === 'string' ? joinReq.email : '';
+            })
+          );
+          for (const email of resolved) {
+            if (email) recipientEmails.push(email);
+          }
+        }
+
+        emailStats = await sendMeetingInvitesViaResend(recipientEmails, {
+          title,
+          scheduledAt: normalizedIso,
+          durationMinutes,
+          targetScope,
+          organizerName,
+          discordUrl: rawDiscordUrl,
+          notes,
+        });
+      } catch (emailErr) {
+        console.error('[SAGB Email] Failed while dispatching meeting invites:', emailErr);
+        emailStats = {
+          sent: 0,
+          failed: 0,
+          skipped: false,
+          recipientCount: 0,
+          skippedReason: 'email_dispatch_error',
+        };
+      }
+
+      const responsePayload = {
+        meeting,
+        emailStats,
+        discordPosted,
+        saved,
+      };
+      meetingIdempotencyCache.set(dedupeKey, responsePayload);
+      res.status(200).json(responsePayload);
+    } finally {
+      inFlightMeetings.delete(dedupeKey);
     }
   }
 );

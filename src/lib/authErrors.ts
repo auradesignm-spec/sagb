@@ -24,10 +24,18 @@ export function extractFirebaseAuthCode(err: unknown): string | null {
 
 export function formatAuthError(
   err: unknown,
-  context: 'google' | 'email',
+  context: 'google' | 'email' | 'reset',
   currentHostname?: string
 ): AuthErrorDisplay {
   const code = extractFirebaseAuthCode(err);
+
+  const isDev =
+    typeof import.meta !== 'undefined' &&
+    typeof (import.meta as { env?: { DEV?: boolean } }).env === 'object' &&
+    Boolean((import.meta as { env?: { DEV?: boolean } }).env?.DEV);
+  if (isDev && code) {
+    console.warn(`[SAGB Auth] (${context}) raw error code:`, code);
+  }
 
   switch (code) {
     case 'auth/popup-closed-by-user':
@@ -108,7 +116,15 @@ export function formatAuthError(
     case 'auth/wrong-password':
     case 'auth/user-not-found':
       return {
-        message: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+        message:
+          'البريد الإلكتروني أو كلمة المرور غير صحيحة (أو قد يكون الحساب مسجّلاً عبر Google سابقاً). جرّب «نسيت كلمة المرور؟».',
+        code,
+        suggestNewTab: false,
+        showCode: false,
+      };
+    case 'auth/missing-email':
+      return {
+        message: 'أدخل بريدك الإلكتروني أولاً ثم أعد المحاولة.',
         code,
         suggestNewTab: false,
         showCode: false,
@@ -122,7 +138,8 @@ export function formatAuthError(
       };
     case 'auth/email-already-in-use':
       return {
-        message: 'هذا البريد الإلكتروني مسجل مسبقاً.',
+        message:
+          'هذا البريد مسجّل مسبقاً. انتقل إلى تسجيل الدخول أو استخدم «نسيت كلمة المرور؟».',
         code,
         suggestNewTab: false,
         showCode: false,
@@ -153,6 +170,8 @@ export function formatAuthError(
         message:
           context === 'google'
             ? 'تعذّر تسجيل الدخول عبر Google حالياً. جرّب فتح البوابة في تبويب مستقل أو تحقق من السماح بالنوافذ المنبثقة.'
+            : context === 'reset'
+            ? 'تعذّر إرسال رابط إعادة تعيين كلمة المرور حالياً. تحقق من البريد الإلكتروني وحاول مجدداً.'
             : 'تعذّر إتمام الطلب. تحقق من البيانات وحاول مجدداً.',
         code,
         suggestNewTab: context === 'google',

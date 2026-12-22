@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Check, Crown, Lock, UserCheck, X } from 'lucide-react';
+import { Check, Crown, UserCheck, X } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import { departmentCopy, formatPortalDateTime, pickText, useLang } from '../lib/i18n';
 import { departmentLabelArabic } from '../lib/onboarding';
 import { isAdminUser } from '../lib/rbac';
 import { approveJoinRequestSchema } from '../lib/validation';
 import type { ApprovalStatus, DepartmentSlug, JoinRequest, UserRole } from '../types/sagb';
+import { AccessLockedView } from './AccessLockedView';
 import { Avatar } from './Avatar';
 
 const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
@@ -325,21 +326,7 @@ export const AdminRequestsView: React.FC = () => {
   const lang = useLang();
 
   if (!isAdminUser(currentUser)) {
-    return (
-      <div className="sagb-panel rounded-xl p-12 text-center max-w-lg mx-auto my-8">
-        <Lock className="w-8 h-8 mx-auto mb-3 text-zinc-500" />
-        <h2 className="text-lg font-bold text-white mb-2">
-          {pickText(lang, 'صفحة مخصصة للأدمن فقط', 'Admin Access Only')}
-        </h2>
-        <p className="text-sm text-[#A1A1AA]">
-          {pickText(
-            lang,
-            'لا يملك حسابك صلاحية مراجعة أو اعتماد طلبات الانضمام.',
-            'Your account does not have permission to review or approve join requests.'
-          )}
-        </p>
-      </div>
-    );
+    return <AccessLockedView variant="admin" />;
   }
 
   const filtered = joinRequests.filter((r) => r.status === tab);

@@ -1,5 +1,6 @@
 import { MAX_HEADS_PER_DEPARTMENT } from '../config/ideaFormFields';
 import type {
+  AppRoute,
   Department,
   DepartmentSlug,
   MemberProfile,
@@ -87,6 +88,26 @@ export function canAwardPoints(user: MemberProfile | null): boolean {
 
 export function canExportIdeasPdf(user: MemberProfile | null): boolean {
   return isDepartmentHead(user, 'ideas');
+}
+
+/**
+ * Resolves a safe landing route when a user hits an unauthorized view.
+ * Always prefers the portal dashboard ('/'), falling back to the first allowed department.
+ */
+export function getSafeFallbackRoute(user: MemberProfile | null): AppRoute {
+  if (!user) return 'dashboard';
+  if (user.role === 'admin' || user.approvalStatus === 'approved') {
+    return 'dashboard';
+  }
+  const deptOrder: Array<{ slug: DepartmentSlug; route: AppRoute }> = [
+    { slug: 'ideas', route: 'dept-ideas' },
+    { slug: 'planning', route: 'dept-planning' },
+    { slug: 'management', route: 'dept-management' },
+  ];
+  for (const item of deptOrder) {
+    if (canAccessDepartment(user, item.slug)) return item.route;
+  }
+  return 'dashboard';
 }
 
 export function canPromoteToHead(

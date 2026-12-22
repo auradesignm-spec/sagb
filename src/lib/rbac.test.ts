@@ -12,6 +12,7 @@ import {
   formatApprovedIdeasCount,
   formatArabicDate,
   formatMembersCount,
+  getSafeFallbackRoute,
 } from './rbac';
 
 const makeMember = (overrides: Partial<MemberProfile> = {}): MemberProfile => ({
@@ -117,4 +118,14 @@ test('Arabic plural helpers and date formatting produce consistent output', () =
   assert.equal(formatApprovedIdeasCount(1), 'فكرة واحدة معتمدة');
   assert.equal(formatApprovedIdeasCount(4), '4 أفكار معتمدة');
   assert.match(formatArabicDate('2026-12-20T12:00:00Z'), /2026/);
+});
+
+test('getSafeFallbackRoute returns dashboard or first permitted department', () => {
+  assert.equal(getSafeFallbackRoute(null), 'dashboard');
+  assert.equal(getSafeFallbackRoute(makeMember({ role: 'admin' })), 'dashboard');
+  assert.equal(getSafeFallbackRoute(makeMember({ approvalStatus: 'approved' })), 'dashboard');
+  assert.equal(
+    getSafeFallbackRoute(makeMember({ approvalStatus: 'pending', departmentIds: ['planning'] })),
+    'dept-planning'
+  );
 });

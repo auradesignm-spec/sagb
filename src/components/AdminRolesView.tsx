@@ -15,7 +15,6 @@ import {
   Clock,
   Crown,
   GripVertical,
-  Lock,
   Mail,
   PenLine,
   Phone,
@@ -35,6 +34,7 @@ import {
 import { departmentLabelArabic } from '../lib/onboarding';
 import { isAdminUser } from '../lib/rbac';
 import type { Department, DepartmentSlug, JoinRequest, MemberProfile } from '../types/sagb';
+import { AccessLockedView } from './AccessLockedView';
 import { AdminEditMemberModal } from './AdminEditMemberModal';
 import { Avatar } from './Avatar';
 
@@ -343,23 +343,7 @@ export const AdminRolesView: React.FC = () => {
   );
 
   if (!isAdminUser(currentUser)) {
-    return (
-      <div className="sagb-panel rounded-xl p-12 text-center max-w-lg mx-auto my-8">
-        <div className="w-12 h-12 mx-auto mb-4 rounded-lg bg-red-500/10 border border-red-500/30 flex items-center justify-center text-red-400">
-          <Lock className="w-6 h-6" />
-        </div>
-        <h2 className="text-xl font-bold text-white mb-2">
-          {pickText(lang, 'صفحة مخصصة للأدمن فقط', 'Admin-Only Page')}
-        </h2>
-        <p className="text-sm text-[#A1A1AA] leading-relaxed">
-          {pickText(
-            lang,
-            'لا يملك حسابك الحالي صلاحية تعديل أدوار الأعضاء أو إدارة الوصول للأقسام.',
-            'Your account does not have permission to edit member roles or manage department access.'
-          )}
-        </p>
-      </div>
-    );
+    return <AccessLockedView variant="admin" />;
   }
 
   const joinReqByUid = new Map(joinRequests.map((r) => [r.uid, r]));

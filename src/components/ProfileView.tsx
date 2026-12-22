@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Award, CheckCircle2, Clock, Flame, Mail, Pencil, Phone, Save, Shield, Sparkles, X } from 'lucide-react';
+import { Award, Camera, CheckCircle2, Clock, Flame, Mail, Pencil, Phone, Save, Shield, Sparkles, X } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import {
   buildFeaturedCountMap,
@@ -24,6 +24,7 @@ import {
 } from '../lib/i18n';
 import { calculateTier, isAdminUser } from '../lib/rbac';
 import { Avatar } from './Avatar';
+import { ProfilePhotoModal } from './ProfilePhotoModal';
 
 export const ProfileView: React.FC = () => {
   const { currentUser, departments, tasks, ideas, featuredIdeas, pointsLedger, updateMyProfile } = usePortal();
@@ -53,6 +54,7 @@ export const ProfileView: React.FC = () => {
   const [photoURL, setPhotoURL] = useState('');
   const [editError, setEditError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [photoModalOpen, setPhotoModalOpen] = useState(false);
 
   const streak = useMemo(() => {
     if (!currentUser) return null;
@@ -136,12 +138,31 @@ export const ProfileView: React.FC = () => {
         <div className="h-1.5 w-full bg-gradient-to-l from-[#630404] via-[#8A0B0B]/60 to-transparent" />
         <div className="p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
           <div className="flex flex-col sm:flex-row sm:items-start gap-5 flex-1 min-w-0">
-            <Avatar
-              name={currentUser.displayName}
-              src={currentUser.photoURL}
-              size="xl"
-              className="border-[#630404]/40 shrink-0"
-            />
+            <div className="relative self-start shrink-0">
+              <button
+                type="button"
+                onClick={() => setPhotoModalOpen(true)}
+                aria-label={pickText(lang, 'تعديل الصورة الشخصية والإكسسوار', 'Edit profile photo and accessory')}
+                title={pickText(lang, 'تعديل الصورة والإكسسوار', 'Edit photo & accessory')}
+                className="group relative inline-flex rounded-xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#630404]"
+              >
+                <Avatar
+                  name={currentUser.displayName}
+                  src={currentUser.photoURL}
+                  uid={currentUser.uid}
+                  size="xl"
+                  className="border-[#630404]/40 shrink-0 transition-transform duration-150 group-hover:scale-[1.03]"
+                />
+                <span
+                  aria-hidden="true"
+                  className={`absolute -bottom-1.5 ${
+                    isEn ? '-left-1.5' : '-left-1.5'
+                  } z-20 w-7 h-7 rounded-full bg-[#630404] text-white border-2 border-[var(--surface)] shadow-md flex items-center justify-center transition-transform duration-150 group-hover:scale-110`}
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                </span>
+              </button>
+            </div>
             <div className="min-w-0 flex-1">
               <div className="text-xs font-semibold text-[#8A0B0B] mb-1">
                 {roleLabel(currentUser.role, lang)} · {tierLabel(tier.id, lang, tier.label)}
@@ -205,18 +226,30 @@ export const ProfileView: React.FC = () => {
               </div>
 
               {!editing && (
-                <button
-                  type="button"
-                  onClick={startEdit}
-                  className="mt-4 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-semibold text-zinc-200 cursor-pointer transition-colors"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                  <span>
-                    {isAdmin
-                      ? pickText(lang, 'تعديل ملفي الشخصي والمسمى الوظيفي', 'Edit Profile & Title')
-                      : pickText(lang, 'تعديل البيانات الشخصية', 'Edit Personal Info')}
-                  </span>
-                </button>
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPhotoModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#630404]/12 hover:bg-[#630404]/20 border border-[#630404]/40 text-xs font-bold text-[#630404] dark:text-[#f07b7b] cursor-pointer transition-colors"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>
+                      {pickText(lang, 'تعديل الصورة والإكسسوار', 'Edit Photo & Accessory')}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={startEdit}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-semibold text-zinc-200 cursor-pointer transition-colors"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>
+                      {isAdmin
+                        ? pickText(lang, 'تعديل ملفي الشخصي والمسمى الوظيفي', 'Edit Profile & Title')
+                        : pickText(lang, 'تعديل البيانات الشخصية', 'Edit Personal Info')}
+                    </span>
+                  </button>
+                </div>
               )}
             </div>
           </div>
@@ -404,9 +437,19 @@ export const ProfileView: React.FC = () => {
               </div>
 
               <div className="md:col-span-2">
-                <label htmlFor="prof-photo" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  {pickText(lang, 'رابط الصورة الشخصية (اختياري)', 'Profile Photo URL (optional)')}
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="prof-photo" className="block text-xs font-semibold text-zinc-300">
+                    {pickText(lang, 'رابط الصورة الشخصية (اختياري)', 'Profile Photo URL (optional)')}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setPhotoModalOpen(true)}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-[#8A0B0B] hover:underline underline-offset-4 cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{pickText(lang, 'رفع صورة أو اختيار إكسسوار', 'Upload photo or pick accessory')}</span>
+                  </button>
+                </div>
                 <input
                   id="prof-photo"
                   type="url"
@@ -534,6 +577,8 @@ export const ProfileView: React.FC = () => {
           </section>
         </div>
       </div>
+
+      <ProfilePhotoModal open={photoModalOpen} onClose={() => setPhotoModalOpen(false)} />
     </div>
   );
 };

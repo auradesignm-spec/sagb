@@ -86,8 +86,12 @@ export const createAnnouncementSchema = z.object({
   body: z.string().trim().min(5, 'نص الإعلان قصير جداً').max(1500),
 });
 
+export const passwordResetSchema = z.object({
+  email: z.string().trim().toLowerCase().email('أدخل بريداً إلكترونياً صحيحاً'),
+});
+
 export const loginSchema = z.object({
-  email: z.string().trim().email('أدخل بريداً إلكترونياً صحيحاً'),
+  email: z.string().trim().toLowerCase().email('أدخل بريداً إلكترونياً صحيحاً'),
   password: z.string().min(6, 'كلمة المرور يجب أن تكون 6 أحرف على الأقل'),
 });
 

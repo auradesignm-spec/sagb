@@ -1,12 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeft, ExternalLink, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ExternalLink, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import { SEED_HERO_IMAGE } from '../data/seedData';
 import { formatAuthError, type AuthErrorDisplay } from '../lib/authErrors';
 import { DEFAULT_BRANDING } from '../lib/branding';
 import { COUNTRY_DIAL_OPTIONS } from '../lib/onboarding';
-import { loginSchema, registerSchema } from '../lib/validation';
+import { loginSchema, passwordResetSchema, registerSchema } from '../lib/validation';
 import { pickText, useLang } from '../lib/i18n';
 import { BrandLogo } from './BrandLogo';
 import { LanguageToggle } from './LanguageToggle';
@@ -16,8 +16,14 @@ const LOGIN_BRAND_NAME = 'ساجب | SAGB';
 const LOGIN_LOGO_URL = '/assets/aistudio/qqqq_4__f6d38f48.gif';
 
 export const AuthPortal: React.FC = () => {
-  const { branding, resolvedLogoUrl, loginWithGoogle, loginWithEmail, registerWithEmail } =
-    usePortal();
+  const {
+    branding,
+    resolvedLogoUrl,
+    loginWithGoogle,
+    loginWithEmail,
+    registerWithEmail,
+    resetPasswordWithEmail,
+  } = usePortal();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [displayName, setDisplayName] = useState('');
@@ -28,8 +34,20 @@ export const AuthPortal: React.FC = () => {
   const [emergencyPhoneLocal, setEmergencyPhoneLocal] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [errorInfo, setErrorInfo] = useState<AuthErrorDisplay | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [resetSending, setResetSending] = useState(false);
+  const [resetCooldown, setResetCooldown] = useState(0);
+
+  useEffect(() => {
+    if (resetCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResetCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resetCooldown]);
 
   const lang = useLang();
   const isEn = lang === 'en';
@@ -57,6 +75,7 @@ export const AuthPortal: React.FC = () => {
 
   const handleGoogle = async () => {
     setErrorInfo(null);
+    setSuccessMessage(null);
     setSubmitting(true);
     try {
       await loginWithGoogle();
@@ -72,13 +91,69 @@ export const AuthPortal: React.FC = () => {
     }
   };
 
+  const handleForgotPassword = async () => {
+    if (resetSending || submitting) return;
+    setErrorInfo(null);
+    setSuccessMessage(null);
+
+    if (resetCooldown > 0) {
+      setSuccessMessage(
+        pickText(
+          lang,
+          `تم إرسال رابط إعادة التعيين مؤخراً. يمكنك إعادة المحاولة بعد ${resetCooldown} ثانية.`,
+          `A reset link was just sent. You can retry in ${resetCooldown}s.`
+        )
+      );
+      return;
+    }
+
+    const normalizedInput = email.trim().toLowerCase();
+    const parsed = passwordResetSchema.safeParse({ email: normalizedInput });
+    if (!parsed.success) {
+      setPlainError(
+        pickText(
+          lang,
+          'أدخل بريدك الإلكتروني أولاً لإرسال رابط إعادة تعيين كلمة المرور.',
+          'Enter a valid email address first to receive a password reset link.'
+        )
+      );
+      return;
+    }
+
+    setEmail(parsed.data.email);
+    setResetSending(true);
+    try {
+      const { cooldownSec } = await resetPasswordWithEmail(parsed.data.email);
+      setResetCooldown(cooldownSec);
+      setSuccessMessage(
+        pickText(
+          lang,
+          `إذا كان البريد (${parsed.data.email}) مسجّلاً بكلمة مرور، فقد أرسلنا رابط إعادة تعيين كلمة المرور. تحقّق من صندوق الوارد والرسائل غير المرغوب فيها.`,
+          `If (${parsed.data.email}) is registered with a password, a reset link has been sent. Please check your inbox and spam folder.`
+        )
+      );
+    } catch (err) {
+      setErrorInfo(
+        formatAuthError(
+          err,
+          'reset',
+          typeof window !== 'undefined' ? window.location.hostname : undefined
+        )
+      );
+    } finally {
+      setResetSending(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorInfo(null);
+    setSuccessMessage(null);
     setSubmitting(true);
     try {
+      const normalizedEmail = email.trim().toLowerCase();
       if (mode === 'login') {
-        const parsed = loginSchema.safeParse({ email, password });
+        const parsed = loginSchema.safeParse({ email: normalizedEmail, password });
         if (!parsed.success) {
           setPlainError(parsed.error.issues[0]?.message || 'بيانات الدخول غير صحيحة.');
           setSubmitting(false);
@@ -93,7 +168,7 @@ export const AuthPortal: React.FC = () => {
           phoneLocal,
           emergencyPhoneCountryCode,
           emergencyPhoneLocal,
-          email,
+          email: normalizedEmail,
           password,
         });
         if (!parsed.success) {
@@ -316,6 +391,7 @@ export const AuthPortal: React.FC = () => {
                     onClick={() => {
                       setMode(tab);
                       setErrorInfo(null);
+                      setSuccessMessage(null);
                     }}
                     className={`relative isolate z-10 py-2.5 text-sm font-extrabold rounded-lg transition-colors duration-200 cursor-pointer whitespace-nowrap ${
                       isActive ? 'sagb-on-red' : 'text-[var(--text)] opacity-80 hover:opacity-100'
@@ -339,6 +415,22 @@ export const AuthPortal: React.FC = () => {
             </div>
 
             <AnimatePresence>
+              {successMessage && (
+                <motion.div
+                  role="status"
+                  initial={{ opacity: 0, y: -8, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                  transition={{ duration: 0.2 }}
+                  className="mb-5 p-3.5 rounded-xl bg-emerald-500/12 border border-emerald-500/40 text-sm text-[var(--text)] leading-relaxed flex items-start gap-2.5"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                  <p className="font-semibold">{successMessage}</p>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <AnimatePresence>
               {errorInfo && (
                 <motion.div
                   role="alert"
@@ -349,6 +441,49 @@ export const AuthPortal: React.FC = () => {
                   className="mb-5 p-3.5 rounded-xl bg-[#630404]/12 border border-[#630404]/45 text-sm text-[var(--text)] leading-relaxed space-y-2.5"
                 >
                   <p className="font-semibold">{errorInfo.message}</p>
+                  {errorInfo.code === 'auth/email-already-in-use' && (
+                    <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-[#630404]/25 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('login');
+                          setErrorInfo(null);
+                        }}
+                        className="font-bold text-[#630404] dark:text-[#f06e6e] hover:underline underline-offset-4 cursor-pointer"
+                      >
+                        {pickText(lang, 'الانتقال إلى تسجيل الدخول', 'Go to Sign In')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleForgotPassword}
+                        disabled={resetSending || resetCooldown > 0}
+                        className="font-bold text-[var(--text)] opacity-85 hover:opacity-100 hover:underline underline-offset-4 cursor-pointer disabled:opacity-50"
+                      >
+                        {pickText(lang, 'نسيت كلمة المرور؟', 'Forgot password?')}
+                      </button>
+                    </div>
+                  )}
+                  {(errorInfo.code === 'auth/invalid-credential' ||
+                    errorInfo.code === 'auth/wrong-password' ||
+                    errorInfo.code === 'auth/user-not-found') &&
+                    mode === 'login' && (
+                      <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-[#630404]/25 text-xs">
+                        <button
+                          type="button"
+                          onClick={handleForgotPassword}
+                          disabled={resetSending || resetCooldown > 0}
+                          className="font-bold text-[#630404] dark:text-[#f06e6e] hover:underline underline-offset-4 cursor-pointer disabled:opacity-50"
+                        >
+                          {resetCooldown > 0
+                            ? pickText(
+                                lang,
+                                `أعد المحاولة بعد ${resetCooldown} ث`,
+                                `Retry in ${resetCooldown}s`
+                              )
+                            : pickText(lang, 'إرسال رابط إعادة تعيين كلمة المرور', 'Send password reset link')}
+                        </button>
+                      </div>
+                    )}
                   {(errorInfo.showCode || errorInfo.suggestNewTab) && (
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#630404]/25 text-xs">
                       {errorInfo.showCode && errorInfo.code ? (
@@ -513,21 +648,54 @@ export const AuthPortal: React.FC = () => {
               </div>
 
               <div>
-                <label htmlFor="auth-password" className="block text-sm font-bold text-[var(--text)] mb-1.5">
-                  {pickText(lang, 'كلمة المرور', 'Password')}
-                </label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  dir="ltr"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className={`w-full px-4 py-2.5 rounded-xl border border-[var(--border)] ${
-                    isEn ? 'text-left' : 'text-right'
-                  } focus:border-[#630404] focus:outline-none transition-all duration-200`}
-                  required
-                />
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="auth-password" className="block text-sm font-bold text-[var(--text)]">
+                    {pickText(lang, 'كلمة المرور', 'Password')}
+                  </label>
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      onClick={handleForgotPassword}
+                      disabled={resetSending || submitting || resetCooldown > 0}
+                      className="text-xs font-bold text-[#630404] dark:text-[#e25d5d] hover:underline underline-offset-4 cursor-pointer disabled:opacity-50 transition-opacity whitespace-nowrap"
+                    >
+                      {resetSending
+                        ? pickText(lang, 'جارٍ الإرسال...', 'Sending...')
+                        : resetCooldown > 0
+                        ? pickText(lang, `إعادة الإرسال بعد ${resetCooldown} ث`, `Resend in ${resetCooldown}s`)
+                        : pickText(lang, 'نسيت كلمة المرور؟', 'Forgot password?')}
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    id="auth-password"
+                    type={showPassword ? 'text' : 'password'}
+                    dir="ltr"
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className={`w-full py-2.5 rounded-xl border border-[var(--border)] ${
+                      isEn ? 'pl-4 pr-11 text-left' : 'pr-4 pl-11 text-right'
+                    } focus:border-[#630404] focus:outline-none transition-all duration-200`}
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={
+                      showPassword
+                        ? pickText(lang, 'إخفاء كلمة المرور', 'Hide password')
+                        : pickText(lang, 'إظهار كلمة المرور', 'Show password')
+                    }
+                    className={`absolute top-1/2 -translate-y-1/2 ${
+                      isEn ? 'right-3' : 'left-3'
+                    } p-1 rounded-md text-[var(--text)] opacity-60 hover:opacity-100 transition-opacity cursor-pointer`}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <motion.button

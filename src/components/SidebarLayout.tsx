@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Award,
@@ -7,6 +7,7 @@ import {
   CalendarClock,
   Camera,
   CheckCheck,
+  Compass,
   LayoutDashboard,
   Lightbulb,
   Lock,
@@ -36,8 +37,10 @@ import type { AppRoute, DepartmentSlug } from '../types/sagb';
 import { Avatar } from './Avatar';
 import { BrandEditModal } from './BrandEditModal';
 import { BrandLogo } from './BrandLogo';
+import { GuidedTourOverlay } from './GuidedTourOverlay';
 import { LanguageToggle } from './LanguageToggle';
 import { ThemeToggle } from './ThemeToggle';
+import { hasCompletedTour, markTourCompleted } from '../lib/tour';
 
 interface NavItem {
   route: AppRoute;
@@ -90,16 +93,73 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
     logout,
     toast,
     clearToast,
+    showToast,
   } = usePortal();
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [brandEditOpen, setBrandEditOpen] = useState(false);
   const [brandEditFocus, setBrandEditFocus] = useState<'name' | 'logo'>('name');
+  const [tourOpen, setTourOpen] = useState(false);
 
   const lang = useLang();
   const isEn = lang === 'en';
   const isAdmin = isAdminUser(currentUser);
+  const currentUserUid = currentUser?.uid || '';
+
+  // Auto-start guided tour once for each user upon first approved entry
+  useEffect(() => {
+    if (!currentUserUid) return;
+    if (hasCompletedTour(currentUserUid)) return;
+    const timer = window.setTimeout(() => {
+      setTourOpen(true);
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [currentUserUid]);
+
+  const handleCloseTour = useCallback(
+    (completed: boolean) => {
+      setTourOpen(false);
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+        setMobileOpen(false);
+      }
+      if (currentUserUid) {
+        markTourCompleted(currentUserUid);
+      }
+      if (completed) {
+        showToast(
+          pickText(
+            lang,
+            'تم إنهاء الجولة التعريفية. يمكنك إعادتها في أي وقت من زر «جولة» في الأعلى.',
+            'Guided tour finished. Replay it anytime from the Tour button above.'
+          ),
+          'info'
+        );
+      }
+    },
+    [currentUserUid, lang, showToast]
+  );
+
+  const handleTourNavigateAllowed = useCallback(
+    (route: AppRoute) => {
+      if (route === 'admin-requests' || route === 'admin-roles') {
+        if (!isAdmin) return;
+      } else if (route === 'dept-management' && !canAccessDepartment(currentUser, 'management')) {
+        return;
+      } else if (route === 'dept-planning' && !canAccessDepartment(currentUser, 'planning')) {
+        return;
+      } else if (route === 'dept-ideas' && !canAccessDepartment(currentUser, 'ideas')) {
+        return;
+      }
+      setActiveRoute(route);
+      setTourOpen(false);
+      setMobileOpen(false);
+      if (currentUserUid) {
+        markTourCompleted(currentUserUid);
+      }
+    },
+    [currentUser, currentUserUid, isAdmin, setActiveRoute]
+  );
 
   const openBrandEditor = (focus: 'name' | 'logo') => {
     setBrandEditFocus(focus);
@@ -216,6 +276,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               <motion.button
                 key={item.route}
                 type="button"
+                data-tour-id={`tour-${item.route}`}
                 whileHover={{ x: isEn ? 3 : -3 }}
                 whileTap={{ scale: 0.97 }}
                 onClick={() => handleSelectRoute(item.route, false)}
@@ -244,7 +305,10 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
         </div>
 
         <div className="space-y-1">
-          <div className="px-3 mb-2 text-xs font-semibold text-zinc-500">
+          <div
+            data-tour-id="tour-group-leadership"
+            className="px-3 mb-2 text-xs font-semibold text-zinc-500"
+          >
             {pickText(lang, 'القيادة والتقييم', 'Leadership')}
           </div>
           {adminNav.map((item) => {
@@ -256,6 +320,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               <motion.button
                 key={item.route}
                 type="button"
+                data-tour-id={`tour-${item.route}`}
                 whileHover={{ x: isEn ? 3 : -3 }}
                 whileTap={{ scale: 0.97 }}
                 onClick={() => handleSelectRoute(item.route, false)}
@@ -302,6 +367,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               <motion.button
                 key={item.route}
                 type="button"
+                data-tour-id={`tour-${item.route}`}
                 disabled={!allowed}
                 whileHover={allowed ? { x: isEn ? 3 : -3 } : undefined}
                 whileTap={allowed ? { scale: 0.97 } : undefined}
@@ -354,7 +420,12 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                 isEn ? 'text-left' : 'text-right'
               } cursor-pointer`}
             >
-              <Avatar name={currentUser.displayName} src={currentUser.photoURL} size="sm" />
+              <Avatar
+                name={currentUser.displayName}
+                src={currentUser.photoURL}
+                uid={currentUser.uid}
+                size="sm"
+              />
               <div className="min-w-0">
                 <div className="text-sm font-bold text-white truncate">
                   {currentUser.displayName}
@@ -383,7 +454,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
   const meta = getRouteMeta(activeRoute, lang);
 
   return (
-    <div dir={isEn ? 'ltr' : 'rtl'} className="min-h-screen bg-[#070709] text-white flex">
+    <div dir={isEn ? 'ltr' : 'rtl'} className="min-h-screen max-w-full overflow-x-clip bg-[#070709] text-white flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-[260px] shrink-0 sticky top-0 z-30 h-screen no-print">
         {renderSidebarContent()}
@@ -433,7 +504,23 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0 relative">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0 relative">
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.03, y: -1 }}
+              whileTap={{ scale: 0.96 }}
+              onClick={() => {
+                setNotifOpen(false);
+                setTourOpen(true);
+              }}
+              aria-label={pickText(lang, 'بدء الجولة التعريفية', 'Start guided tour')}
+              title={pickText(lang, 'جولة تعريفية بالأقسام', 'Guided portal tour')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-white/[0.14] bg-[#14141A] text-white hover:border-[#8A0B0B] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Compass className="w-4 h-4 text-[#8A0B0B] shrink-0" />
+              <span className="hidden sm:inline">{pickText(lang, 'جولة تعريفية', 'Tour')}</span>
+            </motion.button>
+
             <motion.button
               type="button"
               whileHover={{ scale: 1.06, y: -1 }}
@@ -469,7 +556,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                     transition={{ duration: 0.16 }}
                     className={`absolute ${
                       isEn ? 'right-0' : 'left-0'
-                    } top-12 z-40 w-[330px] sm:w-[360px] max-h-[440px] flex flex-col bg-[#14141A] border border-white/[0.12] rounded-xl shadow-2xl overflow-hidden`}
+                    } top-12 z-40 w-[min(330px,calc(100vw-2rem))] sm:w-[360px] max-h-[440px] flex flex-col bg-[#14141A] border border-white/[0.12] rounded-xl shadow-2xl overflow-hidden`}
                   >
                     <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-2">
                       <h2 className="text-sm font-bold text-white">
@@ -525,7 +612,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
         </header>
 
         {/* Active Page Viewport */}
-        <main className="flex-1 px-4 py-6 sm:px-8 sm:py-8 max-w-[1380px] w-full mx-auto">
+        <main className="flex-1 min-w-0 px-3 sm:px-8 py-4 sm:py-8 max-w-[1380px] w-full mx-auto overflow-x-clip">
           <AnimatePresence mode="wait">
             <motion.div
               key={activeRoute}
@@ -551,7 +638,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
           >
             <div
               role="status"
-              className={`px-4 py-3 rounded-lg border text-sm font-semibold shadow-2xl flex items-center gap-3 ${
+              className={`max-w-[calc(100vw-2rem)] px-4 py-3 rounded-lg border text-sm font-semibold shadow-2xl flex items-center gap-3 ${
                 toast.tone === 'error'
                   ? 'bg-[#220B0E] border-red-500/40 text-red-200'
                   : toast.tone === 'info'
@@ -580,6 +667,15 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
           onClose={() => setBrandEditOpen(false)}
         />
       )}
+
+      <GuidedTourOverlay
+        open={tourOpen}
+        currentUser={currentUser}
+        activeRoute={activeRoute}
+        onClose={handleCloseTour}
+        onNavigateAllowed={handleTourNavigateAllowed}
+        onRequestMobileSidebar={setMobileOpen}
+      />
     </div>
   );
 };

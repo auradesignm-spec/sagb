@@ -8,10 +8,10 @@ import {
   FileDown,
   Lightbulb,
   Loader2,
-  Lock,
   Plus,
   RefreshCw,
   Search,
+  Send,
   ShieldCheck,
   Star,
   Users,
@@ -38,6 +38,12 @@ import {
   isDepartmentHead,
 } from '../lib/rbac';
 import type { IdeaCategoryId, IdeaStatus, IdeaSubmission } from '../types/sagb';
+import {
+  createIdeaHandoffSnapshot,
+  MAX_HANDOFF_IDEAS,
+  saveIdeaHandoffSnapshot,
+} from '../lib/ideaHandoffs';
+import { AccessLockedView } from './AccessLockedView';
 import { Avatar } from './Avatar';
 import { IdeasPdfModal, MAX_PDF_EXPORT_ITEMS } from './IdeasPdfModal';
 import { SuggestIdeaModal } from './SuggestIdeaModal';
@@ -248,21 +254,7 @@ export const IdeasDeptView: React.FC = () => {
   }, [activeTab, hasAccess, loadFeaturedIdeas]);
 
   if (!hasAccess) {
-    return (
-      <div className="sagb-panel rounded-xl p-12 text-center max-w-lg mx-auto my-8">
-        <Lock className="w-8 h-8 mx-auto mb-3 text-zinc-500" />
-        <h2 className="text-lg font-bold text-white mb-2">
-          {pickText(lang, 'قسم الأفكار مقفل', 'Ideas Department Locked')}
-        </h2>
-        <p className="text-sm text-[#A1A1AA]">
-          {pickText(
-            lang,
-            'لا يملك حسابك حالياً صلاحية الدخول إلى قسم الأفكار. اطلب من الإدارة منحك الوصول.',
-            'Your account does not currently have access to the Ideas department. Ask an admin to grant access.'
-          )}
-        </p>
-      </div>
-    );
+    return <AccessLockedView variant="ideas" />;
   }
 
   const isAdmin = isAdminUser(currentUser);
@@ -405,6 +397,30 @@ export const IdeasDeptView: React.FC = () => {
               >
                 <FileDown className="w-4 h-4 text-[#630404]" />
                 <span>{pickText(lang, 'طباعة / تصدير PDF', 'Print / Export PDF')}</span>
+              </button>
+            )}
+            {(isAdmin || isHead) && (
+              <button
+                type="button"
+                disabled={visibleIdeas.length === 0}
+                onClick={() => {
+                  const snapshot = createIdeaHandoffSnapshot({
+                    ideas: visibleIdeas,
+                    createdByName: currentUser?.displayName || 'قسم الأفكار',
+                  });
+                  saveIdeaHandoffSnapshot(snapshot);
+                  showToast(
+                    pickText(
+                      lang,
+                      `تم تحويل ${snapshot.items.length} فكرة إلى صندوق التخطيط (تقييمات مجهولة الهوية · حد أقصى ${MAX_HANDOFF_IDEAS}).`,
+                      `Handed off ${snapshot.items.length} ideas to Planning Inbox (anonymous ratings, max ${MAX_HANDOFF_IDEAS}).`
+                    )
+                  );
+                }}
+                className="sagb-btn-white sagb-btn-sheen inline-flex items-center gap-2 px-4 py-2.5 rounded-xl disabled:opacity-45 text-sm font-extrabold cursor-pointer whitespace-nowrap"
+              >
+                <Send className="w-4 h-4 text-[#5A0A0E]" />
+                <span>{pickText(lang, 'تحويل إلى التخطيط', 'Send to Planning')}</span>
               </button>
             )}
             <button

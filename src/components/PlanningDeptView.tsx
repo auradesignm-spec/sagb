@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, Lock, Plus, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Plus, ShieldCheck } from 'lucide-react';
+import { AccessLockedView } from './AccessLockedView';
+import { PlanningInboxSection } from './PlanningInboxSection';
 import { usePortal } from '../context/PortalContext';
 import { pickText, priorityLabel, useLang } from '../lib/i18n';
 import { canAccessDepartment, isAdminUser, isDepartmentHead } from '../lib/rbac';
@@ -35,21 +37,7 @@ export const PlanningDeptView: React.FC = () => {
   const lang = useLang();
   const isEn = lang === 'en';
   if (!canAccessDepartment(currentUser, 'planning')) {
-    return (
-      <div className="sagb-panel rounded-xl p-12 text-center max-w-lg mx-auto my-8">
-        <Lock className="w-8 h-8 mx-auto mb-3 text-zinc-500" />
-        <h2 className="text-lg font-bold text-white mb-2">
-          {pickText(lang, 'قسم التخطيط مقفل', 'Planning Department Locked')}
-        </h2>
-        <p className="text-sm text-[#A1A1AA]">
-          {pickText(
-            lang,
-            'لا يملك حسابك حالياً صلاحية الدخول إلى قسم التخطيط.',
-            'Your account does not currently have access to the Planning department.'
-          )}
-        </p>
-      </div>
-    );
+    return <AccessLockedView variant="planning" />;
   }
 
   const isAdmin = isAdminUser(currentUser);
@@ -224,6 +212,8 @@ export const PlanningDeptView: React.FC = () => {
           </div>
         </form>
       )}
+
+      <PlanningInboxSection />
 
       {/* Kanban Columns */}
       <div className="grid md:grid-cols-3 gap-4">

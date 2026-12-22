@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { AdminRequestsView } from './components/AdminRequestsView';
 import { AdminRolesView } from './components/AdminRolesView';
 import { AuthPortal } from './components/AuthPortal';
@@ -85,11 +85,17 @@ const PortalRouter: React.FC = () => {
 };
 
 export default function App() {
+  useEffect(() => {
+    const preventGesture = (e: Event) => e.preventDefault();
+    document.addEventListener('gesturestart', preventGesture, { passive: false });
+    return () => document.removeEventListener('gesturestart', preventGesture);
+  }, []);
+
   return (
     <ErrorBoundary>
       <PortalProvider>
         <AnimeBackdrop />
-        <div className="relative z-10 min-h-screen">
+        <div className="relative z-10 min-h-screen max-w-full overflow-x-clip">
           <PortalRouter />
         </div>
         <CelebrationBurst />

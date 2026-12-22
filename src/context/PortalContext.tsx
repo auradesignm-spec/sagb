@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -196,9 +197,14 @@ interface PortalContextValue {
     password: string,
     phones?: RegisterPhoneInput
   ) => Promise<void>;
+  resetPasswordWithEmail: (email: string) => Promise<{ cooldownSec: number }>;
   logout: () => Promise<void>;
   completeOnboarding: (input: CompleteOnboardingInput) => Promise<{ ok: boolean; error?: string }>;
   updateMyProfile: (input: UpdateMyProfileInput) => Promise<{ ok: boolean; error?: string }>;
+  uploadMyAvatar: (
+    dataBase64: string
+  ) => Promise<{ ok: boolean; url?: string; error?: string }>;
+  updateMyAvatarUrl: (photoURL: string) => Promise<{ ok: boolean; error?: string }>;
   loadMemberPrivateInfo: (uid: string) => Promise<MemberPrivateInfo | null>;
   adminUpdateMemberProfile: (input: AdminUpdateMemberInput) => Promise<{ ok: boolean; error?: string }>;
   branding: SiteBranding;
@@ -451,6 +457,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
   const pageVisible = usePageVisible();
+  const pendingDisplayNameRef = useRef<string | null>(null);
   const pendingTitleRef = useRef<string | null>(null);
   const pendingPhoneRef = useRef<{
     phone?: string;
@@ -459,6 +466,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     emergencyPhoneCountryCode?: string;
   } | null>(null);
   const registeringRef = useRef<boolean>(false);
+  const resetInFlightRef = useRef<boolean>(false);
+  const resetCooldownByEmailRef = useRef<Map<string, number>>(new Map());
   const bootstrapInFlightRef = useRef<Promise<void> | null>(null);
   const lastRefreshAtRef = useRef<number>(0);
   const inFlightMutationsRef = useRef<Set<string>>(new Set());
@@ -566,6 +575,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         selfAwardedPointsRef.current = 0;
       } else {
         triggerCelebration({
+          kind: 'points',
+          points: gained,
+          dedupeKey: `points-sync:${currentUser.uid}:${currentUser.points}`,
+          persistDedupe: 'session',
           title: 'مبروك! حصلت على نقاط جديدة',
           subtitle: `رصيدك الحالي: ${currentUser.points} نقطة`,
           badge: `+${gained}`,
@@ -575,6 +588,23 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     lastCelebratedPointsRef.current = { uid: currentUser.uid, points: currentUser.points };
   }, [currentUser]);
+
+  useEffect(() => {
+    if (sessionMode !== 'firebase' || !currentUser) return;
+    const isApprovedEntry =
+      currentUser.role === 'admin' ||
+      (currentUser.onboardingCompleted && currentUser.approvalStatus === 'approved');
+    if (!isApprovedEntry) return;
+    triggerCelebration({
+      kind: 'onboarding',
+      dedupeKey: `first-login:${currentUser.uid}`,
+      persistDedupe: 'session',
+      title: `أهلاً بك في ساجب، ${currentUser.displayName}`,
+      subtitle: 'تم تسجيل دخولك بنجاح إلى بوابة القيادة الداخلية.',
+      badge: 'مرحباً',
+      tone: 'success',
+    });
+  }, [currentUser, sessionMode]);
 
   useEffect(() => {
     let active = true;
@@ -920,6 +950,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         let profile: MemberProfile;
         if (!profileSnap.exists()) {
+          const chosenName = pendingDisplayNameRef.current;
+          pendingDisplayNameRef.current = null;
           const chosenTitle = sanitizePlainText(
             pendingTitleRef.current || (isBootstrapAdmin ? 'المدير العام' : 'عضو جديد')
           ).slice(0, 80);
@@ -927,7 +959,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const regPhones = pendingPhoneRef.current;
           pendingPhoneRef.current = null;
 
-          const safeName = sanitizePlainText(user.displayName || user.email?.split('@')[0] || 'عضو ساجب').slice(0, 80);
+          const safeName = sanitizePlainText(
+            chosenName || user.displayName || user.email?.split('@')[0] || 'عضو ساجب'
+          ).slice(0, 80);
 
           const initialData = {
             uid: user.uid,
@@ -1005,7 +1039,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           try {
             await batch.commit();
           } catch (err) {
-            handleFirestoreError(err, OperationType.WRITE, `members/${user.uid}`);
+            if (isBootstrapAdmin) {
+              handleFirestoreError(err, OperationType.WRITE, `members/${user.uid}`);
+            }
+            console.warn('[SAGB Auth] Deferred member profile write to onboarding:', err);
           }
 
           profile = {
@@ -1360,8 +1397,40 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const loginWithEmail = useCallback(async (email: string, password: string) => {
-    await signInWithEmailAndPassword(auth, email, password);
+    const normalizedEmail = email.trim().toLowerCase();
+    await signInWithEmailAndPassword(auth, normalizedEmail, password);
   }, []);
+
+  const resetPasswordWithEmail = useCallback(
+    async (email: string): Promise<{ cooldownSec: number }> => {
+      const normalizedEmail = email.trim().toLowerCase();
+      if (!normalizedEmail) {
+        const err = Object.assign(new Error('Missing email'), { code: 'auth/missing-email' });
+        throw err;
+      }
+
+      const now = Date.now();
+      const cooldownUntil = resetCooldownByEmailRef.current.get(normalizedEmail) || 0;
+      if (cooldownUntil > now) {
+        return { cooldownSec: Math.ceil((cooldownUntil - now) / 1000) };
+      }
+
+      if (resetInFlightRef.current) {
+        return { cooldownSec: 60 };
+      }
+
+      resetInFlightRef.current = true;
+      try {
+        await sendPasswordResetEmail(auth, normalizedEmail);
+        const nextCooldownSec = 60;
+        resetCooldownByEmailRef.current.set(normalizedEmail, Date.now() + nextCooldownSec * 1000);
+        return { cooldownSec: nextCooldownSec };
+      } finally {
+        resetInFlightRef.current = false;
+      }
+    },
+    []
+  );
 
   const registerWithEmail = useCallback(
     async (
@@ -1371,9 +1440,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       password: string,
       phones?: RegisterPhoneInput
     ) => {
+      const normalizedEmail = email.trim().toLowerCase();
+      const cleanDisplayName = sanitizePlainText(displayName).slice(0, 80);
+      const cleanTitle = sanitizePlainText(title).slice(0, 80);
       registeringRef.current = true;
       try {
-        pendingTitleRef.current = sanitizePlainText(title);
+        pendingDisplayNameRef.current = cleanDisplayName;
+        pendingTitleRef.current = cleanTitle;
         if (phones?.phoneCountryCode && phones?.phoneLocal) {
           const fullPhone = formatFullPhone(phones.phoneCountryCode, phones.phoneLocal).slice(0, 24);
           const hasEmergency = Boolean(
@@ -1396,9 +1469,49 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         } else {
           pendingPhoneRef.current = null;
         }
-        const cred = await createUserWithEmailAndPassword(auth, email, password);
-        await updateProfile(cred.user, { displayName: sanitizePlainText(displayName) });
-        await bootstrapSignedInUser(cred.user);
+        const cred = await createUserWithEmailAndPassword(auth, normalizedEmail, password);
+        try {
+          if (cleanDisplayName) {
+            await updateProfile(cred.user, { displayName: cleanDisplayName });
+          }
+        } catch (profileErr) {
+          console.warn('[SAGB Auth] updateProfile skipped after register:', profileErr);
+        }
+        try {
+          await bootstrapSignedInUser(cred.user);
+        } catch (bootstrapErr) {
+          console.warn('[SAGB Auth] Falling back to onboarding state after register:', bootstrapErr);
+          const nowIso = new Date().toISOString();
+          const fallbackProfile: MemberProfile = {
+            uid: cred.user.uid,
+            displayName: cleanDisplayName.length >= 2 ? cleanDisplayName : 'عضو ساجب',
+            title: cleanTitle.length >= 2 ? cleanTitle : 'عضو جديد',
+            email: normalizedEmail,
+            phone: pendingPhoneRef.current?.phone,
+            phoneCountryCode: pendingPhoneRef.current?.phoneCountryCode,
+            emergencyPhone: pendingPhoneRef.current?.emergencyPhone,
+            emergencyPhoneCountryCode: pendingPhoneRef.current?.emergencyPhoneCountryCode,
+            photoURL: (cred.user.photoURL || '').slice(0, 500) || undefined,
+            role: 'member',
+            approvalStatus: 'pending',
+            onboardingCompleted: false,
+            onboardingStatus: 'incomplete',
+            requestedDepartmentId: null,
+            secondaryDepartmentId: null,
+            points: 0,
+            departmentIds: [],
+            headDepartmentIds: [],
+            writeDepartmentIds: [],
+            achievements: [],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          pendingDisplayNameRef.current = null;
+          pendingTitleRef.current = null;
+          pendingPhoneRef.current = null;
+          setCurrentUser(fallbackProfile);
+          setSessionMode('firebase');
+        }
       } finally {
         registeringRef.current = false;
         setAuthReady(true);
@@ -1488,10 +1601,37 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         : null;
 
       try {
+        const memberRef = doc(db, 'members', fbUser.uid);
+        const memberSnap = await getDoc(memberRef);
+        if (!memberSnap.exists()) {
+          // Create compliant initial member doc before transitioning to pending_approval
+          await setDoc(memberRef, {
+            uid: fbUser.uid,
+            displayName: cleanFullName.length >= 2 ? cleanFullName : 'عضو ساجب',
+            title:
+              currentUser.title && currentUser.title.trim().length >= 2
+                ? currentUser.title.trim().slice(0, 80)
+                : 'عضو جديد',
+            photoURL: (fbUser.photoURL || '').slice(0, 500),
+            role: 'member',
+            approvalStatus: 'pending',
+            onboardingCompleted: false,
+            onboardingStatus: 'incomplete',
+            requestedDepartmentId: null,
+            secondaryDepartmentId: null,
+            points: 0,
+            departmentIds: [],
+            headDepartmentIds: [],
+            writeDepartmentIds: [],
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
         const batch = writeBatch(db);
 
         // Zero privilege escalation: NEVER touch role, approvalStatus, points, or assigned departments
-        batch.update(doc(db, 'members', fbUser.uid), {
+        batch.update(memberRef, {
           displayName: cleanFullName,
           onboardingCompleted: true,
           onboardingStatus: 'pending_approval',
@@ -1582,6 +1722,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }));
 
         showToast('تم حفظ بياناتك وإرسال طلب الانضمام للإدارة بنجاح.');
+        triggerCelebration({
+          kind: 'onboarding',
+          dedupeKey: `onboarding:${fbUser.uid}`,
+          persistDedupe: 'session',
+          title: 'مرحباً بك في ساجب!',
+          subtitle: 'تم حفظ بياناتك وإرسال طلب الانضمام بنجاح.',
+          badge: 'تم الإرسال',
+          tone: 'success',
+        });
         return { ok: true };
       } catch {
         return {
@@ -1770,6 +1919,78 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     },
     [currentUser, fbUser, showToast]
+  );
+
+  const uploadMyAvatar = useCallback(
+    async (dataBase64: string): Promise<{ ok: boolean; url?: string; error?: string }> => {
+      if (!fbUser) {
+        return { ok: false, error: 'يجب تسجيل الدخول أولاً لرفع الصورة الشخصية.' };
+      }
+      try {
+        const token = await fbUser.getIdToken();
+        const res = await fetch('/api/avatars/upload', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ dataBase64 }),
+        });
+        const contentType = res.headers.get('content-type') || '';
+        const payload = contentType.includes('application/json')
+          ? ((await res.json()) as { url?: string; error?: string })
+          : {};
+        if (!res.ok || !payload.url) {
+          return {
+            ok: false,
+            error: payload.error || 'تعذّر رفع الصورة الشخصية على الخادم.',
+          };
+        }
+        return { ok: true, url: payload.url };
+      } catch {
+        return { ok: false, error: 'تعذّر الاتصال بخادم رفع الصور حالياً.' };
+      }
+    },
+    [fbUser]
+  );
+
+  const updateMyAvatarUrl = useCallback(
+    async (photoURL: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!fbUser || !currentUser) {
+        return { ok: false, error: 'يجب تسجيل الدخول أولاً.' };
+      }
+      const cleanPhoto = photoURL.trim().slice(0, 500);
+      if (cleanPhoto === (currentUser.photoURL || '')) {
+        return { ok: true };
+      }
+      if (cleanPhoto && !/^(\/api\/avatars\/file\/[a-f0-9\-]{8,64}\.(png|webp|jpg|jpeg|gif)|\/[a-zA-Z0-9_\-./]+|https?:\/\/.+)$/.test(cleanPhoto)) {
+        return { ok: false, error: 'رابط الصورة غير صالح. ارفع صورة أو أدخل رابط https:// صحيح.' };
+      }
+
+      try {
+        await updateDoc(doc(db, 'members', fbUser.uid), {
+          photoURL: cleanPhoto,
+          updatedAt: serverTimestamp(),
+        });
+        trackWrite(1);
+        const nowIso = new Date().toISOString();
+        setCurrentUser((prev) =>
+          prev ? { ...prev, photoURL: cleanPhoto || undefined, updatedAt: nowIso } : prev
+        );
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.uid === fbUser.uid
+              ? { ...m, photoURL: cleanPhoto || undefined, updatedAt: nowIso }
+              : m
+          )
+        );
+        return { ok: true };
+      } catch (err) {
+        console.error('updateMyAvatarUrl failed:', err);
+        return { ok: false, error: 'تعذّر حفظ الصورة الشخصية في حسابك حالياً.' };
+      }
+    },
+    [currentUser, fbUser]
   );
 
   const loadMemberPrivateInfo = useCallback(
@@ -3178,6 +3399,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           selfAwardedPointsRef.current = target.points + input.delta;
         }
         triggerCelebration({
+          kind: 'points',
+          points: input.delta,
+          dedupeKey: `points:${entryId}`,
+          persistDedupe: 'session',
           title: `مبارك! نقاط جديدة`,
           subtitle: `${target.displayName} — ${entry.reason}`,
           badge: `${sign}`,
@@ -3373,6 +3598,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // Authors receive milestone notifications when an idea is featured or points are awarded.
       showToast('تم نشر الفكرة بنجاح في قسم الأفكار');
       triggerCelebration({
+        kind: 'publish',
+        dedupeKey: `idea-publish:${newIdea.id}`,
+        persistDedupe: 'session',
         title: 'تم نشر فكرتك بنجاح!',
         subtitle: newIdea.title,
         tone: 'publish',
@@ -3560,6 +3788,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ? 'تم حفظ الفكرة ضمن أبرز الأفكار'
             : 'تمت إزالة الفكرة من قائمة أبرز الأفكار'
         );
+        if (nextFeatured && !target.isFeatured) {
+          triggerCelebration({
+            kind: 'task-completed',
+            dedupeKey: `idea-featured:${ideaId}`,
+            persistDedupe: 'session',
+            title: 'تم تمييز الفكرة ضمن الأبرز!',
+            subtitle: target.title,
+            badge: 'PDF',
+            tone: 'publish',
+          });
+        }
         return true;
       } catch {
         setIdeas(prevIdeas);
@@ -3638,6 +3877,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         'dept-ideas'
       );
       showToast(`تم تحديث حالة الفكرة إلى "${statusText}"`);
+      if (status === 'approved' && targetIdea.status !== 'approved') {
+        triggerCelebration({
+          kind: 'task-completed',
+          dedupeKey: `idea-approved:${ideaId}`,
+          persistDedupe: 'session',
+          title: 'تم اعتماد الفكرة بنجاح!',
+          subtitle: targetIdea.title,
+          badge: 'معتمدة',
+          tone: 'success',
+        });
+      }
       return true;
     },
     [currentUser, featuredIdeas, ideas, pushNotificationEvent, showToast]
@@ -3696,6 +3946,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       showToast('تمت إضافة المهمة إلى لوحة التخطيط');
       triggerCelebration({
+        kind: 'publish',
+        dedupeKey: `task-create:${newTask.id}`,
+        persistDedupe: 'session',
         title: 'تمت إضافة مهمة جديدة!',
         subtitle: newTask.title,
         tone: 'publish',
@@ -3725,6 +3978,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         trackWrite(1);
         if (status === 'done' && previous) {
           triggerCelebration({
+            kind: 'task-completed',
+            dedupeKey: `task-done:${taskId}`,
+            persistDedupe: 'session',
             title: 'أُنجزت المهمة بنجاح!',
             subtitle: previous.title,
             tone: 'success',
@@ -3775,6 +4031,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       showToast('تم نشر التعميم الرسمي');
       triggerCelebration({
+        kind: 'publish',
+        dedupeKey: `announcement:${newAnn.id}`,
+        persistDedupe: 'session',
         title: 'تم نشر التعميم الرسمي!',
         subtitle: newAnn.title,
         tone: 'publish',
@@ -3861,9 +4120,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     loginWithGoogle,
     loginWithEmail,
     registerWithEmail,
+    resetPasswordWithEmail,
     logout,
     completeOnboarding,
     updateMyProfile,
+    uploadMyAvatar,
+    updateMyAvatarUrl,
     loadMemberPrivateInfo,
     adminUpdateMemberProfile,
     branding,

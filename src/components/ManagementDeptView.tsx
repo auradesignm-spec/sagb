@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock, Megaphone, ScrollText, Send, ShieldCheck, Users } from 'lucide-react';
+import { Megaphone, ScrollText, Send, ShieldCheck, Users } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import {
   formatPortalDateTime,
@@ -13,7 +13,9 @@ import {
   isDepartmentHead,
 } from '../lib/rbac';
 import { createAnnouncementSchema } from '../lib/validation';
+import { AccessLockedView } from './AccessLockedView';
 import { Avatar } from './Avatar';
+import { DiscordMeetingCard } from './DiscordMeetingCard';
 
 export const ManagementDeptView: React.FC = () => {
   const { currentUser, members, announcements, auditLogs, createAnnouncement } = usePortal();
@@ -23,21 +25,7 @@ export const ManagementDeptView: React.FC = () => {
 
   const lang = useLang();
   if (!canAccessDepartment(currentUser, 'management')) {
-    return (
-      <div className="sagb-panel rounded-xl p-12 text-center max-w-lg mx-auto my-8">
-        <Lock className="w-8 h-8 mx-auto mb-3 text-zinc-500" />
-        <h2 className="text-lg font-bold text-white mb-2">
-          {pickText(lang, 'قسم الإدارة مقفل', 'Management Department Locked')}
-        </h2>
-        <p className="text-sm text-[#A1A1AA]">
-          {pickText(
-            lang,
-            'لا يملك حسابك حالياً صلاحية الدخول إلى قسم الإدارة. تواصل مع الأدمن لمنح الصلاحية.',
-            'Your account does not currently have access to the Management department. Contact an admin.'
-          )}
-        </p>
-      </div>
-    );
+    return <AccessLockedView variant="management" />;
   }
 
   const isAdmin = isAdminUser(currentUser);
@@ -86,8 +74,9 @@ export const ManagementDeptView: React.FC = () => {
       </div>
 
       <div className="grid lg:grid-cols-12 gap-6 items-start">
-        {/* Announcements */}
+        {/* Announcements & Admin Discord Meetings */}
         <section className="lg:col-span-7 space-y-4">
+          {isAdmin && <DiscordMeetingCard />}
           <div className="sagb-panel rounded-xl p-6">
             <h3 className="text-base font-bold text-white mb-4 flex items-center gap-2">
               <Megaphone className="w-4 h-4 text-[#8A0B0B]" />
