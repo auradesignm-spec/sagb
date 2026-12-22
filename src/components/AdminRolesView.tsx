@@ -96,14 +96,20 @@ const DraggablePoolMember: React.FC<{
           : 'bg-[#0F0F13] border-white/[0.08]'
       } ${isDragging ? 'opacity-40' : 'opacity-100'}`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-start gap-2.5 min-w-0">
+      <div className="flex flex-col items-start gap-1.5 w-full min-w-0">
+        {/* Row 1: Full displayName on its own line */}
+        <div className="w-full text-sm font-bold text-white whitespace-normal break-words leading-snug">
+          {member.displayName}
+        </div>
+
+        {/* Row 2: Drag handle + Avatar + badges + compact action icons */}
+        <div className="flex flex-wrap items-center gap-1.5 w-full">
           <button
             type="button"
             aria-label={pickText(lang, `سحب ${member.displayName}`, `Drag ${member.displayName}`)}
             {...listeners}
             {...attributes}
-            className="p-1 mt-0.5 text-zinc-500 hover:text-white cursor-grab active:cursor-grabbing shrink-0"
+            className="p-1 text-zinc-500 hover:text-white cursor-grab active:cursor-grabbing shrink-0"
           >
             <GripVertical className="w-4 h-4" />
           </button>
@@ -115,88 +121,89 @@ const DraggablePoolMember: React.FC<{
             previewMeta={{ role: member.role, title: member.title }}
             size="sm"
           />
-          <div className="min-w-0 space-y-1">
-            <div className="text-sm font-bold text-white truncate">{member.displayName}</div>
-            <MaroonBadgeStrip member={member} maxBadges={2} compact />
-            {isPending ? (
-              <div className="space-y-1 text-[11px] text-zinc-300 pt-0.5">
-                {joinReq?.email && (
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <Mail className="w-3 h-3 text-zinc-500 shrink-0" />
-                    <span dir="ltr" className="font-mono truncate">
-                      {joinReq.email}
-                    </span>
-                  </div>
-                )}
-                {joinReq?.phone && (
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <Phone className="w-3 h-3 text-zinc-500 shrink-0" />
-                    <span dir="ltr" className="font-mono truncate">
-                      {joinReq.phone}
-                    </span>
-                  </div>
-                )}
-                <div className="text-amber-300 font-semibold">
-                  {pickText(lang, 'القسم المطلوب:', 'Requested:')}{' '}
-                  {requestedDept
-                    ? departmentCopy(requestedDept, lang, departmentLabelArabic(requestedDept), '').name
-                    : pickText(lang, 'غير محدد', 'Not specified')}
-                  {secondaryDept
-                    ? ` (${pickText(lang, 'ثانوي:', 'Secondary:')} ${
-                        departmentCopy(secondaryDept, lang, departmentLabelArabic(secondaryDept), '').name
-                      })`
-                    : ''}
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="text-[11px] font-semibold text-zinc-300 truncate">{member.title}</div>
-                <div className="text-[11px] text-[#A1A1AA] truncate flex items-center gap-1">
-                  {member.role === 'admin' && member.headDepartmentIds.length > 0 && (
-                    <Crown className="w-3 h-3 text-amber-400 shrink-0" aria-label={roleLabel('head', lang)} />
-                  )}
-                  <span className="truncate">
-                    {member.role === 'admin' && member.headDepartmentIds.length > 0
-                      ? `${roleLabel('admin', lang)} · ${roleLabel('head', lang)}`
-                      : roleLabel(member.role, lang)}
-                  </span>{' '}
-                  · <span className="font-mono tabular-nums">{member.points}</span>
-                </div>
-              </>
+          <MaroonBadgeStrip member={member} maxBadges={2} compact />
+          <div className="flex items-center gap-0.5 shrink-0 ms-auto">
+            <button
+              type="button"
+              aria-label={pickText(lang, `الصلاحيات الدقيقة لـ ${member.displayName}`, `Granular permissions for ${member.displayName}`)}
+              title={pickText(lang, 'تعديل الصلاحيات الدقيقة', 'Granular Permissions')}
+              onClick={() => onOpenPermissions(member)}
+              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-[#5A0A0E]/30 border border-transparent hover:border-[#6E0C12]/50 transition-colors cursor-pointer shrink-0"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={pickText(lang, `تعديل ملف ${member.displayName}`, `Edit ${member.displayName}`)}
+              title={pickText(lang, 'تعديل المسمى الوظيفي والملف الشخصي', 'Edit title & profile')}
+              onClick={() => onEdit(member)}
+              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-[#630404]/20 border border-transparent hover:border-[#630404]/40 transition-colors cursor-pointer shrink-0"
+            >
+              <UserCog className="w-3.5 h-3.5" />
+            </button>
+            {canModerate && onModerate && (
+              <button
+                type="button"
+                aria-label={pickText(lang, `إشراف وحظر ${member.displayName}`, `Moderate ${member.displayName}`)}
+                title={pickText(lang, 'توقيف / حظر / حذف الحساب', 'Suspend / Ban / Delete')}
+                onClick={() => onModerate(member, 'suspend')}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-red-500/10 border border-transparent hover:border-red-500/35 transition-colors cursor-pointer shrink-0"
+              >
+                <Ban className="w-3.5 h-3.5" />
+              </button>
             )}
           </div>
         </div>
-        <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            aria-label={pickText(lang, `الصلاحيات الدقيقة لـ ${member.displayName}`, `Granular permissions for ${member.displayName}`)}
-            title={pickText(lang, 'تعديل الصلاحيات الدقيقة', 'Granular Permissions')}
-            onClick={() => onOpenPermissions(member)}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-[#5A0A0E]/30 border border-transparent hover:border-[#6E0C12]/50 transition-colors cursor-pointer shrink-0"
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label={pickText(lang, `تعديل ملف ${member.displayName}`, `Edit ${member.displayName}`)}
-            title={pickText(lang, 'تعديل المسمى الوظيفي والملف الشخصي', 'Edit title & profile')}
-            onClick={() => onEdit(member)}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-[#630404]/20 border border-transparent hover:border-[#630404]/40 transition-colors cursor-pointer shrink-0"
-          >
-            <UserCog className="w-3.5 h-3.5" />
-          </button>
-          {canModerate && onModerate && (
-            <button
-              type="button"
-              aria-label={pickText(lang, `إشراف وحظر ${member.displayName}`, `Moderate ${member.displayName}`)}
-              title={pickText(lang, 'توقيف / حظر / حذف الحساب', 'Suspend / Ban / Delete')}
-              onClick={() => onModerate(member, 'suspend')}
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-red-500/10 border border-transparent hover:border-red-500/35 transition-colors cursor-pointer shrink-0"
-            >
-              <Ban className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
+
+        {/* Row 3: Job title & permissions / pending request details */}
+        {isPending ? (
+          <div className="w-full space-y-1 text-xs text-zinc-300 whitespace-normal break-words leading-snug pt-0.5">
+            {joinReq?.email && (
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Mail className="w-3 h-3 text-zinc-500 shrink-0" />
+                <span dir="ltr" className="font-mono break-all">
+                  {joinReq.email}
+                </span>
+              </div>
+            )}
+            {joinReq?.phone && (
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Phone className="w-3 h-3 text-zinc-500 shrink-0" />
+                <span dir="ltr" className="font-mono break-all">
+                  {joinReq.phone}
+                </span>
+              </div>
+            )}
+            <div className="text-amber-300 font-semibold whitespace-normal break-words">
+              {pickText(lang, 'القسم المطلوب:', 'Requested:')}{' '}
+              {requestedDept
+                ? departmentCopy(requestedDept, lang, departmentLabelArabic(requestedDept), '').name
+                : pickText(lang, 'غير محدد', 'Not specified')}
+              {secondaryDept
+                ? ` (${pickText(lang, 'ثانوي:', 'Secondary:')} ${
+                    departmentCopy(secondaryDept, lang, departmentLabelArabic(secondaryDept), '').name
+                  })`
+                : ''}
+            </div>
+          </div>
+        ) : (
+          <div className="w-full space-y-0.5 text-xs whitespace-normal break-words leading-snug">
+            <div className="font-semibold text-zinc-300 whitespace-normal break-words">
+              {member.title}
+            </div>
+            <div className="text-[#A1A1AA] flex flex-wrap items-center gap-1 whitespace-normal break-words">
+              {member.role === 'admin' && member.headDepartmentIds.length > 0 && (
+                <Crown className="w-3 h-3 text-amber-400 shrink-0" aria-label={roleLabel('head', lang)} />
+              )}
+              <span>
+                {member.role === 'admin' && member.headDepartmentIds.length > 0
+                  ? `${roleLabel('admin', lang)} · ${roleLabel('head', lang)}`
+                  : roleLabel(member.role, lang)}
+              </span>{' '}
+              · <span className="font-mono tabular-nums">{member.points}</span>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Accessible quick-assign buttons for keyboard/touch users */}
@@ -307,8 +314,20 @@ const DepartmentColumn: React.FC<{
                 key={member.uid}
                 className="p-3 rounded-lg bg-[#0F0F13] border border-white/[0.08] space-y-2.5"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex flex-col items-start gap-2 w-full min-w-0">
+                  {/* Row 1: Full displayName on its own line */}
+                  <div className="w-full text-sm font-bold text-white whitespace-normal break-words leading-snug flex flex-wrap items-center gap-1.5">
+                    <span className="whitespace-normal break-words">{member.displayName}</span>
+                    {isHead && (
+                      <Crown
+                        className="w-3.5 h-3.5 text-amber-400 shrink-0"
+                        aria-label={roleLabel('head', lang)}
+                      />
+                    )}
+                  </div>
+
+                  {/* Row 2: Avatar + badges + compact action icons */}
+                  <div className="flex flex-wrap items-center gap-1.5 w-full">
                     <AvatarWithFlame
                       member={member}
                       name={member.displayName}
@@ -317,75 +336,68 @@ const DepartmentColumn: React.FC<{
                       previewMeta={{ role: member.role, title: member.title }}
                       size="sm"
                     />
-                    <div className="min-w-0 space-y-1">
-                      <div className="text-sm font-bold text-white truncate flex items-center gap-1.5">
-                        <span className="truncate">{member.displayName}</span>
-                        {isHead && (
-                          <Crown
-                            className="w-3.5 h-3.5 text-amber-400 shrink-0"
-                            aria-label={roleLabel('head', lang)}
-                          />
-                        )}
-                      </div>
-                      <MaroonBadgeStrip member={member} maxBadges={2} compact />
-                      <div className="text-[11px] font-semibold text-zinc-300 truncate">
-                        {member.title}
-                      </div>
-                      <div className="text-[11px] text-[#A1A1AA] truncate">
-                        {isHead && member.role === 'admin'
-                          ? `${roleLabel('admin', lang)} · ${roleLabel('head', lang)}`
-                          : isHead
-                          ? roleLabel('head', lang)
-                          : roleLabel(member.role, lang)}{' '}
-                        ·{' '}
-                        {canWrite
-                          ? pickText(lang, 'قراءة وكتابة', 'Read & Write')
-                          : pickText(lang, 'قراءة فقط', 'Read Only')}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-0.5 shrink-0">
-                    <button
-                      type="button"
-                      aria-label={pickText(lang, `الصلاحيات الدقيقة لـ ${member.displayName}`, `Granular permissions for ${member.displayName}`)}
-                      title={pickText(lang, 'تعديل الصلاحيات الدقيقة', 'Granular Permissions')}
-                      onClick={() => onOpenPermissions(member)}
-                      className="p-1.5 rounded text-zinc-400 hover:text-white hover:bg-[#5A0A0E]/30 transition-colors cursor-pointer"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={pickText(lang, `تعديل ملف ${member.displayName}`, `Edit ${member.displayName}`)}
-                      title={pickText(lang, 'تعديل المسمى الوظيفي والبيانات', 'Edit title & profile')}
-                      onClick={() => onEdit(member)}
-                      className="p-1.5 rounded text-zinc-400 hover:text-white hover:bg-[#630404]/20 transition-colors cursor-pointer"
-                    >
-                      <UserCog className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={pickText(
-                        lang,
-                        `إزالة ${member.displayName} من ${deptLocalized.name}`,
-                        `Remove ${member.displayName} from ${deptLocalized.name}`
-                      )}
-                      onClick={() => onRemove(member.uid, department.id)}
-                      className="p-1.5 rounded text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                    {onModerate && canModerateMemberFn?.(member) && (
+                    <MaroonBadgeStrip member={member} maxBadges={2} compact />
+                    <div className="flex items-center gap-0.5 shrink-0 ms-auto">
                       <button
                         type="button"
-                        aria-label={pickText(lang, `إشراف وحظر ${member.displayName}`, `Moderate ${member.displayName}`)}
-                        title={pickText(lang, 'توقيف / حظر / حذف الحساب', 'Suspend / Ban / Delete')}
-                        onClick={() => onModerate(member, 'suspend')}
+                        aria-label={pickText(lang, `الصلاحيات الدقيقة لـ ${member.displayName}`, `Granular permissions for ${member.displayName}`)}
+                        title={pickText(lang, 'تعديل الصلاحيات الدقيقة', 'Granular Permissions')}
+                        onClick={() => onOpenPermissions(member)}
+                        className="p-1.5 rounded text-zinc-400 hover:text-white hover:bg-[#5A0A0E]/30 transition-colors cursor-pointer"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={pickText(lang, `تعديل ملف ${member.displayName}`, `Edit ${member.displayName}`)}
+                        title={pickText(lang, 'تعديل المسمى الوظيفي والبيانات', 'Edit title & profile')}
+                        onClick={() => onEdit(member)}
+                        className="p-1.5 rounded text-zinc-400 hover:text-white hover:bg-[#630404]/20 transition-colors cursor-pointer"
+                      >
+                        <UserCog className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={pickText(
+                          lang,
+                          `إزالة ${member.displayName} من ${deptLocalized.name}`,
+                          `Remove ${member.displayName} from ${deptLocalized.name}`
+                        )}
+                        onClick={() => onRemove(member.uid, department.id)}
                         className="p-1.5 rounded text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
                       >
-                        <Ban className="w-3.5 h-3.5" />
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
-                    )}
+                      {onModerate && canModerateMemberFn?.(member) && (
+                        <button
+                          type="button"
+                          aria-label={pickText(lang, `إشراف وحظر ${member.displayName}`, `Moderate ${member.displayName}`)}
+                          title={pickText(lang, 'توقيف / حظر / حذف الحساب', 'Suspend / Ban / Delete')}
+                          onClick={() => onModerate(member, 'suspend')}
+                          className="p-1.5 rounded text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
+                        >
+                          <Ban className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Row 3: Job title & permissions line */}
+                  <div className="w-full space-y-0.5 text-xs whitespace-normal break-words leading-snug">
+                    <div className="font-semibold text-zinc-300 whitespace-normal break-words">
+                      {member.title}
+                    </div>
+                    <div className="text-[#A1A1AA] whitespace-normal break-words">
+                      {isHead && member.role === 'admin'
+                        ? `${roleLabel('admin', lang)} · ${roleLabel('head', lang)}`
+                        : isHead
+                        ? roleLabel('head', lang)
+                        : roleLabel(member.role, lang)}{' '}
+                      ·{' '}
+                      {canWrite
+                        ? pickText(lang, 'قراءة وكتابة', 'Read & Write')
+                        : pickText(lang, 'قراءة فقط', 'Read Only')}
+                    </div>
                   </div>
                 </div>
 
