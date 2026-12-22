@@ -104,7 +104,7 @@ export const PendingApprovalView: React.FC = () => {
             <div className="flex items-center gap-4">
               <Avatar name={currentUser.displayName} src={currentUser.photoURL} size="lg" />
               <div className="min-w-0">
-                <div className="text-base font-extrabold text-white truncate">
+                <div className="text-base font-extrabold text-white leading-relaxed py-0.5 truncate">
                   {currentUser.displayName}
                 </div>
                 <div className="text-xs text-[#A1A1AA] truncate font-mono" dir="ltr">

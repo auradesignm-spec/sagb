@@ -358,7 +358,13 @@ export const DashboardView: React.FC = () => {
                   >
                     {index + 1}
                   </span>
-                  <Avatar name={member.displayName} src={member.photoURL} size="sm" />
+                  <Avatar
+                    name={member.displayName}
+                    src={member.photoURL}
+                    uid={member.uid}
+                    previewMeta={{ role: member.role, title: member.title }}
+                    size="sm"
+                  />
                   <div className="min-w-0">
                     <div className="text-sm font-bold text-[var(--text)] truncate">
                       {member.displayName}

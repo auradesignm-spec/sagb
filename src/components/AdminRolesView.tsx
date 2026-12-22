@@ -80,7 +80,13 @@ const DraggablePoolMember: React.FC<{
           >
             <GripVertical className="w-4 h-4" />
           </button>
-          <Avatar name={member.displayName} src={member.photoURL} size="sm" />
+          <Avatar
+            name={member.displayName}
+            src={member.photoURL}
+            uid={member.uid}
+            previewMeta={{ role: member.role, title: member.title }}
+            size="sm"
+          />
           <div className="min-w-0 space-y-0.5">
             <div className="text-sm font-bold text-white truncate">{member.displayName}</div>
             {isPending ? (
@@ -232,7 +238,13 @@ const DepartmentColumn: React.FC<{
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <Avatar name={member.displayName} src={member.photoURL} size="sm" />
+                    <Avatar
+                      name={member.displayName}
+                      src={member.photoURL}
+                      uid={member.uid}
+                      previewMeta={{ role: member.role, title: member.title }}
+                      size="sm"
+                    />
                     <div className="min-w-0">
                       <div className="text-sm font-bold text-white truncate flex items-center gap-1.5">
                         <span className="truncate">{member.displayName}</span>
@@ -504,7 +516,12 @@ export const AdminRolesView: React.FC = () => {
         <DragOverlay>
           {activeMember ? (
             <div className="p-3 rounded-lg bg-[#14141A] border border-[#630404] shadow-[0_0_24px_rgba(99, 4, 4,0.35)] flex items-center gap-2.5 w-56">
-              <Avatar name={activeMember.displayName} src={activeMember.photoURL} size="sm" />
+              <Avatar
+                name={activeMember.displayName}
+                src={activeMember.photoURL}
+                disablePreview
+                size="sm"
+              />
               <div className="min-w-0">
                 <div className="text-sm font-bold text-white truncate">{activeMember.displayName}</div>
                 <div className="text-xs text-[#A1A1AA] truncate">{activeMember.title}</div>

@@ -150,6 +150,7 @@ export const ProfileView: React.FC = () => {
                   name={currentUser.displayName}
                   src={currentUser.photoURL}
                   uid={currentUser.uid}
+                  disablePreview
                   size="xl"
                   className="border-[#630404]/40 shrink-0 transition-transform duration-150 group-hover:scale-[1.03]"
                 />
@@ -167,7 +168,7 @@ export const ProfileView: React.FC = () => {
               <div className="text-xs font-semibold text-[#8A0B0B] mb-1">
                 {roleLabel(currentUser.role, lang)} · {tierLabel(tier.id, lang, tier.label)}
               </div>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white mb-1 truncate">
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-white mb-1 leading-relaxed pb-1 break-words">
                 {currentUser.displayName}
               </h2>
               <p className="text-sm text-[#A1A1AA] mb-3">{currentUser.title}</p>

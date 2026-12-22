@@ -646,7 +646,12 @@ export const IdeasDeptView: React.FC = () => {
                   {/* Card Header: Author, Category Badge, Publish Date */}
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4 pb-3 border-b border-white/[0.06]">
                     <div className="flex items-center gap-3 min-w-0">
-                      <Avatar name={idea.authorName} src={idea.authorPhotoURL} size="sm" />
+                      <Avatar
+                        name={idea.authorName}
+                        src={idea.authorPhotoURL}
+                        uid={idea.authorId}
+                        size="sm"
+                      />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-extrabold text-white truncate">

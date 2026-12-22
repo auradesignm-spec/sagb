@@ -39,6 +39,7 @@ import { BrandEditModal } from './BrandEditModal';
 import { BrandLogo } from './BrandLogo';
 import { GuidedTourOverlay } from './GuidedTourOverlay';
 import { LanguageToggle } from './LanguageToggle';
+import { MemberProfilePreviewModal } from './MemberProfilePreviewModal';
 import { ThemeToggle } from './ThemeToggle';
 import { hasCompletedTour, markTourCompleted } from '../lib/tour';
 
@@ -424,10 +425,11 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                 name={currentUser.displayName}
                 src={currentUser.photoURL}
                 uid={currentUser.uid}
+                disablePreview
                 size="sm"
               />
               <div className="min-w-0">
-                <div className="text-sm font-bold text-white truncate">
+                <div className="text-sm font-bold text-white leading-relaxed py-0.5 truncate">
                   {currentUser.displayName}
                 </div>
                 <div className="text-xs text-[#A1A1AA] truncate">
@@ -500,7 +502,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
             <div className="min-w-0 flex items-center gap-2 text-sm">
               <span className="text-zinc-500 hidden sm:inline whitespace-nowrap">{meta.section}</span>
               <span className="text-zinc-600 hidden sm:inline" aria-hidden="true">/</span>
-              <h1 className="font-bold text-white truncate whitespace-nowrap">{meta.title}</h1>
+              <h1 className="font-bold text-white leading-relaxed py-0.5 truncate whitespace-nowrap">{meta.title}</h1>
             </div>
           </div>
 
@@ -676,6 +678,8 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
         onNavigateAllowed={handleTourNavigateAllowed}
         onRequestMobileSidebar={setMobileOpen}
       />
+
+      <MemberProfilePreviewModal onNavigate={setActiveRoute} />
     </div>
   );
 };

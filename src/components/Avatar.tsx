@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useAvatarAccessory, useLocalAvatar, type AvatarAccessoryId } from '../lib/avatarAccessories';
+import { openMemberPreview } from '../lib/memberPreview';
+import type { UserRole } from '../types/sagb';
 
 interface AvatarProps {
   name: string;
@@ -8,6 +10,11 @@ interface AvatarProps {
   accessory?: AvatarAccessoryId;
   size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
   className?: string;
+  disablePreview?: boolean;
+  previewMeta?: {
+    role?: UserRole;
+    title?: string;
+  };
 }
 
 const SIZE_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
@@ -138,24 +145,61 @@ export const Avatar: React.FC<AvatarProps> = ({
   accessory,
   size = 'md',
   className = '',
+  disablePreview = false,
+  previewMeta,
 }) => {
   const [failed, setFailed] = useState(false);
   const storedAccessory = useAvatarAccessory(accessory === undefined ? uid : null);
   const localAvatar = useLocalAvatar(uid);
   const resolvedAccessory: AvatarAccessoryId = accessory ?? storedAccessory;
   const resolvedSrc = localAvatar || src;
+  const canPreview = Boolean(uid && !disablePreview);
 
   useEffect(() => {
     setFailed(false);
   }, [resolvedSrc]);
 
+  const handleOpenPreview = (e: React.MouseEvent | React.KeyboardEvent) => {
+    if (!canPreview || !uid) return;
+    e.stopPropagation();
+    openMemberPreview({
+      uid,
+      name,
+      src: resolvedSrc,
+      role: previewMeta?.role,
+      title: previewMeta?.title,
+    });
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (!canPreview) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handleOpenPreview(e);
+    }
+  };
+
   const showImage = Boolean(resolvedSrc) && !failed;
   const scale = ACCESSORY_SCALE[size];
 
   return (
-    <div className={`${SIZE_CLASSES[size]} relative shrink-0 select-none inline-flex`}>
-      <div
-        className={`w-full h-full rounded-lg overflow-hidden bg-[#1D1D26] border border-white/[0.1] flex items-center justify-center font-bold text-white ${className}`}
+    <span
+      role={canPreview ? 'button' : undefined}
+      tabIndex={canPreview ? 0 : undefined}
+      aria-label={canPreview ? `معاينة ملف ${name}` : undefined}
+      title={canPreview ? `معاينة ملف ${name}` : undefined}
+      onClick={canPreview ? handleOpenPreview : undefined}
+      onKeyDown={canPreview ? handleKeyDown : undefined}
+      className={`${SIZE_CLASSES[size]} relative shrink-0 select-none inline-flex ${
+        canPreview
+          ? 'cursor-pointer rounded-lg transition-transform duration-150 hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#630404]'
+          : ''
+      }`}
+    >
+      <span
+        className={`w-full h-full rounded-lg overflow-hidden bg-[#1D1D26] border border-white/[0.1] flex items-center justify-center font-bold text-white transition-colors ${
+          canPreview ? 'hover:border-[#630404] hover:ring-2 hover:ring-[#630404]/35' : ''
+        } ${className}`}
       >
         {showImage ? (
           <img
@@ -170,7 +214,7 @@ export const Avatar: React.FC<AvatarProps> = ({
             {getInitials(name)}
           </span>
         )}
-      </div>
+      </span>
 
       {resolvedAccessory !== 'none' && (
         <span
@@ -185,6 +229,6 @@ export const Avatar: React.FC<AvatarProps> = ({
           <AvatarAccessoryGraphic accessory={resolvedAccessory} className="w-full h-full" />
         </span>
       )}
-    </div>
+    </span>
   );
 };

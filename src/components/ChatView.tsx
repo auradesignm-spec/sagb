@@ -1581,6 +1581,8 @@ export const ChatView: React.FC = () => {
                   <Avatar
                     name={msg.authorName}
                     src={msg.authorPhotoURL}
+                    uid={msg.authorId}
+                    previewMeta={{ role: msg.authorRole }}
                     size="sm"
                     className="mt-0.5 shrink-0"
                   />
@@ -2491,6 +2493,8 @@ export const ChatView: React.FC = () => {
                       <Avatar
                         name={reader.displayName}
                         src={reader.photoURL}
+                        uid={reader.uid}
+                        previewMeta={{ role: reader.role }}
                         size="sm"
                         className="rounded-full"
                       />

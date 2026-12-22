@@ -80,9 +80,15 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
     <article className="sagb-panel rounded-xl p-6 space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          <Avatar name={req.displayName} src={req.photoURL} size="md" />
+          <Avatar
+            name={req.displayName}
+            src={req.photoURL}
+            uid={req.uid}
+            previewMeta={{ role: 'member', title: req.title }}
+            size="md"
+          />
           <div className="min-w-0">
-            <h3 className="text-base font-extrabold text-white truncate">{req.displayName}</h3>
+            <h3 className="text-base font-extrabold text-white leading-relaxed py-0.5 truncate">{req.displayName}</h3>
             <div className="text-xs text-[#A1A1AA] truncate">
               <span dir="ltr" className="font-mono">
                 {req.email}

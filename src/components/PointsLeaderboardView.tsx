@@ -189,7 +189,13 @@ export const PointsLeaderboardView: React.FC = () => {
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-3">
-                          <Avatar name={member.displayName} src={member.photoURL} size="sm" />
+                          <Avatar
+                            name={member.displayName}
+                            src={member.photoURL}
+                            uid={member.uid}
+                            previewMeta={{ role: member.role, title: member.title }}
+                            size="sm"
+                          />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-bold text-white truncate">{member.displayName}</span>
