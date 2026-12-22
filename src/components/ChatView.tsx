@@ -1090,7 +1090,9 @@ export const ChatView: React.FC = () => {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    if (currentUser.photoURL) payload.authorPhotoURL = currentUser.photoURL;
+    if (currentUser.photoURL && !currentUser.photoURL.startsWith('data:') && currentUser.photoURL.length <= 500) {
+      payload.authorPhotoURL = currentUser.photoURL;
+    }
     if (parsed.data.mediaUrl) payload.mediaUrl = parsed.data.mediaUrl;
     if (parsed.data.mediaName) payload.mediaName = parsed.data.mediaName;
     if (typeof parsed.data.voiceDurationSec === 'number') {

@@ -114,7 +114,7 @@ export const ProfileView: React.FC = () => {
       phoneLocal,
       emergencyPhoneCountryCode: emergencyPhoneLocal.trim() ? emergencyPhoneCountryCode : '',
       emergencyPhoneLocal: emergencyPhoneLocal.trim(),
-      photoURL: photoDirty ? photoURL.trim() : currentUser.photoURL || '',
+      ...(photoDirty ? { photoURL: photoURL.trim() } : {}),
     });
     if (!parsed.success) {
       setEditError(parsed.error.issues[0]?.message || 'تحقق من الحقول المدخلة.');

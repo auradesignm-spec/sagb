@@ -155,7 +155,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
       phoneLocal: phoneLocal.trim(),
       emergencyPhoneCountryCode: emergencyPhoneLocal.trim() ? emergencyPhoneCountryCode : '',
       emergencyPhoneLocal: emergencyPhoneLocal.trim(),
-      photoURL: photoDirty ? photoURL.trim() : member.photoURL || '',
+      ...(photoDirty ? { photoURL: photoURL.trim() } : {}),
       role: isSelf ? 'admin' : role,
       approvalStatus: isSelf ? 'approved' : approvalStatus,
     };

@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test from 'node:test';
 import {
   AVATAR_ACCESSORIES,
+  AVATAR_DATA_URL_MAX_BYTES,
+  AVATAR_DATA_URL_MAX_CHARS,
+  AVATAR_DATA_URL_MAX_DIM,
   buildAvatarStoragePath,
+  estimateDataUrlBytes,
   extractOwnStorageAvatarPath,
   getAvatarAccessoryStorageKey,
   isValidAvatarAccessory,
+  isValidFirestoreAvatarDataUrl,
   resolveSafePreservedPhotoUrl,
+  sanitizeStoredPhotoUrl,
+  toCompactExternalPhotoUrl,
   withAvatarVersion,
 } from './avatarAccessories.ts';
 
@@ -78,4 +87,73 @@ test('resolveSafePreservedPhotoUrl never wipes an existing photoURL unless expli
     'https://example.com/new.jpg'
   );
   assert.equal(resolveSafePreservedPhotoUrl('', 'https://example.com/old.jpg', true), '');
+  const dataUrl = `data:image/webp;base64,${'A'.repeat(4000)}`;
+  assert.equal(resolveSafePreservedPhotoUrl('', dataUrl), dataUrl);
+  assert.equal(resolveSafePreservedPhotoUrl('', dataUrl, true), '');
+});
+
+test('avatar compression limits match 192x192 and 65 KB budget', () => {
+  assert.equal(AVATAR_DATA_URL_MAX_DIM, 192);
+  assert.equal(AVATAR_DATA_URL_MAX_BYTES, 65 * 1024);
+  assert.ok(AVATAR_DATA_URL_MAX_CHARS >= Math.ceil((AVATAR_DATA_URL_MAX_BYTES * 4) / 3) + 32);
+  assert.ok(AVATAR_DATA_URL_MAX_CHARS <= 100_000);
+});
+
+test('estimateDataUrlBytes computes decoded byte size accurately', () => {
+  assert.equal(estimateDataUrlBytes('data:image/webp;base64,AAAA'), 3);
+  assert.equal(estimateDataUrlBytes('data:image/webp;base64,AAA='), 2);
+  assert.equal(estimateDataUrlBytes('data:image/webp;base64,AA=='), 1);
+  assert.equal(estimateDataUrlBytes('invalid'), 0);
+});
+
+test('isValidFirestoreAvatarDataUrl accepts compact WebP/JPEG/PNG and rejects SVG/oversized/malformed', () => {
+  const validWebp = `data:image/webp;base64,${'A'.repeat(2000)}`;
+  const validJpeg = `data:image/jpeg;base64,${'B'.repeat(2000)}`;
+  const validPng = `data:image/png;base64,${'C'.repeat(2000)}`;
+  const oversized = `data:image/webp;base64,${'A'.repeat(92_000)}`;
+  const svg = 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=';
+  const gif = `data:image/gif;base64,${'A'.repeat(200)}`;
+  const scriptLike = 'data:image/webp;base64,AAAA<script>';
+
+  assert.equal(isValidFirestoreAvatarDataUrl(validWebp), true);
+  assert.equal(isValidFirestoreAvatarDataUrl(validJpeg), true);
+  assert.equal(isValidFirestoreAvatarDataUrl(validPng), true);
+  assert.equal(isValidFirestoreAvatarDataUrl(oversized), false);
+  assert.equal(isValidFirestoreAvatarDataUrl(svg), false);
+  assert.equal(isValidFirestoreAvatarDataUrl(gif), false);
+  assert.equal(isValidFirestoreAvatarDataUrl(scriptLike), false);
+  assert.equal(isValidFirestoreAvatarDataUrl('https://example.com/a.jpg'), false);
+});
+
+test('sanitizeStoredPhotoUrl preserves full valid data URL without truncating at 1000 chars', () => {
+  const longValidWebp = `data:image/webp;base64,${'A'.repeat(12_000)}`;
+  assert.equal(sanitizeStoredPhotoUrl(longValidWebp), longValidWebp);
+  assert.equal(sanitizeStoredPhotoUrl('https://example.com/avatar.jpg'), 'https://example.com/avatar.jpg');
+  assert.equal(sanitizeStoredPhotoUrl('/assets/avatar.png'), '/assets/avatar.png');
+  assert.equal(sanitizeStoredPhotoUrl('javascript:alert(1)'), '');
+  assert.equal(sanitizeStoredPhotoUrl('data:image/svg+xml;base64,PHN2Zz4='), '');
+});
+
+test('toCompactExternalPhotoUrl excludes data URLs from secondary denormalized docs', () => {
+  const longValidWebp = `data:image/webp;base64,${'A'.repeat(4000)}`;
+  assert.equal(toCompactExternalPhotoUrl(longValidWebp), '');
+  assert.equal(toCompactExternalPhotoUrl('blob:https://app.local/123'), '');
+  assert.equal(toCompactExternalPhotoUrl('https://example.com/avatar.jpg'), 'https://example.com/avatar.jpg');
+  assert.equal(toCompactExternalPhotoUrl(`https://example.com/${'a'.repeat(600)}`, 500), '');
+});
+
+test('firestore.rules validates compressed avatar data URLs and avatarAccessory while locking privileged fields', () => {
+  const rules = readFileSync(resolve(process.cwd(), 'firestore.rules'), 'utf8');
+  assert.match(rules, /data:image\/\(webp\|jpeg\|png\);base64,\[A-Za-z0-9\+\/=\]\+\$/);
+  assert.match(rules, /data\.photoURL\.size\(\)\s*<=\s*100000/);
+  assert.match(rules, /data\.avatarAccessory in \['none', 'medal', 'necktie', 'hair-clip'\]/);
+  assert.match(
+    rules,
+    /affectedKeys\(\)\.hasOnly\(\['displayName', 'title', 'photoURL', 'photoUpdatedAt', 'avatarAccessory', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt'\]\)/
+  );
+  // Privileged fields remain strictly locked on self-updates
+  assert.match(rules, /incoming\(\)\.role == existing\(\)\.role/);
+  assert.match(rules, /incoming\(\)\.points == existing\(\)\.points/);
+  assert.match(rules, /incoming\(\)\.assignedDepartments == existing\(\)\.assignedDepartments/);
+  assert.match(rules, /incoming\(\)\.permissions == existing\(\)\.permissions/);
 });

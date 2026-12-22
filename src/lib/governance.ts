@@ -265,3 +265,94 @@ export function mapGovernanceErrorMessage(err: unknown, lang: 'ar' | 'en' = 'ar'
     ? 'Operation could not be completed. Please try again.'
     : 'تعذّر إتمام العملية حالياً. يرجى المحاولة مجدداً.';
 }
+
+export interface FirestoreErrorDetails {
+  code: string;
+  message: string;
+  status: number | null;
+}
+
+export function extractFirestoreErrorDetails(err: unknown): FirestoreErrorDetails {
+  const rec = typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : null;
+  const code = rec && typeof rec.code === 'string' && rec.code ? rec.code : 'unknown';
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  const status =
+    rec && typeof rec.status === 'number' && Number.isFinite(rec.status) ? rec.status : null;
+  return { code, message, status };
+}
+
+export function formatFirestoreOperationError(
+  err: unknown,
+  options: {
+    lang?: 'ar' | 'en';
+    actionAr: string;
+    actionEn: string;
+    moduleLabelAr: string;
+    moduleLabelEn: string;
+    draftSaved?: boolean;
+  }
+): string {
+  const { code, message, status } = extractFirestoreErrorDetails(err);
+  const lang = options.lang || 'ar';
+  const isEn = lang === 'en';
+  const msgLower = message.toLowerCase();
+  const draftSuffix = options.draftSaved
+    ? isEn
+      ? ' Your draft is saved.'
+      : ' مسودتك محفوظة.'
+    : '';
+  const statusTag = status !== null ? `, HTTP ${status}` : '';
+
+  if (
+    code === 'permission-denied' ||
+    msgLower.includes('permission-denied') ||
+    msgLower.includes('missing or insufficient permissions')
+  ) {
+    return isEn
+      ? `Permission denied (permission-denied${statusTag}). Ensure updated Firestore rules are published and your account has ${options.moduleLabelEn} access.${draftSuffix}`
+      : `تم رفض الصلاحية (permission-denied${statusTag}). تأكد من نشر قواعد Firestore المحدّثة وصلاحية ${options.moduleLabelAr} لحسابك.${draftSuffix}`;
+  }
+
+  if (
+    code === 'failed-precondition' ||
+    msgLower.includes('requires an index') ||
+    msgLower.includes('index is currently building')
+  ) {
+    return isEn
+      ? `Required database precondition or Firestore index is not ready (${code}${statusTag}). This is not a permissions error.${draftSuffix}`
+      : `تعذّر إتمام ${options.actionAr} بسبب فهرس أو شرط قاعدة البيانات (${code}${statusTag}) — وليست مشكلة صلاحيات.${draftSuffix}`;
+  }
+
+  if (code === 'invalid-argument') {
+    return isEn
+      ? `Invalid data sent while trying to ${options.actionEn} (invalid-argument${statusTag}). Check required fields and lengths.${draftSuffix}`
+      : `البيانات المرسلة أثناء ${options.actionAr} غير صالحة (invalid-argument${statusTag}). راجع الحقول المطلوبة وأطوالها.${draftSuffix}`;
+  }
+
+  if (code === 'unauthenticated') {
+    return isEn
+      ? `Session expired (unauthenticated${statusTag}). Please sign in again.${draftSuffix}`
+      : `انتهت جلسة تسجيل الدخول (unauthenticated${statusTag}). يرجى إعادة تسجيل الدخول.${draftSuffix}`;
+  }
+
+  if (code === 'resource-exhausted' || msgLower.includes('quota exceeded')) {
+    return isEn
+      ? `Database quota temporarily exceeded (${code}${statusTag}). Please try again later.${draftSuffix}`
+      : `تم بلوغ الحد اليومي المؤقت لقاعدة البيانات (${code}${statusTag}). يرجى المحاولة لاحقاً.${draftSuffix}`;
+  }
+
+  if (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    msgLower.includes('offline') ||
+    msgLower.includes('network')
+  ) {
+    return isEn
+      ? `Connection issue while trying to ${options.actionEn} (${code}${statusTag}). Check your internet and retry.${draftSuffix}`
+      : `مشكلة اتصال أثناء ${options.actionAr} (${code}${statusTag}). تحقق من الاتصال بالإنترنت وأعد المحاولة.${draftSuffix}`;
+  }
+
+  return isEn
+    ? `Could not ${options.actionEn} (${code}${statusTag}).${draftSuffix}`
+    : `تعذّر ${options.actionAr} (${code}${statusTag}).${draftSuffix}`;
+}

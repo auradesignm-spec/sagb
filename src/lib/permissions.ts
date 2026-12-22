@@ -11,6 +11,7 @@ export type PermissionSubject = Pick<
   MemberProfile,
   'role' | 'departmentIds' | 'headDepartmentIds'
 > & {
+  uid?: string;
   email?: string | null;
   assignedDepartments?: DepartmentSlug[];
   permissions?: UserPermissions;
@@ -100,6 +101,67 @@ export function canAccessManagement(
 ): boolean {
   if (!user) return false;
   return isAdmin(user) || isDepartmentManagerRole(user.role);
+}
+
+export type LeaderboardPool = 'team' | 'management';
+
+export const LEADERBOARD_TAB_STORAGE_KEY = 'sagb_leaderboard_tab';
+
+/**
+ * Single deterministic classifier for the split leaderboards:
+ * - Management / Leadership pool (`true`): 3 primary admins, `role === 'admin'`,
+ *   `executive`, `department_head`, `deputy_head`, and legacy `head`.
+ * - Team Members pool (`false`): regular `member`s only.
+ */
+export function isManagementLeader(
+  user: (Pick<MemberProfile, 'role'> & { email?: string | null }) | null | undefined
+): boolean {
+  if (!user) return false;
+  return isAdmin(user) || isExecutive(user) || isDepartmentManagerRole(user.role);
+}
+
+type LeaderboardMemberSortFields = {
+  points: number;
+  displayName: string;
+  stats?: { tasksCompleted?: number };
+};
+
+/**
+ * Deterministic leaderboard comparator:
+ * points (descending) -> stats.tasksCompleted (descending) -> displayName (Arabic locale).
+ */
+export function compareLeaderboardMembers(
+  a: LeaderboardMemberSortFields,
+  b: LeaderboardMemberSortFields
+): number {
+  const scoreDiff = (b.points ?? 0) - (a.points ?? 0);
+  if (scoreDiff !== 0) return scoreDiff;
+  const tasksDiff = (b.stats?.tasksCompleted ?? 0) - (a.stats?.tasksCompleted ?? 0);
+  if (tasksDiff !== 0) return tasksDiff;
+  return (a.displayName || '').localeCompare(b.displayName || '', 'ar');
+}
+
+/**
+ * Splits members strictly into non-overlapping Team Members and Management Leaders pools.
+ * Never mutates the input array and never injects a viewer into the wrong pool.
+ */
+export function splitLeaderboardMembers<
+  T extends Pick<MemberProfile, 'role'> & LeaderboardMemberSortFields & {
+    email?: string | null;
+  }
+>(members: T[]): { teamMembers: T[]; managementLeaders: T[] } {
+  const teamMembers: T[] = [];
+  const managementLeaders: T[] = [];
+  for (const member of members) {
+    if (isManagementLeader(member)) {
+      managementLeaders.push(member);
+    } else {
+      teamMembers.push(member);
+    }
+  }
+  teamMembers.sort(compareLeaderboardMembers);
+  managementLeaders.sort(compareLeaderboardMembers);
+  return { teamMembers, managementLeaders };
 }
 
 /**
@@ -284,4 +346,89 @@ export function canManageDepartment(
     return true;
   }
   return Array.isArray(user.headDepartmentIds) && user.headDepartmentIds.includes(deptId);
+}
+
+/**
+ * Single-source predicate: who can create a new Idea inside `ideas`.
+ * - Global Admins (`admin` / exact 3 primary admin emails)
+ * - Explicit `permissions.ideas === 'edit'` (even if not in departmentIds)
+ * - Explicit `permissions.ideas === 'none' | 'view'` -> DENIED
+ * - Department Heads / Deputies assigned to `ideas`
+ * - Members assigned to `ideas` (default module access is 'edit')
+ */
+export function canCreateIdea(
+  user: Partial<PermissionSubject> | null | undefined
+): boolean {
+  if (!user) return false;
+  if (isAdmin(user as Pick<MemberProfile, 'role'> & { email?: string | null })) return true;
+  const override = user.permissions?.ideas;
+  if (override === 'none' || override === 'view') return false;
+  if (override === 'edit') return true;
+  return canManageDepartment(user, 'ideas') || getAssignedDepartments(user).includes('ideas');
+}
+
+/**
+ * Single-source predicate: who can edit/curate an Idea inside `ideas`.
+ * - Global Admins
+ * - Explicit `permissions.ideas === 'edit'`
+ * - Explicit `permissions.ideas === 'none' | 'view'` -> DENIED
+ * - Ideas Department Heads / Deputies (`canManageDepartment(user, 'ideas')`)
+ * - The idea author editing their own idea content when they have Ideas edit access
+ */
+export function canEditIdea(
+  user: Partial<PermissionSubject> | null | undefined,
+  idea?: { authorId?: string | null } | null
+): boolean {
+  if (!user) return false;
+  if (isAdmin(user as Pick<MemberProfile, 'role'> & { email?: string | null })) return true;
+  const override = user.permissions?.ideas;
+  if (override === 'none' || override === 'view') return false;
+  if (override === 'edit') return true;
+  if (canManageDepartment(user, 'ideas')) return true;
+  return Boolean(
+    idea?.authorId &&
+      user.uid &&
+      idea.authorId === user.uid &&
+      getAssignedDepartments(user).includes('ideas')
+  );
+}
+
+/**
+ * Single-source predicate: who can create a new Planning task inside `planning`.
+ * - Global Admins
+ * - Explicit `permissions.planning === 'edit'`
+ * - Explicit `permissions.planning === 'none' | 'view'` -> DENIED
+ * - Planning Department Heads / Deputies
+ */
+export function canCreatePlan(
+  user: Partial<PermissionSubject> | null | undefined
+): boolean {
+  if (!user) return false;
+  if (isAdmin(user as Pick<MemberProfile, 'role'> & { email?: string | null })) return true;
+  const override = user.permissions?.planning;
+  if (override === 'none' || override === 'view') return false;
+  if (override === 'edit') return true;
+  return canManageDepartment(user, 'planning');
+}
+
+/**
+ * Single-source predicate: who can edit a Planning task or update its status.
+ * - Global Admins
+ * - Explicit `permissions.planning === 'edit'`
+ * - Explicit `permissions.planning === 'none'` -> DENIED
+ * - Planning Department Heads / Deputies (unless explicitly overridden to 'view')
+ * - The assigned member updating their own task's status (unless overridden to 'none')
+ */
+export function canEditPlan(
+  user: Partial<PermissionSubject> | null | undefined,
+  task?: { assigneeId?: string | null; departmentId?: DepartmentSlug | null } | null
+): boolean {
+  if (!user) return false;
+  if (isAdmin(user as Pick<MemberProfile, 'role'> & { email?: string | null })) return true;
+  const dept: DepartmentSlug = task?.departmentId || 'planning';
+  const override = dept === 'planning' ? user.permissions?.planning : undefined;
+  if (override === 'none') return false;
+  if (override === 'edit') return true;
+  if (override !== 'view' && canManageDepartment(user, dept)) return true;
+  return Boolean(task?.assigneeId && user.uid && task.assigneeId === user.uid);
 }

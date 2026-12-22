@@ -32,7 +32,7 @@ import {
   pickText,
   useLang,
 } from '../lib/i18n';
-import { getModuleAccess } from '../lib/permissions';
+import { canCreateIdea } from '../lib/permissions';
 import {
   canAccessDepartment,
   canExportIdeasPdf,
@@ -271,7 +271,7 @@ export const IdeasDeptView: React.FC = () => {
   const isAdmin = isAdminUser(currentUser);
   const isHead = isDepartmentHead(currentUser, 'ideas');
   const canExport = canExportIdeasPdf(currentUser);
-  const canEditIdeas = getModuleAccess(currentUser, 'ideas') === 'edit';
+  const canEditIdeas = canCreateIdea(currentUser);
 
   const sourceList = activeTab === 'featured' ? featuredIdeas : ideas;
 
@@ -641,7 +641,7 @@ export const IdeasDeptView: React.FC = () => {
                     'Be the first to share a new idea or adjust your filters.'
                   )}
             </p>
-            {activeTab === 'feed' && (
+            {activeTab === 'feed' && canEditIdeas && (
               <button
                 type="button"
                 onClick={() => setSuggestOpen(true)}

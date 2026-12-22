@@ -81,6 +81,12 @@ export function canWriteInDepartment(
 ): boolean {
   if (!user) return false;
   if (isTopManagement(user)) return true;
+  if (deptSlug === 'ideas' && user.permissions?.ideas !== undefined) {
+    return user.permissions.ideas === 'edit';
+  }
+  if (deptSlug === 'planning' && user.permissions?.planning !== undefined) {
+    return user.permissions.planning === 'edit';
+  }
   if (permCanManageDepartment(user, deptSlug)) return true;
   return getAssignedDepartments(user).includes(deptSlug) && user.writeDepartmentIds.includes(deptSlug);
 }

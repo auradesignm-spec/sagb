@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Building2,
@@ -25,6 +25,12 @@ import {
   isAdminUser,
   isDepartmentHead,
 } from '../lib/rbac';
+import {
+  isManagementLeader,
+  LEADERBOARD_TAB_STORAGE_KEY,
+  splitLeaderboardMembers,
+  type LeaderboardPool,
+} from '../lib/permissions';
 import type { AppRoute, DepartmentSlug } from '../types/sagb';
 import { ActiveChallengeBanner } from './ActiveChallengeBanner';
 import { AvatarWithFlame } from './AvatarWithFlame';
@@ -62,15 +68,39 @@ export const DashboardView: React.FC = () => {
 
   const lang = useLang();
   const isEn = lang === 'en';
+  const [leaderboardTab, setLeaderboardTab] = useState<LeaderboardPool>('team');
+  const { teamMembers, managementLeaders } = useMemo(
+    () => splitLeaderboardMembers(members),
+    [members]
+  );
+
   if (!currentUser) return null;
 
   const isAdmin = isAdminUser(currentUser);
+  const canViewManagementLeaderboard = isManagementLeader(currentUser);
+  const activeLeaderboardTab: LeaderboardPool = canViewManagementLeaderboard
+    ? leaderboardTab
+    : 'team';
+  const activeLeaderboardPool =
+    activeLeaderboardTab === 'management' ? managementLeaders : teamMembers;
+  const topMembers = activeLeaderboardPool.slice(0, 4);
+
   const myTier = calculateTier(currentUser.points);
   const totalPointsAwarded = pointsLedger.reduce(
     (sum, entry) => (entry.delta > 0 ? sum + entry.delta : sum),
     0
   );
-  const topMembers = [...members].sort((a, b) => b.points - a.points).slice(0, 4);
+
+  const handleOpenFullLeaderboard = () => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem(LEADERBOARD_TAB_STORAGE_KEY, activeLeaderboardTab);
+      } catch {
+        // Ignore storage errors in private browsing
+      }
+    }
+    setActiveRoute('admin-points');
+  };
 
   const primaryAction: { label: string; route: AppRoute } = isAdmin
     ? { label: pickText(lang, 'إدارة الصلاحيات', 'Manage Roles'), route: 'admin-roles' }
@@ -337,18 +367,57 @@ export const DashboardView: React.FC = () => {
           animate="show"
           className="lg:col-span-5 sagb-panel rounded-xl p-6"
         >
-          <div className="flex items-center justify-between mb-5">
-            <h3 className="text-lg font-extrabold text-[var(--text)] flex items-center gap-2">
-              <Trophy className="w-4 h-4 text-[#630404] sagb-float" />
-              <span>{pickText(lang, 'لوحة الصدارة', 'Leaderboard')}</span>
-            </h3>
-            <button
-              type="button"
-              onClick={() => setActiveRoute('admin-points')}
-              className="text-xs font-extrabold text-[#630404] hover:underline cursor-pointer"
-            >
-              {pickText(lang, 'عرض الكل', 'View All')}
-            </button>
+          <div className="space-y-3 mb-5">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-lg font-extrabold text-[var(--text)] flex items-center gap-2 min-w-0">
+                <Trophy className="w-4 h-4 text-[#630404] sagb-float shrink-0" />
+                <span className="truncate">
+                  {activeLeaderboardTab === 'management'
+                    ? pickText(lang, 'متصدرو إدارة ساجب', 'SAGB Management Leaders')
+                    : pickText(lang, 'متصدرو فريق ساجب', 'SAGB Team Leaders')}
+                </span>
+              </h3>
+              <button
+                type="button"
+                onClick={handleOpenFullLeaderboard}
+                className="text-xs font-extrabold text-[#630404] hover:underline cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {pickText(lang, 'عرض الكل', 'View All')}
+              </button>
+            </div>
+
+            {canViewManagementLeaderboard && (
+              <div
+                role="tablist"
+                aria-label={pickText(lang, 'تصفية لوحة الصدارة', 'Leaderboard pool filter')}
+                className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--hover-bg)] border border-[var(--border-subtle)]"
+              >
+                {(
+                  [
+                    { id: 'team', ar: 'متصدرو الفريق', en: 'Team Members' },
+                    { id: 'management', ar: 'متصدرو الإدارة', en: 'Management' },
+                  ] as const
+                ).map((tab) => {
+                  const active = activeLeaderboardTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setLeaderboardTab(tab.id)}
+                      className={`py-1.5 px-2.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[#630404] text-white shadow-sm'
+                          : 'text-[var(--text)] opacity-70 hover:opacity-100'
+                      }`}
+                    >
+                      {isEn ? tab.en : tab.ar}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
           <div className="divide-y divide-[var(--border-subtle)]">
             {topMembers.map((member, index) => (
@@ -386,6 +455,21 @@ export const DashboardView: React.FC = () => {
                 </span>
               </div>
             ))}
+            {topMembers.length === 0 && (
+              <div className="py-8 text-center text-sm text-[var(--text)] opacity-65">
+                {activeLeaderboardTab === 'management'
+                  ? pickText(
+                      lang,
+                      'لا يوجد قياديون مسجلون في هذه اللوحة حالياً.',
+                      'No management leaders in this leaderboard yet.'
+                    )
+                  : pickText(
+                      lang,
+                      'لا يوجد أعضاء فريق في هذه اللوحة حالياً.',
+                      'No team members in this leaderboard yet.'
+                    )}
+              </div>
+            )}
           </div>
         </motion.div>
       </section>

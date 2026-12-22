@@ -31,9 +31,7 @@ import {
 } from 'firebase/firestore';
 import {
   deleteObject,
-  getDownloadURL,
   ref as storageRef,
-  uploadBytesResumable,
 } from 'firebase/storage';
 import { INITIAL_DEPARTMENTS } from '../data/seedData';
 import {
@@ -61,10 +59,18 @@ import { dispatchNotificationEvent } from '../lib/notifications';
 import { triggerCelebration } from '../lib/celebration';
 import {
   canAccessDepartment,
+  canCreateIdea,
+  canCreatePlan,
+  canEditIdea,
+  canEditPlan,
   canManageDepartment,
   isAdmin as isAdminPermission,
   sanitizePermissionsOverride,
 } from '../lib/permissions';
+import {
+  extractFirestoreErrorDetails,
+  formatFirestoreOperationError,
+} from '../lib/governance';
 import {
   canPromoteToHead,
   computeEffectiveRole,
@@ -92,11 +98,15 @@ import {
   saveLocalBrandingLogo,
 } from '../lib/localLogoStore';
 import {
-  buildAvatarStoragePath,
   clearLocalAvatar,
   extractOwnStorageAvatarPath,
-  MAX_PHOTO_URL_LENGTH,
+  isValidAvatarAccessory,
+  isValidFirestoreAvatarDataUrl,
   resolveSafePreservedPhotoUrl,
+  sanitizeStoredPhotoUrl,
+  saveAvatarAccessory,
+  toCompactExternalPhotoUrl,
+  type AvatarAccessoryId,
   type PreparedAvatarUpload,
 } from '../lib/avatarAccessories';
 import { IDEA_CATEGORIES } from '../config/ideaFormFields';
@@ -253,6 +263,11 @@ interface PortalContextValue {
     localFallback?: boolean;
     error?: string;
   }>;
+  saveMyAvatarProfile: (input: {
+    photoURL?: string;
+    avatarAccessory?: AvatarAccessoryId;
+    explicitRemove?: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
   updateMyAvatarUrl: (
     photoURL: string,
     options?: { explicitRemove?: boolean }
@@ -440,8 +455,14 @@ function mapMemberDoc(data: Record<string, unknown>): MemberProfile {
     uid: String(data.uid || ''),
     displayName: String(data.displayName || 'عضو ساجب'),
     title: String(data.title || 'عضو الفريق'),
-    photoURL: typeof data.photoURL === 'string' && data.photoURL.trim() ? data.photoURL.trim() : undefined,
+    photoURL:
+      typeof data.photoURL === 'string' && data.photoURL.trim()
+        ? sanitizeStoredPhotoUrl(data.photoURL) || undefined
+        : undefined,
     ...(data.photoUpdatedAt ? { photoUpdatedAt: normalizeTimestamp(data.photoUpdatedAt) } : {}),
+    ...(isValidAvatarAccessory(data.avatarAccessory)
+      ? { avatarAccessory: data.avatarAccessory }
+      : {}),
     role,
     approvalStatus,
     onboardingCompleted,
@@ -1218,7 +1239,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (profile.photoURL) {
             clearLocalAvatar(user.uid);
           } else if (!profile.photoUpdatedAt && user.photoURL && user.photoURL.trim()) {
-            profile = { ...profile, photoURL: user.photoURL.trim().slice(0, MAX_PHOTO_URL_LENGTH) };
+            const safeAuthPhoto = sanitizeStoredPhotoUrl(user.photoURL);
+            if (safeAuthPhoto) {
+              profile = { ...profile, photoURL: safeAuthPhoto };
+            }
+          }
+          if (profile.avatarAccessory) {
+            saveAvatarAccessory(user.uid, profile.avatarAccessory);
           }
 
           // Ensure bootstrap admin always has approved admin privileges across all departments
@@ -2111,11 +2138,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         isAdmin && parsed.data.title
           ? sanitizePlainText(parsed.data.title).slice(0, 80)
           : currentUser.title;
-      const cleanPhoto = resolveSafePreservedPhotoUrl(
-        parsed.data.photoURL,
-        currentUser.photoURL,
-        parsed.data.photoURL === ''
-      ).slice(0, MAX_PHOTO_URL_LENGTH);
+      const cleanPhoto = sanitizeStoredPhotoUrl(
+        resolveSafePreservedPhotoUrl(
+          parsed.data.photoURL,
+          currentUser.photoURL,
+          parsed.data.photoURL === ''
+        )
+      );
       const fullPhone = formatFullPhone(parsed.data.phoneCountryCode, parsed.data.phoneLocal).slice(
         0,
         24
@@ -2288,159 +2317,133 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       error?: string;
     }> => {
       if (!fbUser) {
-        return { ok: false, error: 'يجب تسجيل الدخول أولاً لرفع الصورة الشخصية.' };
+        return { ok: false, error: 'يجب تسجيل الدخول أولاً لحفظ الصورة الشخصية.' };
       }
 
-      const dataBase64 = typeof input === 'string' ? input : input.dataUrl;
-      const preparedBlob = typeof input === 'string' ? null : input.blob;
-      const preparedExt = typeof input === 'string' ? 'jpg' : input.extension;
-      const preparedContentType = typeof input === 'string' ? 'image/jpeg' : input.contentType;
-
-      // 1) Primary persistent cloud upload: Firebase Storage (owner-scoped versioned path, 7s cap)
-      let storageErrorCode = '';
-      if (preparedBlob) {
-        try {
-          const objectPath = buildAvatarStoragePath(fbUser.uid, preparedExt, Date.now());
-          const fileRef = storageRef(storage, objectPath);
-          const task = uploadBytesResumable(fileRef, preparedBlob, {
-            contentType: preparedContentType,
-            cacheControl: 'public,max-age=31536000,immutable',
-          });
-          await new Promise<void>((resolve, reject) => {
-            const timer = window.setTimeout(() => {
-              try {
-                task.cancel();
-              } catch {
-                // Ignore cancel error
-              }
-              reject(new Error('storage/timeout'));
-            }, 7000);
-            task.on(
-              'state_changed',
-              undefined,
-              (err) => {
-                window.clearTimeout(timer);
-                reject(err);
-              },
-              () => {
-                window.clearTimeout(timer);
-                resolve();
-              }
-            );
-          });
-          const downloadUrl = await getDownloadURL(fileRef);
-          clearLocalAvatar(fbUser.uid);
-          return { ok: true, url: downloadUrl, storageProvider: 'firebase' };
-        } catch (storageErr) {
-          storageErrorCode =
-            (storageErr as { code?: string; message?: string })?.code ||
-            (storageErr as { message?: string })?.message ||
-            'unknown';
-          console.warn(
-            '[SAGB Storage] Avatar upload fell back from Firebase Storage:',
-            storageErrorCode
-          );
-        }
-      }
-
-      // 2) Secondary backup: authenticated Express upload endpoint (if available)
-      try {
-        const token = await fbUser.getIdToken();
-        const res = await fetch('/api/avatars/upload', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ dataBase64 }),
-        });
-        const contentType = res.headers.get('content-type') || '';
-        const isJson = contentType.includes('application/json');
-        const payload = isJson
-          ? ((await res.json()) as { url?: string; error?: string })
-          : {};
-
-        if (res.ok && payload.url) {
-          clearLocalAvatar(fbUser.uid);
-          return { ok: true, url: payload.url, storageProvider: 'server' };
-        }
-
+      const dataBase64 = typeof input === 'string' ? input.trim() : input.dataUrl.trim();
+      if (!isValidFirestoreAvatarDataUrl(dataBase64)) {
         return {
           ok: false,
           error:
-            payload.error ||
-            'تعذّر رفع الصورة الشخصية إلى التخزين السحابي حالياً. تأكد من تفعيل Firebase Storage وصلاحيات الحفظ.',
-        };
-      } catch {
-        return {
-          ok: false,
-          error:
-            'تعذّر الاتصال بخدمة تخزين الصور السحابية. تحقّق من الاتصال بالإنترنت أو تفعيل Firebase Storage.',
+            'حجم الصورة أو صيغتها غير مناسبة للحفظ المجاني. الحد الأقصى 65 KB بصيغة WebP أو JPEG أو PNG.',
         };
       }
+
+      clearLocalAvatar(fbUser.uid);
+      return { ok: true, url: dataBase64 };
     },
     [fbUser]
   );
 
-  const updateMyAvatarUrl = useCallback(
-    async (
-      photoURL: string,
-      options?: { explicitRemove?: boolean }
-    ): Promise<{ ok: boolean; error?: string }> => {
+  const saveMyAvatarProfile = useCallback(
+    async (input: {
+      photoURL?: string;
+      avatarAccessory?: AvatarAccessoryId;
+      explicitRemove?: boolean;
+    }): Promise<{ ok: boolean; error?: string }> => {
       if (!fbUser || !currentUser) {
         return { ok: false, error: 'يجب تسجيل الدخول أولاً.' };
       }
+
       const previousPhoto = (currentUser.photoURL || '').trim();
-      const rawCandidate = photoURL.trim().slice(0, MAX_PHOTO_URL_LENGTH);
-      const nextPhoto = resolveSafePreservedPhotoUrl(
-        rawCandidate,
-        previousPhoto,
-        Boolean(options?.explicitRemove)
-      );
-      if (nextPhoto === previousPhoto && !options?.explicitRemove) {
+      const shouldUpdatePhoto = input.photoURL !== undefined || Boolean(input.explicitRemove);
+      let nextPhoto = previousPhoto;
+
+      if (shouldUpdatePhoto) {
+        const rawCandidate = typeof input.photoURL === 'string' ? input.photoURL.trim() : '';
+        const preserved = resolveSafePreservedPhotoUrl(
+          rawCandidate,
+          previousPhoto,
+          Boolean(input.explicitRemove)
+        );
+        if (preserved) {
+          const validated = sanitizeStoredPhotoUrl(preserved);
+          if (!validated) {
+            return {
+              ok: false,
+              error:
+                'الصورة غير صالحة أو تتجاوز الحد المسموح (65 KB مضغوطة WebP/JPEG/PNG أو رابط https:// صحيح).',
+            };
+          }
+          nextPhoto = validated;
+        } else {
+          nextPhoto = '';
+        }
+      }
+
+      const hasValidAccessory =
+        input.avatarAccessory !== undefined && isValidAvatarAccessory(input.avatarAccessory);
+      const nextAccessory = hasValidAccessory ? input.avatarAccessory : undefined;
+      const photoChanged =
+        shouldUpdatePhoto && (nextPhoto !== previousPhoto || Boolean(input.explicitRemove));
+      const accessoryChanged =
+        nextAccessory !== undefined && nextAccessory !== (currentUser.avatarAccessory ?? 'none');
+
+      if (!photoChanged && !accessoryChanged) {
         return { ok: true };
       }
-      if (
-        nextPhoto &&
-        !/^(\/api\/avatars\/file\/[a-f0-9\-]{8,64}\.(png|webp|jpg|jpeg|gif)|\/assets\/[a-zA-Z0-9_\-./]+|https?:\/\/.+)$/.test(
-          nextPhoto
-        )
-      ) {
-        return { ok: false, error: 'رابط الصورة غير صالح. ارفع صورة أو أدخل رابط https:// صحيح.' };
+
+      const patch: Record<string, unknown> = {
+        updatedAt: serverTimestamp(),
+      };
+      if (photoChanged) {
+        patch.photoURL = nextPhoto;
+        patch.photoUpdatedAt = serverTimestamp();
+      }
+      if (nextAccessory !== undefined && (accessoryChanged || currentUser.avatarAccessory === undefined)) {
+        patch.avatarAccessory = nextAccessory;
       }
 
+      const memberDocRef = doc(db, 'members', fbUser.uid);
       try {
-        await updateDoc(doc(db, 'members', fbUser.uid), {
-          photoURL: nextPhoto,
-          photoUpdatedAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          await updateDoc(memberDocRef, patch);
+        } catch (firstErr) {
+          const firstDetails = extractFirestoreErrorDetails(firstErr);
+          if (firstDetails.code === 'permission-denied' && auth.currentUser) {
+            await auth.currentUser.getIdToken(true);
+            await updateDoc(memberDocRef, patch);
+          } else {
+            throw firstErr;
+          }
+        }
         trackWrite(1);
 
-        // Sync Firebase Auth profile so subsequent logins/sessions share the same single source of truth
-        try {
-          await updateProfile(fbUser, { photoURL: nextPhoto || null });
-        } catch (authSyncErr) {
-          console.warn('[SAGB Auth] Non-blocking Auth photoURL sync skipped:', authSyncErr);
+        // Sync Firebase Auth only for external HTTPS URLs (Auth rejects large base64 data URLs)
+        if (photoChanged) {
+          const externalUrl = toCompactExternalPhotoUrl(nextPhoto, 1000);
+          if (externalUrl || nextPhoto === '') {
+            try {
+              await updateProfile(fbUser, { photoURL: externalUrl || null });
+            } catch (authSyncErr) {
+              console.warn('[SAGB Auth] Non-blocking Auth photoURL sync skipped:', authSyncErr);
+            }
+          }
+
+          // Best-effort cleanup of replaced legacy Firebase Storage avatar owned by this user
+          const oldStoragePath = extractOwnStorageAvatarPath(previousPhoto, fbUser.uid);
+          const newStoragePath = extractOwnStorageAvatarPath(nextPhoto, fbUser.uid);
+          if (oldStoragePath && oldStoragePath !== newStoragePath) {
+            void deleteObject(storageRef(storage, oldStoragePath)).catch(() => {
+              // Non-blocking cleanup
+            });
+          }
+          clearLocalAvatar(fbUser.uid);
         }
 
-        // Best-effort cleanup of replaced Firebase Storage avatar owned by this exact user
-        const oldStoragePath = extractOwnStorageAvatarPath(previousPhoto, fbUser.uid);
-        const newStoragePath = extractOwnStorageAvatarPath(nextPhoto, fbUser.uid);
-        if (oldStoragePath && oldStoragePath !== newStoragePath) {
-          void deleteObject(storageRef(storage, oldStoragePath)).catch(() => {
-            // Non-blocking cleanup
-          });
+        if (nextAccessory !== undefined) {
+          saveAvatarAccessory(fbUser.uid, nextAccessory);
         }
 
-        clearLocalAvatar(fbUser.uid);
         const nowIso = new Date().toISOString();
         setCurrentUser((prev) =>
           prev
             ? {
                 ...prev,
-                photoURL: nextPhoto || undefined,
-                photoUpdatedAt: nowIso,
+                ...(photoChanged
+                  ? { photoURL: nextPhoto || undefined, photoUpdatedAt: nowIso }
+                  : {}),
+                ...(nextAccessory !== undefined ? { avatarAccessory: nextAccessory } : {}),
                 updatedAt: nowIso,
               }
             : prev
@@ -2450,8 +2453,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             m.uid === fbUser.uid
               ? {
                   ...m,
-                  photoURL: nextPhoto || undefined,
-                  photoUpdatedAt: nowIso,
+                  ...(photoChanged
+                    ? { photoURL: nextPhoto || undefined, photoUpdatedAt: nowIso }
+                    : {}),
+                  ...(nextAccessory !== undefined ? { avatarAccessory: nextAccessory } : {}),
                   updatedAt: nowIso,
                 }
               : m
@@ -2459,11 +2464,27 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
         return { ok: true };
       } catch (err) {
-        console.error('updateMyAvatarUrl failed:', err);
-        return { ok: false, error: 'تعذّر حفظ الصورة الشخصية في حسابك حالياً.' };
+        const details = extractFirestoreErrorDetails(err);
+        console.error('saveMyAvatarProfile failed:', details.code, err);
+        return {
+          ok: false,
+          error:
+            details.code === 'permission-denied'
+              ? 'رُفض حفظ الصورة/الإكسسوار من قواعد الأمان في Firestore. تأكد من نشر أحدث ملف firestore.rules.'
+              : 'تعذّر حفظ الصورة أو الإكسسوار في حسابك حالياً.',
+        };
       }
     },
     [currentUser, fbUser]
+  );
+
+  const updateMyAvatarUrl = useCallback(
+    async (
+      photoURL: string,
+      options?: { explicitRemove?: boolean }
+    ): Promise<{ ok: boolean; error?: string }> =>
+      saveMyAvatarProfile({ photoURL, explicitRemove: options?.explicitRemove }),
+    [saveMyAvatarProfile]
   );
 
   const loadMemberPrivateInfo = useCallback(
@@ -2525,10 +2546,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const cleanEmail = data.email.trim().slice(0, 160);
       const cleanPhoto =
         data.photoURL === undefined
-          ? (target.photoURL || '')
-          : resolveSafePreservedPhotoUrl(data.photoURL, target.photoURL, false).slice(
-              0,
-              MAX_PHOTO_URL_LENGTH
+          ? target.photoURL || ''
+          : sanitizeStoredPhotoUrl(
+              resolveSafePreservedPhotoUrl(data.photoURL, target.photoURL, false)
             );
       const hasPhone = Boolean((data.phoneLocal || '').trim() && data.phoneCountryCode);
       const fullPhone = hasPhone
@@ -2695,7 +2715,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               };
               if (nameChanged) jrPayload.displayName = cleanName;
               if (titleChanged) jrPayload.title = cleanTitle;
-              if (photoChanged) jrPayload.photoURL = cleanPhoto;
+              if (photoChanged) jrPayload.photoURL = toCompactExternalPhotoUrl(cleanPhoto);
               if (statusChanged) jrPayload.status = data.approvalStatus;
               if (emailForPrivate && emailForPrivate !== existingJr.email) {
                 jrPayload.email = emailForPrivate;
@@ -2746,7 +2766,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   };
                   if (nameChanged) baseJr.displayName = cleanName;
                   if (titleChanged) baseJr.title = cleanTitle;
-                  if (photoChanged) baseJr.photoURL = cleanPhoto;
+                  if (photoChanged) baseJr.photoURL = toCompactExternalPhotoUrl(cleanPhoto);
                   if (statusChanged) baseJr.status = data.approvalStatus;
                   if (emailForPrivate && emailForPrivate !== existingJr.email) {
                     baseJr.email = emailForPrivate;
@@ -3303,12 +3323,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           )
         );
         setMembers((prev) => {
-          const exists = prev.some((m) => m.uid === input.uid);
+          const existingMember = prev.find((m) => m.uid === input.uid);
+          const exists = Boolean(existingMember);
           const approvedProfile: MemberProfile = {
             uid: input.uid,
             displayName: req.displayName,
             title: cleanTitle,
-            photoURL: req.photoURL,
+            photoURL:
+              resolveSafePreservedPhotoUrl(req.photoURL, existingMember?.photoURL, false) ||
+              undefined,
+            ...(existingMember?.photoUpdatedAt
+              ? { photoUpdatedAt: existingMember.photoUpdatedAt }
+              : {}),
+            ...(existingMember?.avatarAccessory
+              ? { avatarAccessory: existingMember.avatarAccessory }
+              : {}),
             role: effectiveRole,
             approvalStatus: 'approved',
             onboardingCompleted: true,
@@ -4500,6 +4529,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         document.documentElement.getAttribute('data-lang') === 'en';
 
       if (!currentUser) return false;
+      if (!canCreateIdea(currentUser)) {
+        showToast(
+          isEn
+            ? 'Your account does not have permission to create ideas in the Ideas department. Your draft is saved.'
+            : 'حسابك لا يملك صلاحية إضافة أفكار في قسم الأفكار حالياً. مسودتك محفوظة.',
+          'error'
+        );
+        return false;
+      }
       const activeAuthUser = auth.currentUser;
       if (!activeAuthUser) {
         showToast(
@@ -4511,12 +4549,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return false;
       }
       if (activeAuthUser.uid !== currentUser.uid) {
-        if (import.meta.env.DEV) {
-          console.error('[submitIdea] Auth UID mismatch', {
-            authUid: activeAuthUser.uid,
-            profileUid: currentUser.uid,
-          });
-        }
+        console.error('[submitIdea] Auth UID mismatch', {
+          authUid: activeAuthUser.uid,
+          profileUid: currentUser.uid,
+        });
         showToast(
           isEn
             ? 'Active session does not match your profile. Refresh and sign in again.'
@@ -4568,7 +4604,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         status: 'new',
         authorId: activeAuthUser.uid,
         authorName: resolvedAuthorName,
-        authorPhotoURL: (currentUser.photoURL || '').slice(0, 500),
+        authorPhotoURL: toCompactExternalPhotoUrl(currentUser.photoURL),
         feedback: '',
         ratingSum: 0,
         ratingCount: 0,
@@ -4615,52 +4651,35 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }).catch(() => {});
         }
       } catch (err) {
-        const errCode = (err as { code?: string })?.code || 'unknown';
-        const errMsg = err instanceof Error ? err.message : String(err);
-        if (import.meta.env.DEV) {
-          console.error('[submitIdea] Firestore write failed', {
-            code: errCode,
-            message: errMsg,
-            uid: activeAuthUser.uid,
-            role: currentUser.role,
-            departmentIds: currentUser.departmentIds,
-            headDepartmentIds: currentUser.headDepartmentIds,
-            category: newIdea.category,
-            titleLen: newIdea.title.length,
-            descLen: newIdea.description.length,
-          });
-        }
+        const details = extractFirestoreErrorDetails(err);
+        console.error('[submitIdea] Firestore write failed', {
+          code: details.code,
+          message: details.message,
+          status: details.status,
+          uid: activeAuthUser.uid,
+          email: activeAuthUser.email,
+          role: currentUser.role,
+          departmentIds: currentUser.departmentIds,
+          assignedDepartments: currentUser.assignedDepartments,
+          headDepartmentIds: currentUser.headDepartmentIds,
+          permissions: currentUser.permissions,
+          category: newIdea.category,
+          titleLen: newIdea.title.length,
+          descLen: newIdea.description.length,
+        });
         setIdeas((prev) => prev.filter((i) => i.id !== newIdea.id));
 
-        if (errCode === 'permission-denied') {
-          showToast(
-            isEn
-              ? 'Permission denied (permission-denied). Ensure Firestore rules are deployed and your account has Ideas access. Your draft is saved.'
-              : 'تم رفض الصلاحية (permission-denied). تأكد من نشر قواعد Firestore المحدّثة وصلاحية قسم الأفكار لحسابك. مسودتك محفوظة.',
-            'error'
-          );
-        } else if (errCode === 'invalid-argument') {
-          showToast(
-            isEn
-              ? 'Invalid idea data (invalid-argument). Please check the title, description, and category. Your draft is saved.'
-              : 'بيانات الفكرة غير صالحة (invalid-argument). راجع العنوان والشرح والتصنيف. مسودتك محفوظة.',
-            'error'
-          );
-        } else if (errCode === 'unauthenticated') {
-          showToast(
-            isEn
-              ? 'Session expired (unauthenticated). Please sign in again. Your draft is saved.'
-              : 'انتهت جلسة تسجيل الدخول. يرجى تسجيل الدخول مجدداً. مسودتك محفوظة.',
-            'error'
-          );
-        } else {
-          showToast(
-            isEn
-              ? `Could not publish the idea (${errCode}). Your draft is safely preserved.`
-              : `تعذّر نشر الفكرة (${errCode}). مسودتك محفوظة ويمكنك المحاولة مجدداً.`,
-            'error'
-          );
-        }
+        showToast(
+          formatFirestoreOperationError(err, {
+            lang: isEn ? 'en' : 'ar',
+            actionAr: 'نشر الفكرة',
+            actionEn: 'publish the idea',
+            moduleLabelAr: 'قسم الأفكار',
+            moduleLabelEn: 'Ideas',
+            draftSaved: true,
+          }),
+          'error'
+        );
         return false;
       } finally {
         inFlightMutationsRef.current.delete(lockKey);
@@ -4791,8 +4810,24 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         showToast(`تم تسجيل تقييمك: ${parsed.data.score} / 10`);
         return true;
-      } catch {
-        showToast('تعذّر حفظ التقييم. حاول مرة أخرى.', 'error');
+      } catch (err) {
+        const details = extractFirestoreErrorDetails(err);
+        console.error('[rateIdea] Firestore transaction failed', {
+          code: details.code,
+          message: details.message,
+          status: details.status,
+          uid: currentUser.uid,
+          ideaId,
+        });
+        showToast(
+          formatFirestoreOperationError(err, {
+            actionAr: 'حفظ التقييم',
+            actionEn: 'save the rating',
+            moduleLabelAr: 'قسم الأفكار',
+            moduleLabelEn: 'Ideas',
+          }),
+          'error'
+        );
         return false;
       } finally {
         inFlightMutationsRef.current.delete(lockKey);
@@ -4804,7 +4839,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const toggleFeatureIdea = useCallback(
     async (ideaId: string, nextFeatured: boolean): Promise<boolean> => {
       if (!currentUser) return false;
-      const isAllowed = canManageDepartment(currentUser, 'ideas');
+      const isAllowed = canEditIdea(currentUser);
       if (!isAllowed) {
         showToast('حفظ الأفكار ضمن أبرز الأفكار مخصص لمدير قسم الأفكار أو الأدمن.', 'error');
         return false;
@@ -4883,10 +4918,26 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
         return true;
-      } catch {
+      } catch (err) {
+        const details = extractFirestoreErrorDetails(err);
+        console.error('[toggleFeatureIdea] Firestore update failed', {
+          code: details.code,
+          message: details.message,
+          status: details.status,
+          uid: currentUser.uid,
+          ideaId,
+        });
         setIdeas(prevIdeas);
         setFeaturedIdeas(prevFeatured);
-        showToast('تعذّر تحديث حالة الحفظ. تم التراجع عن التغيير.', 'error');
+        showToast(
+          formatFirestoreOperationError(err, {
+            actionAr: 'تحديث تمييز الفكرة',
+            actionEn: 'update featured state',
+            moduleLabelAr: 'قسم الأفكار',
+            moduleLabelEn: 'Ideas',
+          }),
+          'error'
+        );
         return false;
       } finally {
         inFlightMutationsRef.current.delete(lockKey);
@@ -4898,7 +4949,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const reviewIdea = useCallback(
     async (ideaId: string, status: IdeaStatus, feedback: string): Promise<boolean> => {
       if (!currentUser) return false;
-      const isAllowed = canManageDepartment(currentUser, 'ideas');
+      const isAllowed = canEditIdea(currentUser);
       if (!isAllowed) {
         showToast('تغيير حالة الأفكار مخصص لمدير قسم الأفكار أو الأدمن.', 'error');
         return false;
@@ -4936,10 +4987,26 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt: serverTimestamp(),
         });
         trackWrite(1);
-      } catch {
+      } catch (err) {
+        const details = extractFirestoreErrorDetails(err);
+        console.error('[reviewIdea] Firestore update failed', {
+          code: details.code,
+          message: details.message,
+          status: details.status,
+          uid: currentUser.uid,
+          ideaId,
+        });
         setIdeas((prev) => prev.map((i) => (i.id === ideaId ? targetIdea : i)));
         setFeaturedIdeas((prev) => prev.map((i) => (i.id === ideaId ? targetIdea : i)));
-        showToast('تعذّر حفظ المراجعة. تم التراجع عن التغيير.', 'error');
+        showToast(
+          formatFirestoreOperationError(err, {
+            actionAr: 'حفظ مراجعة الفكرة',
+            actionEn: 'save idea review',
+            moduleLabelAr: 'قسم الأفكار',
+            moduleLabelEn: 'Ideas',
+          }),
+          'error'
+        );
         return false;
       }
 
@@ -4984,11 +5051,55 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       dueDate: string;
       departmentId: DepartmentSlug;
     }): Promise<boolean> => {
+      const isEn =
+        typeof document !== 'undefined' &&
+        document.documentElement.getAttribute('data-lang') === 'en';
       if (!currentUser) return false;
+      if (input.departmentId === 'planning' && !canCreatePlan(currentUser)) {
+        showToast(
+          isEn
+            ? 'Your account does not have permission to create tasks in Planning.'
+            : 'حسابك لا يملك صلاحية إنشاء مهام في قسم التخطيط حالياً.',
+          'error'
+        );
+        return false;
+      }
+      const activeAuthUser = auth.currentUser;
+      if (!activeAuthUser) {
+        showToast(
+          isEn
+            ? 'Your login session expired. Please sign in again.'
+            : 'انتهت جلسة تسجيل الدخول. يرجى تسجيل الدخول مجدداً.',
+          'error'
+        );
+        return false;
+      }
+      if (activeAuthUser.uid !== currentUser.uid) {
+        console.error('[createTask] Auth UID mismatch', {
+          authUid: activeAuthUser.uid,
+          profileUid: currentUser.uid,
+        });
+        showToast(
+          isEn
+            ? 'Active session does not match your profile. Refresh and sign in again.'
+            : 'الجلسة الحالية لا تطابق ملفك الشخصي. حدّث الصفحة وأعد تسجيل الدخول.',
+          'error'
+        );
+        return false;
+      }
       const assignee = members.find((m) => m.uid === input.assigneeId);
-      if (!assignee) return false;
+      if (!assignee) {
+        showToast(
+          isEn ? 'Selected assignee was not found.' : 'تعذّر العثور على العضو المكلف.',
+          'error'
+        );
+        return false;
+      }
 
-      const lockKey = `task:${input.departmentId}:${sanitizePlainText(input.title).slice(0, 60)}`;
+      const cleanTitle = sanitizePlainText(input.title).slice(0, 140);
+      const cleanAssigneeName = sanitizePlainText(assignee.displayName || '').slice(0, 80);
+      const resolvedAssigneeName = cleanAssigneeName.length >= 2 ? cleanAssigneeName : 'عضو ساجب';
+      const lockKey = `task:${input.departmentId}:${cleanTitle.slice(0, 60)}`;
       if (inFlightMutationsRef.current.has(lockKey)) {
         trackDeduped();
         return false;
@@ -4998,31 +5109,65 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const now = new Date().toISOString();
       const newTask: DepartmentTask = {
         id: generateSafeId('task'),
-        title: sanitizePlainText(input.title),
-        description: sanitizePlainText(input.description),
+        title: cleanTitle,
+        description: sanitizePlainText(input.description).slice(0, 1200),
         status: 'todo',
         priority: input.priority,
         departmentId: input.departmentId,
         assigneeId: assignee.uid,
-        assigneeName: assignee.displayName,
-        dueDate: input.dueDate,
-        createdBy: currentUser.uid,
+        assigneeName: resolvedAssigneeName,
+        dueDate: (input.dueDate || '').slice(0, 32),
+        createdBy: activeAuthUser.uid,
         createdAt: now,
         updatedAt: now,
+      };
+      const writePayload = {
+        ...newTask,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       };
       setTasks((prev) => [newTask, ...prev]);
 
       try {
-        await setDoc(doc(db, 'tasks', newTask.id), {
-          ...newTask,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          await setDoc(doc(db, 'tasks', newTask.id), writePayload);
+        } catch (firstErr) {
+          const firstDetails = extractFirestoreErrorDetails(firstErr);
+          if (firstDetails.code === 'permission-denied') {
+            await activeAuthUser.getIdToken(true);
+            await setDoc(doc(db, 'tasks', newTask.id), writePayload);
+          } else {
+            throw firstErr;
+          }
+        }
         trackWrite(1);
         void incrementMonthlyRollup({ tasksByStatus: { todo: increment(1) } });
-      } catch {
+      } catch (err) {
+        const details = extractFirestoreErrorDetails(err);
+        console.error('[createTask] Firestore write failed', {
+          code: details.code,
+          message: details.message,
+          status: details.status,
+          uid: activeAuthUser.uid,
+          email: activeAuthUser.email,
+          role: currentUser.role,
+          departmentId: input.departmentId,
+          departmentIds: currentUser.departmentIds,
+          assignedDepartments: currentUser.assignedDepartments,
+          headDepartmentIds: currentUser.headDepartmentIds,
+          permissions: currentUser.permissions,
+        });
         setTasks((prev) => prev.filter((t) => t.id !== newTask.id));
-        showToast('تعذّر إنشاء المهمة. تأكد من امتلاك صلاحية إدارة التخطيط.', 'error');
+        showToast(
+          formatFirestoreOperationError(err, {
+            lang: isEn ? 'en' : 'ar',
+            actionAr: 'إنشاء المهمة',
+            actionEn: 'create the task',
+            moduleLabelAr: 'قسم التخطيط',
+            moduleLabelEn: 'Planning',
+          }),
+          'error'
+        );
         return false;
       } finally {
         inFlightMutationsRef.current.delete(lockKey);
@@ -5043,7 +5188,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateTaskStatus = useCallback(
     async (taskId: string, status: TaskStatus) => {
+      const isEn =
+        typeof document !== 'undefined' &&
+        document.documentElement.getAttribute('data-lang') === 'en';
       const previous = tasks.find((t) => t.id === taskId);
+      if (previous && !canEditPlan(currentUser, previous)) {
+        showToast(
+          isEn
+            ? 'Your account does not have permission to update this task.'
+            : 'حسابك لا يملك صلاحية تعديل هذه المهمة حالياً.',
+          'error'
+        );
+        return;
+      }
       if (previous && previous.status === status) {
         trackSkippedNoOp();
         return;
@@ -5054,10 +5211,23 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         )
       );
       try {
-        await updateDoc(doc(db, 'tasks', taskId), {
-          status,
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          await updateDoc(doc(db, 'tasks', taskId), {
+            status,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (firstErr) {
+          const firstDetails = extractFirestoreErrorDetails(firstErr);
+          if (firstDetails.code === 'permission-denied' && auth.currentUser) {
+            await auth.currentUser.getIdToken(true);
+            await updateDoc(doc(db, 'tasks', taskId), {
+              status,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            throw firstErr;
+          }
+        }
         trackWrite(1);
         if (status === 'done' || status === 'in_progress') {
           void incrementMonthlyRollup({ tasksByStatus: { [status]: increment(1) } });
@@ -5078,11 +5248,31 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             tone: 'success',
           });
         }
-      } catch {
+      } catch (err) {
+        const details = extractFirestoreErrorDetails(err);
+        console.error('[updateTaskStatus] Firestore update failed', {
+          code: details.code,
+          message: details.message,
+          status: details.status,
+          uid: currentUser?.uid,
+          role: currentUser?.role,
+          taskId,
+          nextStatus: status,
+          permissions: currentUser?.permissions,
+        });
         if (previous) {
           setTasks((prev) => prev.map((t) => (t.id === taskId ? previous : t)));
         }
-        showToast('تعذّر تحديث حالة المهمة حسب صلاحياتك الحالية.', 'error');
+        showToast(
+          formatFirestoreOperationError(err, {
+            lang: isEn ? 'en' : 'ar',
+            actionAr: 'تحديث حالة المهمة',
+            actionEn: 'update task status',
+            moduleLabelAr: 'قسم التخطيط',
+            moduleLabelEn: 'Planning',
+          }),
+          'error'
+        );
       }
     },
     [currentUser, incrementMonthlyRollup, showToast, tasks]
@@ -5217,6 +5407,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     completeOnboarding,
     updateMyProfile,
     uploadMyAvatar,
+    saveMyAvatarProfile,
     updateMyAvatarUrl,
     loadMemberPrivateInfo,
     adminUpdateMemberProfile,

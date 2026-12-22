@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { DepartmentSlug } from '../types/sagb';
+import { AVATAR_DATA_URL_MAX_CHARS, isValidFirestoreAvatarDataUrl } from './avatarAccessories';
 
 export interface CountryDialOption {
   code: string;
@@ -182,11 +183,21 @@ export function isSafePhotoUrl(url: string): boolean {
   }
 }
 
+export function isSafeStoredOrExternalPhotoUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  if (isValidFirestoreAvatarDataUrl(trimmed)) return true;
+  return isSafePhotoUrl(trimmed);
+}
+
 export const optionalPhotoUrlSchema = z
   .string()
   .trim()
-  .max(1000, 'رابط الصورة طويل جداً (الحد الأقصى 1000 حرف)')
-  .refine(isSafePhotoUrl, 'رابط الصورة يجب أن يبدأ بـ https:// أو مسار محلي آمن')
+  .max(AVATAR_DATA_URL_MAX_CHARS, 'حجم رابط أو بيانات الصورة يتجاوز الحد المسموح')
+  .refine(
+    isSafeStoredOrExternalPhotoUrl,
+    'رابط الصورة يجب أن يبدأ بـ https:// أو يكون صورة مضغوطة آمنة (WebP/JPEG/PNG)'
+  )
   .optional()
   .default('');
 

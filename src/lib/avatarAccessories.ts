@@ -310,9 +310,19 @@ export async function compactAvatarDataUrlForLocal(dataUrl: string): Promise<str
   }
 }
 
-export const AVATAR_TARGET_MAX_BYTES = 350 * 1024; // 350 KB target for fast global sync
-export const AVATAR_STORAGE_MAX_BYTES = 2 * 1024 * 1024; // 2 MB hard cap matching storage.rules
+export const AVATAR_DATA_URL_MAX_DIM = 192;
+export const AVATAR_DATA_URL_MAX_BYTES = 65 * 1024; // 65 KB binary target
+export const AVATAR_DATA_URL_MAX_CHARS = 95_000; // ~88.8 KB base64 + prefix with safety margin
+export const AVATAR_TARGET_MAX_BYTES = AVATAR_DATA_URL_MAX_BYTES;
+export const AVATAR_STORAGE_MAX_BYTES = 2 * 1024 * 1024; // Legacy storage cap
 export const MAX_PHOTO_URL_LENGTH = 1000;
+export const EMBEDDED_REF_PHOTO_URL_MAX_LENGTH = 500;
+
+const FIRESTORE_AVATAR_DATA_URL_RE =
+  /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/i;
+const SAFE_EXTERNAL_PHOTO_URL_RE =
+  /^(https?:\/\/.+|\/(api\/avatars\/file\/[a-f0-9\-]{8,64}\.(png|webp|jpg|jpeg|gif)|assets\/[a-zA-Z0-9_\-./]+))$/i;
+const UNSAFE_PHOTO_MARKUP_RE = /<|>|script\s*:|javascript\s*:|on\w+\s*=/i;
 
 export type AvatarFileExt = 'jpg' | 'webp' | 'png' | 'gif';
 
@@ -322,6 +332,60 @@ export interface PreparedAvatarUpload {
   extension: AvatarFileExt;
   contentType: string;
   sizeBytes: number;
+  width?: number;
+  height?: number;
+}
+
+/**
+ * Estimates decoded byte length of a base64 data URL (pure, usable in Node tests).
+ */
+export function estimateDataUrlBytes(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx < 0) return 0;
+  const b64 = dataUrl.slice(commaIdx + 1).trim();
+  if (!b64) return 0;
+  const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((b64.length * 3) / 4) - padding);
+}
+
+/**
+ * Strict validator for compressed profile avatar data URLs stored directly in Firestore.
+ * Allows only image/webp, image/jpeg, or image/png base64 within the safe character & byte cap.
+ */
+export function isValidFirestoreAvatarDataUrl(val: unknown): boolean {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (trimmed.length <= 32 || trimmed.length > AVATAR_DATA_URL_MAX_CHARS) return false;
+  if (!FIRESTORE_AVATAR_DATA_URL_RE.test(trimmed)) return false;
+  return estimateDataUrlBytes(trimmed) <= AVATAR_DATA_URL_MAX_BYTES;
+}
+
+/**
+ * Validates any stored member photoURL without ever truncating a valid data URL.
+ */
+export function sanitizeStoredPhotoUrl(raw?: string | null): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (isValidFirestoreAvatarDataUrl(trimmed)) return trimmed;
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return '';
+  if (trimmed.length > MAX_PHOTO_URL_LENGTH || UNSAFE_PHOTO_MARKUP_RE.test(trimmed)) return '';
+  return SAFE_EXTERNAL_PHOTO_URL_RE.test(trimmed) ? trimmed : '';
+}
+
+/**
+ * Returns an external HTTPS/relative photo URL suitable for denormalized secondary docs
+ * (ideas, chat messages, DM threads, join requests, leave requests) where data URLs must not be copied.
+ */
+export function toCompactExternalPhotoUrl(
+  raw?: string | null,
+  maxLen: number = EMBEDDED_REF_PHOTO_URL_MAX_LENGTH
+): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return '';
+  if (trimmed.length > maxLen || UNSAFE_PHOTO_MARKUP_RE.test(trimmed)) return '';
+  return SAFE_EXTERNAL_PHOTO_URL_RE.test(trimmed) ? trimmed : '';
 }
 
 /**
@@ -462,10 +526,10 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 }
 
 /**
- * Client-side compression pipeline for Firebase Storage profile photos:
- * - Resizes keeping aspect ratio to max 512x512.
- * - Keeps PNG/WebP transparency only when actually present; otherwise encodes JPEG/WebP.
- * - Targets <= 350 KB (hard cap 2 MB matching storage.rules).
+ * Client-side compression pipeline for free persistent Firestore profile avatars:
+ * - Resizes uploaded images keeping aspect ratio to max 192x192.
+ * - Encodes as image/webp first (fallback image/jpeg) targeting <= 65 KB.
+ * - Rejects clearly if the compressed image still exceeds 65 KB or safe data URL length.
  */
 export async function prepareAvatarUpload(file: File): Promise<PreparedAvatarUpload> {
   const inferredType = inferImageType(file);
@@ -476,102 +540,77 @@ export async function prepareAvatarUpload(file: File): Promise<PreparedAvatarUpl
     throw new Error('الصيغ المدعومة للصورة الشخصية: PNG أو JPG أو WebP أو GIF.');
   }
   if (file.size > AVATAR_MAX_BYTES) {
-    throw new Error('حجم الصورة كبير جداً. الحد الأقصى 5 MB.');
-  }
-
-  // Keep animated GIFs intact if within storage rules cap (2 MB)
-  if (inferredType === 'image/gif') {
-    if (file.size <= AVATAR_STORAGE_MAX_BYTES) {
-      const dataUrl = await readFileAsDataUrl(file);
-      return {
-        blob: file,
-        dataUrl,
-        extension: 'gif',
-        contentType: 'image/gif',
-        sizeBytes: file.size,
-      };
-    }
-    throw new Error('حجم صورة GIF المتحركة يجب أن لا يتجاوز 2 MB.');
+    throw new Error('حجم الصورة كبير جداً. الحد الأقصى للملف الأصلي 5 MB.');
   }
 
   const rawDataUrl = await readFileAsDataUrl(file);
   const img = await loadImage(rawDataUrl);
 
-  const maxDim = 512;
-  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
-  const width = Math.max(1, Math.round((img.naturalWidth || maxDim) * scale));
-  const height = Math.max(1, Math.round((img.naturalHeight || maxDim) * scale));
+  const maxDim = AVATAR_DATA_URL_MAX_DIM;
+  const naturalW = img.naturalWidth || maxDim;
+  const naturalH = img.naturalHeight || maxDim;
+  const scale = Math.min(1, maxDim / Math.max(naturalW, naturalH));
+  const width = Math.max(1, Math.round(naturalW * scale));
+  const height = Math.max(1, Math.round(naturalH * scale));
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    const ext: AvatarFileExt =
-      inferredType === 'image/png' ? 'png' : inferredType === 'image/webp' ? 'webp' : 'jpg';
-    const contentType = inferredType === 'image/jpg' ? 'image/jpeg' : inferredType;
-    return { blob: file, dataUrl: rawDataUrl, extension: ext, contentType, sizeBytes: file.size };
+    throw new Error('المتصفح لا يدعم ضغط الصور حالياً.');
   }
-
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, width, height);
+
   const needsAlpha =
     (inferredType === 'image/png' || inferredType === 'image/webp') &&
     canvasHasTransparency(ctx, width, height);
 
-  let chosenBlob: Blob | null = null;
-  let chosenType = 'image/jpeg';
-  let chosenExt: AvatarFileExt = 'jpg';
+  const flatCanvas = document.createElement('canvas');
+  flatCanvas.width = width;
+  flatCanvas.height = height;
+  const flatCtx = flatCanvas.getContext('2d');
+  if (flatCtx) {
+    flatCtx.imageSmoothingEnabled = true;
+    flatCtx.imageSmoothingQuality = 'high';
+    flatCtx.fillStyle = '#FFFFFF';
+    flatCtx.fillRect(0, 0, width, height);
+    flatCtx.drawImage(img, 0, 0, width, height);
+  }
 
-  if (needsAlpha) {
-    // Try WebP with transparency first (smaller), then PNG
-    for (const q of [0.88, 0.78, 0.66, 0.54]) {
-      const candidate = await canvasToBlob(canvas, 'image/webp', q);
-      if (candidate && candidate.type === 'image/webp') {
+  const qualities = [0.86, 0.76, 0.66, 0.56, 0.46, 0.36, 0.28];
+  let chosenBlob: Blob | null = null;
+  let chosenType = 'image/webp';
+  let chosenExt: AvatarFileExt = 'webp';
+
+  // 1) Preferred: WebP (keeps alpha when needed, smaller payload for Firestore)
+  const webpCanvas = needsAlpha ? canvas : flatCtx ? flatCanvas : canvas;
+  for (const q of qualities) {
+    const candidate = await canvasToBlob(webpCanvas, 'image/webp', q);
+    if (candidate && candidate.type === 'image/webp') {
+      if (!chosenBlob || candidate.size < chosenBlob.size) {
         chosenBlob = candidate;
         chosenType = 'image/webp';
         chosenExt = 'webp';
-        if (candidate.size <= AVATAR_TARGET_MAX_BYTES) break;
       }
+      if (candidate.size <= AVATAR_DATA_URL_MAX_BYTES) break;
     }
-    if (!chosenBlob || chosenBlob.size > AVATAR_TARGET_MAX_BYTES) {
-      const pngBlob = await canvasToBlob(canvas, 'image/png');
-      if (pngBlob && (!chosenBlob || pngBlob.size < chosenBlob.size)) {
-        chosenBlob = pngBlob;
-        chosenType = 'image/png';
-        chosenExt = 'png';
-      }
-    }
-  } else {
-    // Solid photo: flatten onto white canvas for JPEG so transparent edges never turn black
-    const flatCanvas = document.createElement('canvas');
-    flatCanvas.width = width;
-    flatCanvas.height = height;
-    const flatCtx = flatCanvas.getContext('2d');
-    if (flatCtx) {
-      flatCtx.fillStyle = '#FFFFFF';
-      flatCtx.fillRect(0, 0, width, height);
-      flatCtx.drawImage(img, 0, 0, width, height);
-    }
-    const targetCanvas = flatCtx ? flatCanvas : canvas;
-    for (const q of [0.88, 0.8, 0.72, 0.62, 0.52]) {
-      const candidate = await canvasToBlob(targetCanvas, 'image/jpeg', q);
+  }
+
+  // 2) Fallback: JPEG (if browser does not encode WebP or WebP exceeded 65 KB)
+  if (!chosenBlob || chosenBlob.size > AVATAR_DATA_URL_MAX_BYTES) {
+    const jpegCanvas = flatCtx ? flatCanvas : canvas;
+    for (const q of qualities) {
+      const candidate = await canvasToBlob(jpegCanvas, 'image/jpeg', q);
       if (candidate) {
-        chosenBlob = candidate;
-        chosenType = 'image/jpeg';
-        chosenExt = 'jpg';
-        if (candidate.size <= AVATAR_TARGET_MAX_BYTES) break;
-      }
-    }
-    // If JPEG still exceeds 350 KB, attempt WebP compression
-    if (chosenBlob && chosenBlob.size > AVATAR_TARGET_MAX_BYTES) {
-      for (const q of [0.76, 0.64, 0.52]) {
-        const candidate = await canvasToBlob(targetCanvas, 'image/webp', q);
-        if (candidate && candidate.type === 'image/webp' && candidate.size < chosenBlob.size) {
+        if (!chosenBlob || candidate.size < chosenBlob.size) {
           chosenBlob = candidate;
-          chosenType = 'image/webp';
-          chosenExt = 'webp';
-          if (candidate.size <= AVATAR_TARGET_MAX_BYTES) break;
+          chosenType = 'image/jpeg';
+          chosenExt = 'jpg';
         }
+        if (candidate.size <= AVATAR_DATA_URL_MAX_BYTES) break;
       }
     }
   }
@@ -579,16 +618,27 @@ export async function prepareAvatarUpload(file: File): Promise<PreparedAvatarUpl
   if (!chosenBlob) {
     throw new Error('تعذّر ضغط الصورة الشخصية.');
   }
-  if (chosenBlob.size > AVATAR_STORAGE_MAX_BYTES) {
-    throw new Error('تعذّر تقليل حجم الصورة لأقل من 2 MB. جرّب صورة أصغر.');
+  if (chosenBlob.size > AVATAR_DATA_URL_MAX_BYTES) {
+    const kb = Math.ceil(chosenBlob.size / 1024);
+    throw new Error(
+      `حجم الصورة بعد الضغط (${kb} KB) يتجاوز الحد المسموح (65 KB). اختر صورة أبسط أو أقل تفاصيل.`
+    );
   }
 
   const dataUrl = await blobToDataUrl(chosenBlob);
+  if (!isValidFirestoreAvatarDataUrl(dataUrl)) {
+    throw new Error(
+      'تعذّر تجهيز الصورة ضمن الحجم الآمن للحفظ (65 KB). جرّب صورة PNG أو JPG أو WebP أخرى.'
+    );
+  }
+
   return {
     blob: chosenBlob,
     dataUrl,
     extension: chosenExt,
     contentType: chosenType,
     sizeBytes: chosenBlob.size,
+    width,
+    height,
   };
 }

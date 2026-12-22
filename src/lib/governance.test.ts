@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test from 'node:test';
 import {
   agencyEventSchema,
@@ -7,6 +9,7 @@ import {
   buildDmThreadId,
   canViewIncident,
   dmMessageSchema,
+  formatFirestoreOperationError,
   memberReportSchema,
 } from './governance.ts';
 import {
@@ -143,3 +146,86 @@ test('governance zod schemas validate reports, incidents, anonymous complaints, 
   assert.equal(dmMessageSchema.safeParse({ text: 'مرحباً' }).success, true);
   assert.equal(dmMessageSchema.safeParse({ text: '   ' }).success, false);
 });
+
+test('formatFirestoreOperationError distinguishes permission-denied from index, validation, auth, quota, and network errors', () => {
+  const opts = {
+    actionAr: 'نشر الفكرة',
+    actionEn: 'publish the idea',
+    moduleLabelAr: 'قسم الأفكار',
+    moduleLabelEn: 'Ideas',
+    draftSaved: true,
+  };
+
+  const permMsg = formatFirestoreOperationError(
+    { code: 'permission-denied', message: 'Missing or insufficient permissions', status: 403 },
+    opts
+  );
+  assert.ok(permMsg.includes('permission-denied'));
+  assert.ok(permMsg.includes('HTTP 403'));
+  assert.ok(permMsg.includes('مسودتك محفوظة'));
+
+  const indexMsg = formatFirestoreOperationError(
+    { code: 'failed-precondition', message: 'The query requires an index.' },
+    opts
+  );
+  assert.ok(indexMsg.includes('failed-precondition'));
+  assert.ok(indexMsg.includes('وليست مشكلة صلاحيات'));
+
+  const invalidMsg = formatFirestoreOperationError(
+    { code: 'invalid-argument', message: 'Bad field' },
+    opts
+  );
+  assert.ok(invalidMsg.includes('invalid-argument'));
+  assert.ok(!invalidMsg.includes('permission-denied'));
+
+  const authMsg = formatFirestoreOperationError(
+    { code: 'unauthenticated', message: 'Token expired' },
+    opts
+  );
+  assert.ok(authMsg.includes('unauthenticated'));
+
+  const quotaMsg = formatFirestoreOperationError(
+    { code: 'resource-exhausted', message: 'Quota exceeded.' },
+    opts
+  );
+  assert.ok(quotaMsg.includes('resource-exhausted'));
+
+  const offlineMsg = formatFirestoreOperationError(
+    { code: 'unavailable', message: 'client is offline' },
+    opts
+  );
+  assert.ok(offlineMsg.includes('unavailable'));
+
+  const unknownMsg = formatFirestoreOperationError(
+    { code: 'internal', message: 'Boom' },
+    opts
+  );
+  assert.ok(unknownMsg.includes('internal'));
+  assert.ok(!unknownMsg.includes('permission-denied'));
+});
+
+test('dm_threads rules and DirectMessagesView guard against permission-denied on new and existing threads', () => {
+  const rules = readFileSync(resolve(process.cwd(), 'firestore.rules'), 'utf8');
+  assert.match(rules, /match \/dm_threads\/\{threadId\}[\s\S]*resource == null \|\| request\.auth\.uid in existing\(\)\.participants/);
+  assert.match(rules, /incoming\(\)\.participants\[0\]\s*!=\s*incoming\(\)\.participants\[1\]/);
+  assert.match(rules, /incoming\(\)\.id == existing\(\)\.id/);
+  assert.match(
+    rules,
+    /match \/messages\/\{messageId\}[\s\S]*exists\(\/databases\/\$\(database\)\/documents\/dm_threads\/\$\(threadId\)\)/
+  );
+  assert.match(
+    rules,
+    /existsAfter\(\/databases\/\$\(database\)\/documents\/dm_threads\/\$\(threadId\)\)/
+  );
+
+  const dmView = readFileSync(resolve(process.cwd(), 'src/components/DirectMessagesView.tsx'), 'utf8');
+  assert.match(dmView, /where\('participants',\s*'array-contains',\s*subscribedUid\)/);
+  assert.match(dmView, /authReady/);
+  assert.match(dmView, /activeThreadIdRef\.current !== subscribedThreadId/);
+  assert.match(dmView, /messagesUnsubRef\.current\(\)/);
+  assert.match(dmView, /!threadExists/);
+  assert.match(dmView, /writeBatch\(db\)/);
+  assert.match(dmView, /batch\.update\(threadRef/);
+  assert.doesNotMatch(dmView, /تفعيل Firebase Storage/);
+});
+

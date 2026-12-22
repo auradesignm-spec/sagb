@@ -4,11 +4,17 @@ import {
   canAccessDepartment,
   canAccessExecutive,
   canAccessManagement,
+  canCreateIdea,
+  canCreatePlan,
+  canEditIdea,
+  canEditPlan,
   canManageDepartment,
   canManagePermissions,
   getAssignedDepartments,
   isAdmin,
   isDepartmentManagerRole,
+  isManagementLeader,
+  splitLeaderboardMembers,
 } from './permissions.ts';
 import { computeEffectiveRole } from './rbac.ts';
 
@@ -202,4 +208,146 @@ test('bootstrap admin emails and 3-tier helpers stay synchronized across client,
   assert.ok(rulesSrc.includes('ON_LEAVE_REQUEST_SUBMITTED'), 'Missing ON_LEAVE_REQUEST_SUBMITTED');
   assert.ok(rulesSrc.includes('ON_LEAVE_REQUEST_DECIDED'), 'Missing ON_LEAVE_REQUEST_DECIDED');
 });
+
+test('isManagementLeader classifies admins, executives, heads, and deputies only', () => {
+  assert.equal(isManagementLeader({ role: 'admin' }), true);
+  assert.equal(isManagementLeader({ role: 'member', email: '  AuraDesignM@gmail.com ' }), true);
+  assert.equal(isManagementLeader({ role: 'member', email: 'mysteriousblackbearblake@gmail.com' }), true);
+  assert.equal(isManagementLeader({ role: 'member', email: 'CEOSAGB@GMAIL.COM' }), true);
+  assert.equal(isManagementLeader({ role: 'executive' }), true);
+  assert.equal(isManagementLeader({ role: 'department_head' }), true);
+  assert.equal(isManagementLeader({ role: 'deputy_head' }), true);
+  assert.equal(isManagementLeader({ role: 'head' }), true);
+  assert.equal(isManagementLeader({ role: 'member' }), false);
+  assert.equal(isManagementLeader({ role: 'member', email: 'regular@example.com' }), false);
+  assert.equal(isManagementLeader(null), false);
+  assert.equal(isManagementLeader(undefined), false);
+});
+
+test('splitLeaderboardMembers enforces strict exclusion and tie-breaker sorting', () => {
+  const input = [
+    { uid: 'adm1', displayName: 'الأدمن الأول', role: 'admin' as const, points: 900, stats: { tasksCompleted: 1 } },
+    { uid: 'adm_email', displayName: 'أدمن بالبريد', role: 'member' as const, email: 'ceosagb@gmail.com', points: 500, stats: { tasksCompleted: 3 } },
+    { uid: 'exec', displayName: 'تنفيذي', role: 'executive' as const, points: 500, stats: { tasksCompleted: 8 } },
+    { uid: 'head', displayName: 'رئيس قسم', role: 'department_head' as const, points: 450 },
+    { uid: 'dep', displayName: 'نائب قسم', role: 'deputy_head' as const, points: 450, stats: { tasksCompleted: 5 } },
+    { uid: 'mem_tie_a', displayName: 'باسم', role: 'member' as const, points: 300, stats: { tasksCompleted: 4 } },
+    { uid: 'mem_tie_b', displayName: 'أحمد', role: 'member' as const, points: 300, stats: { tasksCompleted: 4 } },
+    { uid: 'mem_tie_top', displayName: 'سامي', role: 'member' as const, points: 300, stats: { tasksCompleted: 9 } },
+    { uid: 'mem_high', displayName: 'نديم', role: 'member' as const, points: 650, stats: { tasksCompleted: 2 } },
+  ];
+
+  const { teamMembers, managementLeaders } = splitLeaderboardMembers(input);
+
+  // Strict non-overlapping exclusion
+  assert.deepEqual(
+    teamMembers.map((m) => m.uid),
+    ['mem_high', 'mem_tie_top', 'mem_tie_b', 'mem_tie_a']
+  );
+  assert.deepEqual(
+    managementLeaders.map((m) => m.uid),
+    ['adm1', 'exec', 'adm_email', 'dep', 'head']
+  );
+  assert.equal(teamMembers.some((m) => isManagementLeader(m)), false);
+  assert.equal(managementLeaders.every((m) => isManagementLeader(m)), true);
+  // Original array order untouched
+  assert.equal(input[0].uid, 'adm1');
+});
+
+test('canCreateIdea, canEditIdea, canCreatePlan, and canEditPlan align across roles and explicit overrides', () => {
+  const adminByEmail = {
+    uid: 'a1',
+    role: 'member' as const,
+    email: '  AuraDesignM@gmail.com ',
+    departmentIds: [],
+    headDepartmentIds: [],
+    permissions: { ideas: 'none' as const, planning: 'none' as const },
+  };
+  assert.equal(canCreateIdea(adminByEmail), true);
+  assert.equal(canEditIdea(adminByEmail, { authorId: 'other' }), true);
+  assert.equal(canCreatePlan(adminByEmail), true);
+  assert.equal(canEditPlan(adminByEmail, { assigneeId: 'other', departmentId: 'planning' }), true);
+
+  const ideasHead = {
+    uid: 'h1',
+    role: 'department_head' as const,
+    assignedDepartments: ['ideas' as const],
+    departmentIds: ['ideas' as const],
+    headDepartmentIds: ['ideas' as const],
+  };
+  assert.equal(canCreateIdea(ideasHead), true);
+  assert.equal(canEditIdea(ideasHead, { authorId: 'other' }), true);
+  assert.equal(canCreatePlan(ideasHead), false);
+  assert.equal(canEditPlan(ideasHead, { assigneeId: 'other', departmentId: 'planning' }), false);
+
+  const planningDeputy = {
+    uid: 'd1',
+    role: 'deputy_head' as const,
+    assignedDepartments: ['planning' as const],
+    departmentIds: ['planning' as const],
+    headDepartmentIds: [],
+  };
+  assert.equal(canCreatePlan(planningDeputy), true);
+  assert.equal(canEditPlan(planningDeputy, { assigneeId: 'other', departmentId: 'planning' }), true);
+  assert.equal(canCreateIdea(planningDeputy), false);
+
+  const overrideEditMember = {
+    uid: 'e1',
+    role: 'member' as const,
+    departmentIds: [],
+    headDepartmentIds: [],
+    permissions: { ideas: 'edit' as const, planning: 'edit' as const },
+  };
+  assert.equal(canCreateIdea(overrideEditMember), true);
+  assert.equal(canEditIdea(overrideEditMember, { authorId: 'other' }), true);
+  assert.equal(canCreatePlan(overrideEditMember), true);
+  assert.equal(canEditPlan(overrideEditMember, { assigneeId: 'other', departmentId: 'planning' }), true);
+
+  const viewOnlyMember = {
+    uid: 'v1',
+    role: 'member' as const,
+    departmentIds: ['ideas' as const, 'planning' as const],
+    headDepartmentIds: [],
+    permissions: { ideas: 'view' as const, planning: 'view' as const },
+  };
+  assert.equal(canCreateIdea(viewOnlyMember), false);
+  assert.equal(canEditIdea(viewOnlyMember, { authorId: 'v1' }), false);
+  assert.equal(canCreatePlan(viewOnlyMember), false);
+  // Assignee with view access may update own task status
+  assert.equal(canEditPlan(viewOnlyMember, { assigneeId: 'v1', departmentId: 'planning' }), true);
+  assert.equal(canEditPlan(viewOnlyMember, { assigneeId: 'other', departmentId: 'planning' }), false);
+
+  const ideasMember = {
+    uid: 'm1',
+    role: 'member' as const,
+    departmentIds: ['ideas' as const],
+    headDepartmentIds: [],
+  };
+  assert.equal(canCreateIdea(ideasMember), true);
+  assert.equal(canEditIdea(ideasMember, { authorId: 'm1' }), true);
+  assert.equal(canEditIdea(ideasMember, { authorId: 'other' }), false);
+});
+
+test('firestore.rules enforces single-source ideas & planning rules with immutable field locks', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const rulesSrc = fs.readFileSync(path.join(process.cwd(), 'firestore.rules'), 'utf8');
+
+  for (const snippet of [
+    'function hasModulePermissionExact(module, level)',
+    'function canAccessIdeas()',
+    'function canCreateIdeaRule()',
+    'function canManageIdeasRule()',
+    'function canAccessPlanning()',
+    'function canManagePlanningRule(deptId)',
+    "!incoming().diff(existing()).affectedKeys().hasAny(['id', 'authorId', 'createdAt'])",
+    "!incoming().diff(existing()).affectedKeys().hasAny(['id', 'createdBy', 'createdAt'])",
+    'existing().authorId == request.auth.uid &&',
+    'canManagePlanningRule(incoming().departmentId)',
+  ]) {
+    assert.ok(rulesSrc.includes(snippet), `Missing expected rule snippet: ${snippet}`);
+  }
+});
+
+
 

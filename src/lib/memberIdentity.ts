@@ -31,6 +31,7 @@ export type MinimalIdentityMember = Pick<
       | 'title'
       | 'photoURL'
       | 'photoUpdatedAt'
+      | 'avatarAccessory'
       | 'departmentIds'
       | 'assignedDepartments'
       | 'headDepartmentIds'

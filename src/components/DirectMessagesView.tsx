@@ -9,13 +9,14 @@ import {
   orderBy,
   query,
   serverTimestamp,
-  setDoc,
   startAfter,
+  where,
+  writeBatch,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { usePortal } from '../context/PortalContext';
 import { usePageVisible } from '../hooks/useQuotaGuards';
-import { db } from '../lib/firebase';
+import { auth, db } from '../lib/firebase';
 import {
   buildDmThreadId,
   dmMessageSchema,
@@ -31,15 +32,24 @@ import { AvatarWithFlame } from './AvatarWithFlame';
 import { MaroonBadgeStrip } from './MemberIdentityRow';
 
 const PAGE_SIZE = 30;
+const THREADS_LIMIT = 50;
+
+interface ExistingThreadMeta {
+  lastMessage: string;
+  lastMessageAt: string;
+  unreadCount: number;
+}
 
 export const DirectMessagesView: React.FC = () => {
-  const { currentUser, members, sessionMode, showToast } = usePortal();
+  const { currentUser, members, sessionMode, authReady, showToast } = usePortal();
   const lang = useLang();
   const isEn = lang === 'en';
   const isVisible = usePageVisible();
   const allowed = canUseDm(currentUser);
 
   const [selectedUid, setSelectedUid] = useState<string>('');
+  const [threadsLoaded, setThreadsLoaded] = useState(false);
+  const [threadMap, setThreadMap] = useState<Record<string, ExistingThreadMeta>>({});
   const [messages, setMessages] = useState<DmMessage[]>([]);
   const [olderMessages, setOlderMessages] = useState<DmMessage[]>([]);
   const [cursor, setCursor] = useState<QueryDocumentSnapshot | null>(null);
@@ -49,6 +59,10 @@ export const DirectMessagesView: React.FC = () => {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
+  const activeUidRef = useRef<string>('');
+  const activeThreadIdRef = useRef<string>('');
+  const initialThreadsSettledRef = useRef<boolean>(false);
+  const messagesUnsubRef = useRef<(() => void) | null>(null);
 
   const peers = useMemo(
     () =>
@@ -68,30 +82,124 @@ export const DirectMessagesView: React.FC = () => {
     return buildDmThreadId(currentUser.uid, activePeer.uid);
   }, [currentUser, activePeer]);
 
-  // Pause onSnapshot listener automatically when tab is hidden
+  const threadExists = Boolean(threadId && threadMap[threadId]);
+
+  // Keep refs synced synchronously so stale listener callbacks never update state or flash errors
+  activeUidRef.current = currentUser?.uid || '';
+  activeThreadIdRef.current = threadId;
+
+  // Listen only to this user's own DM threads once authReady === true
   useEffect(() => {
-    if (!allowed || !threadId || !isVisible || sessionMode !== 'firebase') {
+    const subscribedUid = currentUser?.uid || '';
+    activeUidRef.current = subscribedUid;
+    initialThreadsSettledRef.current = false;
+    setThreadsLoaded(false);
+    setThreadMap({});
+    setError('');
+    if (!authReady || !allowed || !subscribedUid || !isVisible || sessionMode !== 'firebase') {
       return;
     }
+    const q = query(
+      collection(db, 'dm_threads'),
+      where('participants', 'array-contains', subscribedUid),
+      limit(THREADS_LIMIT)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        if (activeUidRef.current !== subscribedUid) return;
+        const next: Record<string, ExistingThreadMeta> = {};
+        for (const d of snap.docs) {
+          const data = d.data() as Record<string, unknown>;
+          const unreadMap =
+            data.unreadBy && typeof data.unreadBy === 'object'
+              ? (data.unreadBy as Record<string, unknown>)
+              : {};
+          const rawUnread = unreadMap[subscribedUid];
+          next[d.id] = {
+            lastMessage: typeof data.lastMessage === 'string' ? data.lastMessage : '',
+            lastMessageAt:
+              typeof (data.lastMessageAt as { toDate?: () => Date })?.toDate === 'function'
+                ? (data.lastMessageAt as { toDate: () => Date }).toDate().toISOString()
+                : '',
+            unreadCount: typeof rawUnread === 'number' && rawUnread > 0 ? rawUnread : 0,
+          };
+        }
+        initialThreadsSettledRef.current = true;
+        setThreadMap(next);
+        setThreadsLoaded(true);
+        setError('');
+      },
+      (err) => {
+        if (activeUidRef.current !== subscribedUid) return;
+        const wasSettled = initialThreadsSettledRef.current;
+        initialThreadsSettledRef.current = true;
+        setThreadsLoaded(true);
+        if (!authReady || !wasSettled) {
+          console.warn('[DirectMessagesView] Suppressed transient pre-settlement dm_threads error:', err);
+          return;
+        }
+        console.warn('[DirectMessagesView] dm_threads listener error:', err);
+        setError(mapGovernanceErrorMessage(err, lang));
+      }
+    );
+    return () => {
+      unsub();
+    };
+  }, [authReady, allowed, currentUser?.uid, isVisible, sessionMode, lang]);
+
+  // Immediately detach any previous messages listener and reset panel state when activeThreadId changes
+  useEffect(() => {
+    if (messagesUnsubRef.current) {
+      messagesUnsubRef.current();
+      messagesUnsubRef.current = null;
+    }
+    activeThreadIdRef.current = threadId;
     setError('');
+    setMessages([]);
     setOlderMessages([]);
     setCursor(null);
     setHasMore(false);
+  }, [threadId]);
+
+  // Only subscribe to messages subcollection once authReady, initial thread list settled, and the parent doc exists.
+  // Non-existent dm_threads/{threadId} are treated cleanly as empty draft threads with zero permission-denied errors.
+  useEffect(() => {
+    if (messagesUnsubRef.current) {
+      messagesUnsubRef.current();
+      messagesUnsubRef.current = null;
+    }
+    if (
+      !authReady ||
+      !allowed ||
+      !threadId ||
+      !threadsLoaded ||
+      !threadExists ||
+      !isVisible ||
+      sessionMode !== 'firebase'
+    ) {
+      return;
+    }
+    const subscribedThreadId = threadId;
+    let settledInitial = false;
+    setError('');
 
     const q = query(
-      collection(db, 'dm_threads', threadId, 'messages'),
+      collection(db, 'dm_threads', subscribedThreadId, 'messages'),
       orderBy('createdAt', 'desc'),
       limit(PAGE_SIZE)
     );
     const unsub = onSnapshot(
       q,
       (snap) => {
+        if (activeThreadIdRef.current !== subscribedThreadId) return;
+        settledInitial = true;
         const rows = snap.docs
           .map((d) => {
             const data = d.data() as Record<string, unknown>;
             return {
               id: d.id,
-              threadId,
+              threadId: subscribedThreadId,
               senderId: String(data.senderId || ''),
               senderName: String(data.senderName || ''),
               text: String(data.text || ''),
@@ -102,6 +210,7 @@ export const DirectMessagesView: React.FC = () => {
             };
           })
           .reverse();
+        setError('');
         setMessages(rows);
         if (snap.docs.length === PAGE_SIZE) {
           setCursor(snap.docs[snap.docs.length - 1]);
@@ -111,11 +220,29 @@ export const DirectMessagesView: React.FC = () => {
         }
       },
       (err) => {
+        if (activeThreadIdRef.current !== subscribedThreadId) return;
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code || '')
+            : '';
+        // Suppress transient permission-denied before auth + initial snapshot settle
+        if (!authReady || (!settledInitial && code === 'permission-denied')) {
+          settledInitial = true;
+          console.warn('[DirectMessagesView] Suppressed transient messages permission error:', err);
+          return;
+        }
+        settledInitial = true;
         setError(mapGovernanceErrorMessage(err, lang));
       }
     );
-    return () => unsub();
-  }, [allowed, threadId, isVisible, sessionMode, lang]);
+    messagesUnsubRef.current = unsub;
+    return () => {
+      unsub();
+      if (messagesUnsubRef.current === unsub) {
+        messagesUnsubRef.current = null;
+      }
+    };
+  }, [authReady, allowed, threadId, threadsLoaded, threadExists, isVisible, sessionMode, lang]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -126,23 +253,25 @@ export const DirectMessagesView: React.FC = () => {
   }
 
   const loadOlder = async () => {
-    if (!threadId || !cursor || loadingOlder) return;
+    const requestedThreadId = threadId;
+    if (!requestedThreadId || !cursor || loadingOlder) return;
     setLoadingOlder(true);
     try {
       const snap = await getDocs(
         query(
-          collection(db, 'dm_threads', threadId, 'messages'),
+          collection(db, 'dm_threads', requestedThreadId, 'messages'),
           orderBy('createdAt', 'desc'),
           startAfter(cursor),
           limit(PAGE_SIZE)
         )
       );
+      if (activeThreadIdRef.current !== requestedThreadId) return;
       const rows = snap.docs
         .map((d) => {
           const data = d.data() as Record<string, unknown>;
           return {
             id: d.id,
-            threadId,
+            threadId: requestedThreadId,
             senderId: String(data.senderId || ''),
             senderName: String(data.senderName || ''),
             text: String(data.text || ''),
@@ -157,9 +286,12 @@ export const DirectMessagesView: React.FC = () => {
       setCursor(snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null);
       setHasMore(snap.docs.length === PAGE_SIZE);
     } catch (err) {
+      if (activeThreadIdRef.current !== requestedThreadId) return;
       showToast(mapGovernanceErrorMessage(err, lang), 'error');
     } finally {
-      setLoadingOlder(false);
+      if (activeThreadIdRef.current === requestedThreadId) {
+        setLoadingOlder(false);
+      }
     }
   };
 
@@ -177,38 +309,91 @@ export const DirectMessagesView: React.FC = () => {
     const participants = [currentUser.uid, activePeer.uid].sort();
     try {
       if (sessionMode === 'firebase') {
-        await setDoc(
-          doc(db, 'dm_threads', threadId),
-          {
-            id: threadId,
-            participants,
-            participantNames: {
-              [currentUser.uid]: (currentUser.displayName || 'عضو').slice(0, 80),
-              [activePeer.uid]: (activePeer.displayName || 'عضو').slice(0, 80),
-            },
-            participantPhotos: {
-              [currentUser.uid]: (currentUser.photoURL || '').slice(0, 500),
-              [activePeer.uid]: (activePeer.photoURL || '').slice(0, 500),
-            },
-            lastMessage: parsed.data.text.slice(0, 140),
-            lastMessageBy: currentUser.uid,
-            lastMessageAt: serverTimestamp(),
-            unreadBy: {
-              [currentUser.uid]: 0,
-              [activePeer.uid]: 1,
-            },
-          },
-          { merge: true }
-        );
+        const writeThreadAndMessage = async () => {
+          const batch = writeBatch(db);
+          const threadRef = doc(db, 'dm_threads', threadId);
+          const msgRef = doc(db, 'dm_threads', threadId, 'messages', msgId);
+          const threadAlreadyExists = Boolean(threadMap[threadId]);
 
-        await setDoc(doc(db, 'dm_threads', threadId, 'messages', msgId), {
-          id: msgId,
-          threadId,
-          senderId: currentUser.uid,
-          senderName: (currentUser.displayName || 'عضو').slice(0, 80),
-          text: parsed.data.text,
-          createdAt: serverTimestamp(),
-        });
+          const participantNames = {
+            [currentUser.uid]: (currentUser.displayName || 'عضو').slice(0, 80),
+            [activePeer.uid]: (activePeer.displayName || 'عضو').slice(0, 80),
+          };
+          const participantPhotos = {
+            [currentUser.uid]:
+              currentUser.photoURL && !currentUser.photoURL.startsWith('data:')
+                ? currentUser.photoURL.slice(0, 500)
+                : '',
+            [activePeer.uid]:
+              activePeer.photoURL && !activePeer.photoURL.startsWith('data:')
+                ? activePeer.photoURL.slice(0, 500)
+                : '',
+          };
+          const lastMessage = parsed.data.text.slice(0, 140);
+          const unreadBy = {
+            [currentUser.uid]: 0,
+            [activePeer.uid]: 1,
+          };
+
+          if (threadAlreadyExists) {
+            batch.update(threadRef, {
+              participantNames,
+              participantPhotos,
+              lastMessage,
+              lastMessageBy: currentUser.uid,
+              lastMessageAt: serverTimestamp(),
+              unreadBy,
+            });
+          } else {
+            batch.set(threadRef, {
+              id: threadId,
+              participants,
+              participantNames,
+              participantPhotos,
+              lastMessage,
+              lastMessageBy: currentUser.uid,
+              lastMessageAt: serverTimestamp(),
+              unreadBy,
+            });
+          }
+
+          batch.set(msgRef, {
+            id: msgId,
+            threadId,
+            senderId: currentUser.uid,
+            senderName: (currentUser.displayName || 'عضو').slice(0, 80),
+            text: parsed.data.text,
+            createdAt: serverTimestamp(),
+          });
+
+          await batch.commit();
+        };
+
+        try {
+          await writeThreadAndMessage();
+        } catch (firstErr) {
+          const code =
+            typeof firstErr === 'object' && firstErr !== null && 'code' in firstErr
+              ? String((firstErr as { code?: unknown }).code)
+              : '';
+          if (code === 'permission-denied' && auth.currentUser) {
+            await auth.currentUser.getIdToken(true);
+            await writeThreadAndMessage();
+          } else {
+            throw firstErr;
+          }
+        }
+
+        const nowIso = new Date().toISOString();
+        setError('');
+        setThreadMap((prev) => ({
+          ...prev,
+          [threadId]: {
+            lastMessage: parsed.data.text.slice(0, 140),
+            lastMessageAt: nowIso,
+            unreadCount: 0,
+          },
+        }));
       } else {
         setMessages((prev) => [
           ...prev,
@@ -313,6 +498,16 @@ export const DirectMessagesView: React.FC = () => {
               {error && (
                 <div className="p-3 rounded-lg bg-red-500/15 border border-red-500/35 text-xs text-red-200">
                   {error}
+                </div>
+              )}
+
+              {!error && combined.length === 0 && (
+                <div className="py-16 text-center text-xs text-zinc-400">
+                  {pickText(
+                    lang,
+                    `ابدأ أول رسالة خاصة مع ${activePeer.displayName}. المحادثة مرئية لكما فقط.`,
+                    `Start your first private message with ${activePeer.displayName}. Visible to both of you only.`
+                  )}
                 </div>
               )}
 

@@ -64,12 +64,14 @@ export const AvatarWithFlame: React.FC<AvatarWithFlameProps> = ({
   const flame = computeFlameTier(member);
   const tooltip = isEn ? flame.tooltipEn : flame.tooltipAr;
 
+  const resolvedAccessory = accessory ?? member?.avatarAccessory;
+
   const avatarEl = (
     <Avatar
       name={resolvedName}
       src={resolvedSrc}
       uid={resolvedUid}
-      accessory={accessory}
+      accessory={resolvedAccessory}
       size={size}
       disablePreview={disablePreview}
       previewMeta={resolvedPreviewMeta}

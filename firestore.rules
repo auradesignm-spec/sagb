@@ -98,6 +98,16 @@ service cloud.firestore {
         get(memberPath).data.permissions[module] == 'none';
     }
 
+    function hasModulePermissionExact(module, level) {
+      let memberPath = /databases/$(database)/documents/members/$(request.auth.uid);
+      return isSignedIn() &&
+        exists(memberPath) &&
+        'permissions' in get(memberPath).data &&
+        get(memberPath).data.permissions is map &&
+        module in get(memberPath).data.permissions &&
+        get(memberPath).data.permissions[module] == level;
+    }
+
     function canApproveLeavesRule() {
       let memberPath = /databases/$(database)/documents/members/$(request.auth.uid);
       return isExecutive() || (
@@ -182,6 +192,61 @@ service cloud.firestore {
 
     function isDeptHead(deptId) {
       return isDeptManager(deptId);
+    }
+
+    function canAccessIdeas() {
+      return isAdmin() || (
+        isApprovedMember() &&
+        !hasModuleExplicitNone('ideas') && (
+          hasModulePermission('ideas', 'view') ||
+          hasDeptAccess('ideas')
+        )
+      );
+    }
+
+    function canCreateIdeaRule() {
+      return isAdmin() || (
+        isApprovedMember() &&
+        !hasModuleExplicitNone('ideas') &&
+        !hasModulePermissionExact('ideas', 'view') && (
+          hasModulePermission('ideas', 'edit') ||
+          isDeptManager('ideas') ||
+          hasDeptAccess('ideas')
+        )
+      );
+    }
+
+    function canManageIdeasRule() {
+      return isAdmin() || (
+        isApprovedMember() &&
+        !hasModuleExplicitNone('ideas') &&
+        !hasModulePermissionExact('ideas', 'view') && (
+          hasModulePermission('ideas', 'edit') ||
+          isDeptManager('ideas')
+        )
+      );
+    }
+
+    function canAccessPlanning() {
+      return isAdmin() || (
+        isApprovedMember() &&
+        !hasModuleExplicitNone('planning') && (
+          hasModulePermission('planning', 'view') ||
+          hasDeptAccess('planning')
+        )
+      );
+    }
+
+    function canManagePlanningRule(deptId) {
+      return isAdmin() || (
+        isApprovedMember() && (
+          (deptId == 'planning' && !hasModuleExplicitNone('planning') && hasModulePermission('planning', 'edit')) ||
+          (
+            !(deptId == 'planning' && (hasModuleExplicitNone('planning') || hasModulePermissionExact('planning', 'view'))) &&
+            isDeptManager(deptId)
+          )
+        )
+      );
     }
 
     function canAccessChatChannel(channelId) {
@@ -308,12 +373,19 @@ service cloud.firestore {
 
     function isValidMember(data) {
       return data.keys().hasAll(['uid', 'displayName', 'title', 'role', 'approvalStatus', 'points', 'departmentIds', 'headDepartmentIds', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'photoUpdatedAt', 'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'points', 'departmentIds', 'assignedDepartments', 'headDepartmentIds', 'writeDepartmentIds', 'permissions', 'badgeIds', 'stats', 'lastActiveDay', 'lastActiveAt', 'moderationReason', 'suspendedUntil', 'moderatedAt', 'moderatedBy', 'moderatedByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'photoUpdatedAt', 'avatarAccessory', 'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'points', 'departmentIds', 'assignedDepartments', 'headDepartmentIds', 'writeDepartmentIds', 'permissions', 'badgeIds', 'stats', 'lastActiveDay', 'lastActiveAt', 'moderationReason', 'suspendedUntil', 'moderatedAt', 'moderatedBy', 'moderatedByName', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         isStringBounded(data.displayName, 2, 80) &&
         isStringBounded(data.title, 2, 80) &&
-        (!('photoURL' in data) || (isStringBounded(data.photoURL, 0, 1000) && (data.photoURL == '' || data.photoURL.matches('^(https://|http://|/(api/avatars/file/|assets/)).*')))) &&
+        (!('photoURL' in data) || (
+          data.photoURL is string && (
+            data.photoURL == '' ||
+            (data.photoURL.size() <= 1000 && data.photoURL.matches('^(https://|http://|/(api/avatars/file/|assets/)).*')) ||
+            (data.photoURL.size() <= 100000 && data.photoURL.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$'))
+          )
+        )) &&
         (!('photoUpdatedAt' in data) || data.photoUpdatedAt is timestamp) &&
+        (!('avatarAccessory' in data) || data.avatarAccessory in ['none', 'medal', 'necktie', 'hair-clip']) &&
         data.role in ['executive', 'admin', 'head', 'department_head', 'deputy_head', 'member'] &&
         data.approvalStatus in ['pending', 'approved', 'rejected', 'suspended', 'banned'] &&
         (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
@@ -446,7 +518,7 @@ service cloud.firestore {
       let votePath = /databases/$(database)/documents/ideas/$(ideaId)/votes/$(request.auth.uid);
       let oldSum = 'ratingSum' in existing() ? existing().ratingSum : 0;
       let oldCount = 'ratingCount' in existing() ? existing().ratingCount : 0;
-      return hasDeptAccess('ideas') &&
+      return canCreateIdeaRule() &&
         incoming().diff(existing()).affectedKeys().hasOnly(['ratingSum', 'ratingCount', 'ratingAvg', 'updatedAt']) &&
         existsAfter(votePath) &&
         getAfter(votePath).data.uid == request.auth.uid &&
@@ -802,7 +874,7 @@ service cloud.firestore {
             (
               isValidDailyVisitTouch() ||
               (
-                incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'photoURL', 'photoUpdatedAt', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt']) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'photoURL', 'photoUpdatedAt', 'avatarAccessory', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt']) &&
                 (
                   !incoming().diff(existing()).affectedKeys().hasAny(['title']) ||
                   existing().approvalStatus != 'approved'
@@ -886,8 +958,8 @@ service cloud.firestore {
 
     // 6. Ideas Department Submissions
     match /ideas/{ideaId} {
-      allow get: if isValidId(ideaId) && hasDeptAccess('ideas');
-      allow list: if hasDeptAccess('ideas');
+      allow get: if isValidId(ideaId) && canAccessIdeas();
+      allow list: if canAccessIdeas();
       allow create: if isVerified() && isValidId(ideaId) && isValidIdea(incoming()) &&
         incoming().id == ideaId &&
         incoming().authorId == request.auth.uid &&
@@ -902,22 +974,34 @@ service cloud.firestore {
         (!('featuredBy' in incoming()) || incoming().featuredBy == null) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (isAdmin() || isDeptManager('ideas') || hasDeptAccess('ideas'));
+        canCreateIdeaRule();
       allow update: if isVerified() && isValidId(ideaId) && isValidIdea(incoming()) &&
         incoming().id == existing().id &&
-        incoming().authorId == existing().authorId &&
+        (isAdmin() || incoming().authorId == existing().authorId) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
           (
-            isDeptHead('ideas') &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'feedback', 'reviewedBy', 'isFeatured', 'featuredAt', 'featuredBy', 'updatedAt']) &&
+            canManageIdeasRule() &&
+            !incoming().diff(existing()).affectedKeys().hasAny(['id', 'authorId', 'createdAt']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'goal', 'category', 'status', 'feedback', 'reviewedBy', 'isFeatured', 'featuredAt', 'featuredBy', 'updatedAt']) &&
+            (
+              !incoming().diff(existing()).affectedKeys().hasAny(['category']) ||
+              incoming().category in ['marketing', 'entertainment', 'advertising', 'educational']
+            ) &&
             (
               !incoming().diff(existing()).affectedKeys().hasAny(['isFeatured', 'featuredAt', 'featuredBy']) ||
               (incoming().isFeatured == true && incoming().featuredAt == request.time && incoming().featuredBy == request.auth.uid) ||
               (incoming().isFeatured == false && incoming().featuredAt == null && incoming().featuredBy == null)
             )
+          ) ||
+          (
+            existing().authorId == request.auth.uid &&
+            canCreateIdeaRule() &&
+            !incoming().diff(existing()).affectedKeys().hasAny(['id', 'authorId', 'createdAt']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'goal', 'category', 'updatedAt']) &&
+            incoming().category in ['marketing', 'entertainment', 'advertising', 'educational']
           ) ||
           isValidIdeaVoteUpdate(ideaId)
         );
@@ -925,13 +1009,13 @@ service cloud.firestore {
 
       // Per-user 1-10 ratings keyed by uid to prevent duplicate votes
       match /votes/{uid} {
-        allow get: if isValidId(ideaId) && isValidId(uid) && hasDeptAccess('ideas') && (isOwner(uid) || isDeptHead('ideas'));
-        allow list: if isValidId(ideaId) && isDeptHead('ideas');
-        allow create: if isVerified() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && hasDeptAccess('ideas') &&
+        allow get: if isValidId(ideaId) && isValidId(uid) && canAccessIdeas() && (isOwner(uid) || canManageIdeasRule());
+        allow list: if isValidId(ideaId) && canManageIdeasRule();
+        allow create: if isVerified() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && canCreateIdeaRule() &&
           isValidIdeaVote(incoming()) &&
           incoming().uid == uid &&
           incoming().updatedAt == request.time;
-        allow update: if isVerified() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && hasDeptAccess('ideas') &&
+        allow update: if isVerified() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && canCreateIdeaRule() &&
           isValidIdeaVote(incoming()) &&
           incoming().uid == existing().uid &&
           incoming().updatedAt == request.time;
@@ -941,22 +1025,33 @@ service cloud.firestore {
 
     // 7. Planning & Management Tasks
     match /tasks/{taskId} {
-      allow get: if isValidId(taskId) && (isAdmin() || hasDeptAccess(existing().departmentId) || existing().assigneeId == request.auth.uid);
-      allow list: if isAdmin() || hasDeptAccess('planning') || (isApprovedMember() && resource.data.assigneeId == request.auth.uid);
+      allow get: if isValidId(taskId) && (
+        isAdmin() ||
+        (existing().departmentId == 'planning' && canAccessPlanning()) ||
+        (existing().departmentId != 'planning' && hasDeptAccess(existing().departmentId)) ||
+        (isApprovedMember() && existing().assigneeId == request.auth.uid)
+      );
+      allow list: if isAdmin() || canAccessPlanning() || (isApprovedMember() && resource.data.assigneeId == request.auth.uid);
       allow create: if isVerified() && isValidId(taskId) && isValidTask(incoming()) &&
         incoming().id == taskId &&
         incoming().createdBy == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (isAdmin() || isDeptHead(incoming().departmentId));
+        canManagePlanningRule(incoming().departmentId);
       allow update: if isVerified() && isValidId(taskId) && isValidTask(incoming()) &&
         incoming().id == existing().id &&
-        incoming().createdBy == existing().createdBy &&
+        (isAdmin() || incoming().createdBy == existing().createdBy) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
-          isDeptHead(existing().departmentId) || (
+          (
+            canManagePlanningRule(existing().departmentId) &&
+            !incoming().diff(existing()).affectedKeys().hasAny(['id', 'createdBy', 'createdAt'])
+          ) ||
+          (
+            isApprovedMember() &&
+            !hasModuleExplicitNone('planning') &&
             existing().assigneeId == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
@@ -1271,26 +1366,35 @@ service cloud.firestore {
 
     // 20. Private 1-on-1 Direct Messaging (STRICTLY participants only; zero spying)
     match /dm_threads/{threadId} {
-      allow get: if isValidId(threadId) && isSignedIn() && request.auth.uid in existing().participants;
+      allow get: if isValidId(threadId) && isSignedIn() && (resource == null || request.auth.uid in existing().participants);
       allow list: if isSignedIn() && request.auth.uid in resource.data.participants;
       allow create: if isVerified() && isValidId(threadId) && isApprovedMember() &&
         incoming().id == threadId &&
         incoming().participants is list &&
         incoming().participants.size() == 2 &&
+        incoming().participants[0] != incoming().participants[1] &&
         request.auth.uid in incoming().participants &&
         incoming().lastMessageAt == request.time;
       allow update: if isVerified() && isValidId(threadId) &&
+        incoming().id == existing().id &&
         request.auth.uid in existing().participants &&
         incoming().participants == existing().participants;
       allow delete: if false;
 
       match /messages/{messageId} {
         allow get: if isValidId(threadId) && isValidId(messageId) && isSignedIn() &&
+          exists(/databases/$(database)/documents/dm_threads/$(threadId)) &&
           request.auth.uid in get(/databases/$(database)/documents/dm_threads/$(threadId)).data.participants;
         allow list: if isValidId(threadId) && isSignedIn() &&
+          exists(/databases/$(database)/documents/dm_threads/$(threadId)) &&
           request.auth.uid in get(/databases/$(database)/documents/dm_threads/$(threadId)).data.participants;
         allow create: if isVerified() && isValidId(threadId) && isValidId(messageId) &&
-          request.auth.uid in get(/databases/$(database)/documents/dm_threads/$(threadId)).data.participants &&
+          (
+            (exists(/databases/$(database)/documents/dm_threads/$(threadId)) &&
+              request.auth.uid in get(/databases/$(database)/documents/dm_threads/$(threadId)).data.participants) ||
+            (existsAfter(/databases/$(database)/documents/dm_threads/$(threadId)) &&
+              request.auth.uid in getAfter(/databases/$(database)/documents/dm_threads/$(threadId)).data.participants)
+          ) &&
           incoming().id == messageId &&
           incoming().threadId == threadId &&
           incoming().senderId == request.auth.uid &&

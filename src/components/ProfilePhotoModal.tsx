@@ -5,6 +5,7 @@ import { usePortal } from '../context/PortalContext';
 import {
   AVATAR_ACCESSORIES,
   clearLocalAvatar,
+  isValidFirestoreAvatarDataUrl,
   loadAvatarAccessory,
   loadLocalAvatar,
   prepareAvatarUpload,
@@ -24,7 +25,7 @@ interface ProfilePhotoModalProps {
 }
 
 export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onClose }) => {
-  const { currentUser, uploadMyAvatar, updateMyAvatarUrl, showToast } = usePortal();
+  const { currentUser, saveMyAvatarProfile, showToast } = usePortal();
   const lang = useLang();
   const isEn = lang === 'en';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -37,20 +38,24 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
   const [accessory, setAccessory] = useState<AvatarAccessoryId>('none');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [savingAccessory, setSavingAccessory] = useState(false);
 
   useEffect(() => {
     if (!open || !currentUser?.uid) return;
     const savedLocal = loadLocalAvatar(currentUser.uid);
-    // Cloud photoURL always wins over any stale browser local cache
+    // Persisted Firestore photoURL always wins over any stale browser local cache
     const initialPhoto = currentUser.photoURL || savedLocal || '';
     setPhotoDraft(initialPhoto);
-    setUrlInput(currentUser.photoURL || '');
+    setUrlInput(
+      currentUser.photoURL && !currentUser.photoURL.startsWith('data:') ? currentUser.photoURL : ''
+    );
     setShowUrlField(false);
     setPendingUpload(null);
     setRemovedExplicitly(false);
-    setAccessory(loadAvatarAccessory(currentUser.uid));
+    setAccessory(currentUser.avatarAccessory ?? loadAvatarAccessory(currentUser.uid));
     setError('');
     setSaving(false);
+    setSavingAccessory(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, currentUser?.uid]);
 
@@ -118,57 +123,83 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
     setRemovedExplicitly(true);
   };
 
+  const handleSaveAccessoryOnly = async () => {
+    setError('');
+    setSavingAccessory(true);
+    try {
+      const res = await saveMyAvatarProfile({ avatarAccessory: accessory });
+      if (!res.ok) {
+        // Keep local preference updated even if network/rules temporarily block Firestore sync
+        saveAvatarAccessory(currentUser.uid, accessory);
+        setError(
+          res.error ||
+            pickText(lang, 'تعذّر مزامنة الإكسسوار في السحابة حالياً.', 'Failed to sync accessory.')
+        );
+        return;
+      }
+      showToast(
+        pickText(
+          lang,
+          'تم حفظ الإكسسوار الشخصي بنجاح.',
+          'Avatar accessory saved successfully.'
+        ),
+        'success'
+      );
+    } finally {
+      setSavingAccessory(false);
+    }
+  };
+
   const handleSave = async () => {
     setError('');
     setSaving(true);
     try {
       const typedUrl = showUrlField ? urlInput.trim() : '';
-      let nextUrl = !pendingUpload && typedUrl ? typedUrl : photoDraft.trim();
-      let usedServerFallback = false;
+      let nextUrl = pendingUpload
+        ? pendingUpload.dataUrl
+        : typedUrl
+        ? typedUrl
+        : photoDraft.trim();
+      let photoInvalidError = '';
 
-      if (pendingUpload) {
-        const uploaded = await uploadMyAvatar(pendingUpload);
-        if (!uploaded.ok || !uploaded.url) {
-          setError(
-            uploaded.error ||
-              pickText(
-                lang,
-                'تعذّر رفع الصورة الشخصية إلى التخزين السحابي حالياً.',
-                'Failed to upload profile photo to cloud storage.'
-              )
-          );
-          setSaving(false);
-          return;
-        }
-        nextUrl = uploaded.url;
-        usedServerFallback = uploaded.storageProvider === 'server';
-        clearLocalAvatar(currentUser.uid);
-      } else if (!nextUrl) {
+      if (!nextUrl) {
         if (!removedExplicitly && currentUser.photoURL) {
           // Guard against accidental blank draft wiping an existing saved avatar
           nextUrl = currentUser.photoURL;
-        } else {
-          clearLocalAvatar(currentUser.uid);
         }
-      } else if (nextUrl.startsWith('data:image/')) {
-        setError(
-          pickText(
+      } else if (nextUrl.startsWith('data:')) {
+        if (!isValidFirestoreAvatarDataUrl(nextUrl)) {
+          photoInvalidError = pickText(
             lang,
-            'أعد اختيار الصورة لرفعها وحفظها بشكل دائم عبر جميع الأجهزة.',
-            'Re-select the image to upload and sync it permanently across all devices.'
-          )
-        );
-        setSaving(false);
-        return;
+            'حجم الصورة أو صيغتها غير مناسبة للحفظ (الحد الأقصى 65 KB بصيغة WebP أو JPEG أو PNG).',
+            'Image exceeds 65 KB or uses an unsupported format.'
+          );
+        }
       } else if (!isSafePhotoUrl(nextUrl)) {
-        setError(
-          pickText(
-            lang,
-            'رابط الصورة غير صالح. يجب أن يبدأ بـ https://.',
-            'Invalid image URL. It must start with https://.'
-          )
+        photoInvalidError = pickText(
+          lang,
+          'رابط الصورة غير صالح. يجب أن يبدأ بـ https://.',
+          'Invalid image URL. It must start with https://.'
         );
-        setSaving(false);
+      }
+
+      const accessoryChanged = accessory !== (currentUser.avatarAccessory ?? 'none');
+      if (photoInvalidError) {
+        // Keep accessory saving independent so accessory changes never fail due to image errors
+        if (accessoryChanged) {
+          const accRes = await saveMyAvatarProfile({ avatarAccessory: accessory });
+          if (accRes.ok) {
+            showToast(
+              pickText(
+                lang,
+                'تم حفظ الإكسسوار بنجاح، لكن لم تُحفظ الصورة.',
+                'Accessory saved, but photo could not be saved.'
+              ),
+              'info'
+            );
+          }
+        }
+        setError(photoInvalidError);
         return;
       }
 
@@ -176,31 +207,37 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
         Boolean(pendingUpload) ||
         removedExplicitly ||
         nextUrl !== (currentUser.photoURL || '');
-      if (photoChanged) {
-        const res = await updateMyAvatarUrl(nextUrl, {
-          explicitRemove: removedExplicitly && !nextUrl,
-        });
-        if (!res.ok) {
-          setError(res.error || pickText(lang, 'تعذّر حفظ الصورة.', 'Failed to save photo.'));
-          setSaving(false);
-          return;
-        }
-      }
-      clearLocalAvatar(currentUser.uid);
 
+      const res = await saveMyAvatarProfile({
+        ...(photoChanged
+          ? { photoURL: nextUrl, explicitRemove: removedExplicitly && !nextUrl }
+          : {}),
+        avatarAccessory: accessory,
+      });
+
+      if (!res.ok) {
+        // Still attempt independent accessory save if photo update failed
+        if (photoChanged && accessoryChanged) {
+          saveAvatarAccessory(currentUser.uid, accessory);
+          void saveMyAvatarProfile({ avatarAccessory: accessory });
+        }
+        setError(
+          res.error ||
+            pickText(lang, 'تعذّر حفظ التغييرات.', 'Failed to save changes.')
+        );
+        return;
+      }
+
+      if (photoChanged) {
+        clearLocalAvatar(currentUser.uid);
+      }
       saveAvatarAccessory(currentUser.uid, accessory);
       showToast(
-        usedServerFallback
-          ? pickText(
-              lang,
-              'تم حفظ الصورة الشخصية وتحديثها بنجاح عبر الخادم الاحتياطي.',
-              'Profile photo saved and updated via backup server.'
-            )
-          : pickText(
-              lang,
-              'تم تحديث الصورة والإكسسوار الشخصي وحفظهما بنجاح.',
-              'Profile photo and accessory updated and saved successfully.'
-            ),
+        pickText(
+          lang,
+          'تم تحديث الصورة والإكسسوار الشخصي وحفظهما بشكل دائم.',
+          'Profile photo and accessory updated and saved permanently.'
+        ),
         'success'
       );
       onClose();
@@ -328,16 +365,16 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
                     >
                       {pickText(
                         lang,
-                        `جاهزة للحفظ (${pendingUpload.extension.toUpperCase()} · ${Math.max(1, Math.round(pendingUpload.sizeBytes / 1024))} KB)`,
-                        `Ready to save (${pendingUpload.extension.toUpperCase()} · ${Math.max(1, Math.round(pendingUpload.sizeBytes / 1024))} KB)`
+                        `جاهزة للحفظ الدائم (${pendingUpload.extension.toUpperCase()} · ${pendingUpload.width || 192}×${pendingUpload.height || 192} · ${Math.max(1, Math.round(pendingUpload.sizeBytes / 1024))} KB)`,
+                        `Ready to save (${pendingUpload.extension.toUpperCase()} · ${pendingUpload.width || 192}×${pendingUpload.height || 192} · ${Math.max(1, Math.round(pendingUpload.sizeBytes / 1024))} KB)`
                       )}
                     </p>
                   ) : (
                     <p className="text-[11px] text-[var(--text)] opacity-60 leading-relaxed">
                       {pickText(
                         lang,
-                        'PNG أو JPG أو WebP أو GIF · الحد الأقصى 5 MB',
-                        'PNG, JPG, WebP, or GIF · Max 5 MB'
+                        'تُضغط الصورة تلقائياً (192×192 · WebP/JPEG · حتى 65 KB) وتُحفظ مجاناً وبشكل دائم في حسابك.',
+                        'Auto-compressed (192×192 · WebP/JPEG · max 65 KB) and saved permanently to your profile.'
                       )}
                     </p>
                   )}
@@ -370,17 +407,29 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
 
               {/* Accessories Picker */}
               <div className="space-y-2.5 pt-3 border-t border-[var(--border-subtle)]">
-                <div>
-                  <h3 className="text-sm font-extrabold text-[var(--text)]">
-                    {pickText(lang, 'اختر إكسسوار الصورة', 'Choose Avatar Accessory')}
-                  </h3>
-                  <p className="text-xs text-[var(--text)] opacity-65 mt-0.5">
-                    {pickText(
-                      lang,
-                      'يظهر الإكسسوار مباشرة على صورتك في الملف الشخصي والقائمة الجانبية.',
-                      'Shown directly on your avatar in your profile and sidebar.'
-                    )}
-                  </p>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-[var(--text)]">
+                      {pickText(lang, 'اختر إكسسوار الصورة', 'Choose Avatar Accessory')}
+                    </h3>
+                    <p className="text-xs text-[var(--text)] opacity-65 mt-0.5">
+                      {pickText(
+                        lang,
+                        'يظهر الإكسسوار مباشرة على صورتك عبر جميع الأجهزة.',
+                        'Shown directly on your avatar across all devices.'
+                      )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving || savingAccessory || accessory === (currentUser.avatarAccessory ?? 'none')}
+                    onClick={handleSaveAccessoryOnly}
+                    className="px-3 py-1.5 rounded-lg border border-[var(--border)] text-[11px] font-bold text-[var(--text)] hover:bg-[var(--hover-bg)] transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
+                  >
+                    {savingAccessory
+                      ? pickText(lang, 'جارٍ الحفظ...', 'Saving...')
+                      : pickText(lang, 'حفظ الإكسسوار فقط', 'Save Accessory')}
+                  </button>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">

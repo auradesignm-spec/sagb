@@ -416,6 +416,15 @@ export function computeSeasonLeaderboard(params: {
   const info = getSeasonCycleInfo(cycle, params.now);
   const featuredCounts = buildFeaturedCountMap(ideas, featuredIdeas);
 
+  const compareRows = (a: SeasonLeaderboardRow, b: SeasonLeaderboardRow): number => {
+    const scoreDiff = b.score - a.score;
+    if (scoreDiff !== 0) return scoreDiff;
+    const tasksDiff =
+      (b.member.stats?.tasksCompleted ?? 0) - (a.member.stats?.tasksCompleted ?? 0);
+    if (tasksDiff !== 0) return tasksDiff;
+    return (a.member.displayName || '').localeCompare(b.member.displayName || '', 'ar');
+  };
+
   if (cycle === 'all' || !info.startIso) {
     const rows = members
       .map((member) => ({
@@ -423,7 +432,7 @@ export function computeSeasonLeaderboard(params: {
         score: member.points,
         featuredCount: featuredCounts[member.uid] || 0,
       }))
-      .sort((a, b) => b.score - a.score);
+      .sort(compareRows);
     return { info, rows };
   }
 
@@ -442,7 +451,7 @@ export function computeSeasonLeaderboard(params: {
       score: totals[member.uid] || 0,
       featuredCount: featuredCounts[member.uid] || 0,
     }))
-    .sort((a, b) => b.score - a.score || b.member.points - a.member.points);
+    .sort(compareRows);
 
   return { info, rows };
 }

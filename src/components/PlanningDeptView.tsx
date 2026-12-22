@@ -4,7 +4,7 @@ import { AccessLockedView } from './AccessLockedView';
 import { PlanningInboxSection } from './PlanningInboxSection';
 import { usePortal } from '../context/PortalContext';
 import { pickText, priorityLabel, useLang } from '../lib/i18n';
-import { getModuleAccess } from '../lib/permissions';
+import { canCreatePlan, canEditPlan } from '../lib/permissions';
 import { canAccessDepartment, isAdminUser, isDepartmentHead } from '../lib/rbac';
 import { buildMemberByUidMap } from '../lib/memberIdentity';
 import { MemberIdentityRow } from './MemberIdentityRow';
@@ -46,8 +46,7 @@ export const PlanningDeptView: React.FC = () => {
 
   const isAdmin = isAdminUser(currentUser);
   const isPlanningManager = isAdmin || isDepartmentHead(currentUser, 'planning');
-  const canEditPlanning = getModuleAccess(currentUser, 'planning') === 'edit';
-  const canCreate = isPlanningManager && canEditPlanning;
+  const canCreate = canCreatePlan(currentUser);
   const deptTasks = tasks.filter((t) => t.departmentId === 'planning');
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -268,7 +267,7 @@ export const PlanningDeptView: React.FC = () => {
                             compact
                             className="flex-1"
                           />
-                          {canEditPlanning && (isPlanningManager || task.assigneeId === currentUser?.uid) && (
+                          {canEditPlan(currentUser, task) && (
                             <div className="flex items-center gap-1.5 shrink-0">
                               {prev && (
                                 <button

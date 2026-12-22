@@ -276,6 +276,7 @@ export interface MemberProfile {
   emergencyPhoneCountryCode?: string;
   photoURL?: string;
   photoUpdatedAt?: string;
+  avatarAccessory?: 'none' | 'medal' | 'necktie' | 'hair-clip';
   role: UserRole;
   approvalStatus: ApprovalStatus;
   onboardingCompleted: boolean;

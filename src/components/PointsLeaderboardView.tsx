@@ -20,6 +20,12 @@ import {
   canAwardPoints,
   formatMembersCount,
 } from '../lib/rbac';
+import {
+  isManagementLeader,
+  LEADERBOARD_TAB_STORAGE_KEY,
+  splitLeaderboardMembers,
+  type LeaderboardPool,
+} from '../lib/permissions';
 import { awardPointsSchema } from '../lib/validation';
 import { getBadgeColorClass, getMemberBadges } from '../lib/gamification';
 import { AvatarWithFlame } from './AvatarWithFlame';
@@ -29,9 +35,34 @@ import { renderBadgeIcon } from './ExecutiveGamificationTab';
 export const PointsLeaderboardView: React.FC = () => {
   const { currentUser, members, pointsLedger, ideas, featuredIdeas, awardPoints, engagementConfig } = usePortal();
   const isAdmin = canAwardPoints(currentUser);
+  const canViewManagementLeaderboard = isManagementLeader(currentUser);
   const lang = useLang();
   const isEn = lang === 'en';
   const [seasonCycle, setSeasonCycle] = useState<SeasonCycle>('all');
+  const [leaderboardTab, setLeaderboardTab] = useState<LeaderboardPool>(() => {
+    if (!canViewManagementLeaderboard || typeof window === 'undefined') return 'team';
+    try {
+      const saved = window.sessionStorage.getItem(LEADERBOARD_TAB_STORAGE_KEY);
+      return saved === 'management' ? 'management' : 'team';
+    } catch {
+      return 'team';
+    }
+  });
+
+  const activeLeaderboardTab: LeaderboardPool = canViewManagementLeaderboard
+    ? leaderboardTab
+    : 'team';
+
+  const handleTabChange = (nextTab: LeaderboardPool) => {
+    setLeaderboardTab(nextTab);
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem(LEADERBOARD_TAB_STORAGE_KEY, nextTab);
+      } catch {
+        // Ignore storage errors in private browsing
+      }
+    }
+  };
 
   const [targetUserId, setTargetUserId] = useState(members[0]?.uid || '');
   const [mode, setMode] = useState<'add' | 'deduct'>('add');
@@ -41,16 +72,24 @@ export const PointsLeaderboardView: React.FC = () => {
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const { teamMembers, managementLeaders } = useMemo(
+    () => splitLeaderboardMembers(members),
+    [members]
+  );
+
+  const activePoolMembers =
+    activeLeaderboardTab === 'management' ? managementLeaders : teamMembers;
+
   const seasonData = useMemo(
     () =>
       computeSeasonLeaderboard({
         cycle: seasonCycle,
-        members,
+        members: activePoolMembers,
         pointsLedger,
         ideas,
         featuredIdeas,
       }),
-    [seasonCycle, members, pointsLedger, ideas, featuredIdeas]
+    [seasonCycle, activePoolMembers, pointsLedger, ideas, featuredIdeas]
   );
   const leaderboard = seasonData.rows;
 
@@ -103,72 +142,121 @@ export const PointsLeaderboardView: React.FC = () => {
       <div className="grid lg:grid-cols-12 gap-6 items-start">
         {/* Leaderboard */}
         <section className={`${isAdmin ? 'lg:col-span-7' : 'lg:col-span-12'} sagb-panel rounded-xl overflow-hidden`}>
-          <div className="px-6 py-4 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Trophy className="w-4 h-4 text-[#8A0B0B]" />
-                <span>{isEn ? seasonData.info.labelEn : seasonData.info.labelAr}</span>
-              </h3>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#A1A1AA] mt-0.5 tabular-nums">
-                <span>
-                  {isEn ? `${leaderboard.length} members` : formatMembersCount(leaderboard.length)}
-                </span>
-                {seasonCycle !== 'all' && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1">
-                      <CalendarDays className="w-3 h-3" />
-                      {pickText(
-                        lang,
-                        `متبقٍ ${formatDaysLabel(seasonData.info.daysRemaining, lang)}`,
-                        `${formatDaysLabel(seasonData.info.daysRemaining, lang)} left`
-                      )}
+          <div className="px-6 py-4 border-b border-white/[0.08] space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <Trophy className="w-4 h-4 text-[#8A0B0B] shrink-0" />
+                  <span>
+                    {activeLeaderboardTab === 'management'
+                      ? pickText(lang, 'متصدرو إدارة ساجب', 'SAGB Management Leaderboard')
+                      : pickText(lang, 'متصدرو فريق ساجب', 'SAGB Team Leaderboard')}
+                  </span>
+                </h3>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[#A1A1AA] mt-0.5 tabular-nums">
+                  <span>{isEn ? seasonData.info.labelEn : seasonData.info.labelAr}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {isEn ? `${leaderboard.length} members` : formatMembersCount(leaderboard.length)}
+                  </span>
+                  {seasonCycle !== 'all' && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1">
+                        <CalendarDays className="w-3 h-3" />
+                        {pickText(
+                          lang,
+                          `متبقٍ ${formatDaysLabel(seasonData.info.daysRemaining, lang)}`,
+                          `${formatDaysLabel(seasonData.info.daysRemaining, lang)} left`
+                        )}
+                      </span>
+                    </>
+                  )}
+                </div>
+                {engagementConfig.seasonRewardLabel && (
+                  <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/12 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold">
+                    <Gift className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {pickText(lang, 'مكافأة الموسم:', 'Season Reward:')}{' '}
+                      {engagementConfig.seasonRewardLabel}
                     </span>
-                  </>
+                  </div>
                 )}
               </div>
-              {engagementConfig.seasonRewardLabel && (
-                <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/12 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold">
-                  <Gift className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {pickText(lang, 'مكافأة الموسم:', 'Season Reward:')}{' '}
-                    {engagementConfig.seasonRewardLabel}
-                  </span>
-                </div>
-              )}
+
+              <div
+                role="tablist"
+                aria-label={pickText(lang, 'دورة لوحة الصدارة', 'Leaderboard season cycle')}
+                className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0F0F13] border border-white/[0.08] self-start sm:self-auto"
+              >
+                {(
+                  [
+                    { id: 'all', ar: 'كل الأوقات', en: 'All-Time' },
+                    { id: 'monthly', ar: 'شهري', en: 'Monthly' },
+                    { id: 'biweekly', ar: 'نصف شهري', en: 'Bi-Weekly' },
+                  ] as const
+                ).map((tab) => {
+                  const active = seasonCycle === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSeasonCycle(tab.id)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'sagb-btn-red text-white'
+                          : 'text-[#A1A1AA] hover:text-white'
+                      }`}
+                    >
+                      {isEn ? tab.en : tab.ar}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div
-              role="tablist"
-              aria-label={pickText(lang, 'دورة لوحة الصدارة', 'Leaderboard season cycle')}
-              className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0F0F13] border border-white/[0.08] self-start sm:self-auto"
-            >
-              {(
-                [
-                  { id: 'all', ar: 'كل الأوقات', en: 'All-Time' },
-                  { id: 'monthly', ar: 'شهري', en: 'Monthly' },
-                  { id: 'biweekly', ar: 'نصف شهري', en: 'Bi-Weekly' },
-                ] as const
-              ).map((tab) => {
-                const active = seasonCycle === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setSeasonCycle(tab.id)}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                      active
-                        ? 'sagb-btn-red text-white'
-                        : 'text-[#A1A1AA] hover:text-white'
-                    }`}
-                  >
-                    {isEn ? tab.en : tab.ar}
-                  </button>
-                );
-              })}
-            </div>
+            {canViewManagementLeaderboard && (
+              <div
+                role="tablist"
+                aria-label={pickText(lang, 'تصنيف لوحة الصدارة', 'Leaderboard pool')}
+                className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0F0F13] border border-white/[0.08]"
+              >
+                {(
+                  [
+                    {
+                      id: 'team',
+                      ar: `متصدرو الفريق (${teamMembers.length})`,
+                      en: `Team Members (${teamMembers.length})`,
+                    },
+                    {
+                      id: 'management',
+                      ar: `متصدرو الإدارة (${managementLeaders.length})`,
+                      en: `Management (${managementLeaders.length})`,
+                    },
+                  ] as const
+                ).map((tab) => {
+                  const active = activeLeaderboardTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => handleTabChange(tab.id)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'sagb-btn-red text-white'
+                          : 'text-[#A1A1AA] hover:text-white'
+                      }`}
+                    >
+                      {isEn ? tab.en : tab.ar}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -254,6 +342,23 @@ export const PointsLeaderboardView: React.FC = () => {
                     </tr>
                   );
                 })}
+                {leaderboard.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="py-10 px-6 text-center text-sm text-[#A1A1AA]">
+                      {activeLeaderboardTab === 'management'
+                        ? pickText(
+                            lang,
+                            'لا يوجد قياديون مسجلون في هذه اللوحة حالياً.',
+                            'No management leaders in this leaderboard yet.'
+                          )
+                        : pickText(
+                            lang,
+                            'لا يوجد أعضاء فريق في هذه اللوحة حالياً.',
+                            'No team members in this leaderboard yet.'
+                          )}
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
