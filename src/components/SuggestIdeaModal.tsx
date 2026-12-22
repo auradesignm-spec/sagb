@@ -16,20 +16,74 @@ interface SuggestIdeaModalProps {
   }) => Promise<boolean>;
 }
 
+const IDEA_DRAFT_KEY = 'sagb_idea_draft_v1';
+
+interface StoredIdeaDraft {
+  title: string;
+  description: string;
+  category: IdeaCategoryId | '';
+}
+
+function readIdeaDraft(): StoredIdeaDraft {
+  if (typeof window === 'undefined') {
+    return { title: '', description: '', category: '' };
+  }
+  try {
+    const raw = window.localStorage.getItem(IDEA_DRAFT_KEY);
+    if (!raw) return { title: '', description: '', category: '' };
+    const parsed = JSON.parse(raw) as Partial<StoredIdeaDraft>;
+    const validCat = IDEA_CATEGORIES.some((c) => c.id === parsed.category)
+      ? (parsed.category as IdeaCategoryId)
+      : '';
+    return {
+      title: typeof parsed.title === 'string' ? parsed.title : '',
+      description: typeof parsed.description === 'string' ? parsed.description : '',
+      category: validCat,
+    };
+  } catch {
+    return { title: '', description: '', category: '' };
+  }
+}
+
+function clearIdeaDraft(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(IDEA_DRAFT_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
   open,
   onClose,
   onSubmit,
 }) => {
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [category, setCategory] = useState<IdeaCategoryId | ''>('');
+  const [title, setTitle] = useState(() => readIdeaDraft().title);
+  const [description, setDescription] = useState(() => readIdeaDraft().description);
+  const [category, setCategory] = useState<IdeaCategoryId | ''>(() => readIdeaDraft().category);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [submitFailed, setSubmitFailed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const lang = useLang();
   const isEn = lang === 'en';
   const submittingRef = useRef(false);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Persist draft locally so long ideas are never lost on failure, close, or reload
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (!title && !description && !category) {
+        window.localStorage.removeItem(IDEA_DRAFT_KEY);
+      } else {
+        const draft: StoredIdeaDraft = { title, description, category };
+        window.localStorage.setItem(IDEA_DRAFT_KEY, JSON.stringify(draft));
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [title, description, category]);
 
   useEffect(() => {
     if (!open) return;
@@ -48,13 +102,21 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
     };
   }, [open, onClose]);
 
-  const resetAndClose = () => {
+  const closeKeepingDraft = () => {
+    if (submittingRef.current) return;
+    setFieldErrors({});
+    setSubmitFailed(false);
+    onClose();
+  };
+
+  const handleClearDraft = () => {
     if (submittingRef.current) return;
     setTitle('');
     setDescription('');
     setCategory('');
     setFieldErrors({});
-    onClose();
+    setSubmitFailed(false);
+    clearIdeaDraft();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -74,10 +136,12 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
         if (!nextErrors[key]) nextErrors[key] = issue.message;
       }
       setFieldErrors(nextErrors);
+      setSubmitFailed(false);
       return;
     }
 
     setFieldErrors({});
+    setSubmitFailed(false);
     submittingRef.current = true;
     setSubmitting(true);
     try {
@@ -87,13 +151,19 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
         setDescription('');
         setCategory('');
         setFieldErrors({});
+        setSubmitFailed(false);
+        clearIdeaDraft();
         onClose();
+      } else {
+        setSubmitFailed(true);
       }
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
     }
   };
+
+  const hasDraft = Boolean(title.trim() || description.trim() || category);
 
   return (
     <AnimatePresence>
@@ -110,7 +180,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
-            onClick={resetAndClose}
+            onClick={closeKeepingDraft}
             className="fixed inset-0 bg-black/75 backdrop-blur-md"
           />
 
@@ -149,7 +219,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                 type="button"
                 aria-label="إغلاق نافذة اقتراح فكرة"
                 disabled={submitting}
-                onClick={resetAndClose}
+                onClick={closeKeepingDraft}
                 className="p-2 rounded-xl text-[var(--text)] opacity-70 hover:opacity-100 hover:bg-[var(--hover-bg)] transition-colors cursor-pointer disabled:opacity-40"
               >
                 <X className="w-5 h-5" />
@@ -314,6 +384,19 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                 )}
               </fieldset>
 
+              {submitFailed && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl border border-[#630404]/45 bg-[#630404]/10 text-xs font-bold text-[#630404]"
+                >
+                  {pickText(
+                    lang,
+                    'لم يتم نشر الفكرة بعد، لكن مسودتك محفوظة بالكامل ولن تضيع. يمكنك تعديل البيانات أو إعادة المحاولة.',
+                    'Your idea could not be published yet, but your full draft is safely saved. Please retry.'
+                  )}
+                </div>
+              )}
+
               {fieldErrors.form && (
                 <p role="alert" className="text-xs font-bold text-[#630404]">
                   {fieldErrors.form}
@@ -321,15 +404,28 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
               )}
 
               {/* Actions */}
-              <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-end gap-3">
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={resetAndClose}
-                  className="sagb-btn-white px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-40"
-                >
-                  {pickText(lang, 'إلغاء', 'Cancel')}
-                </button>
+              <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  {hasDraft && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={handleClearDraft}
+                      className="text-xs font-semibold text-[var(--text)] opacity-60 hover:opacity-100 hover:underline cursor-pointer disabled:opacity-30"
+                    >
+                      {pickText(lang, 'مسح المسودة', 'Clear draft')}
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={closeKeepingDraft}
+                    className="sagb-btn-white px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-40"
+                  >
+                    {pickText(lang, 'إغلاق', 'Close')}
+                  </button>
                 <motion.button
                   type="submit"
                   disabled={submitting}
@@ -344,6 +440,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                       : pickText(lang, 'نشر', 'Publish')}
                   </span>
                 </motion.button>
+                </div>
               </div>
             </form>
           </motion.div>

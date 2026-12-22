@@ -25,8 +25,9 @@ service cloud.firestore {
 
     function isVerified() {
       return isSignedIn() && (
-        request.auth.token.email_verified == true ||
-        request.auth.token.firebase.sign_in_provider == 'password'
+        isAdmin() ||
+        ('email_verified' in request.auth.token && request.auth.token.email_verified == true) ||
+        ('firebase' in request.auth.token && 'sign_in_provider' in request.auth.token.firebase && request.auth.token.firebase.sign_in_provider == 'password')
       );
     }
 
@@ -36,8 +37,13 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
-        (request.auth.token.email_verified == true &&
-          request.auth.token.email in ['auradesignm@gmail.com', 'qusainab2016@gmail.com', 'qusayalnabrawi@gmail.com']) ||
+        (
+          'email_verified' in request.auth.token &&
+          request.auth.token.email_verified == true &&
+          'email' in request.auth.token &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() in ['auradesignm@gmail.com', 'qusainab2016@gmail.com', 'qusayalnabrawi@gmail.com']
+        ) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -50,34 +56,47 @@ service cloud.firestore {
       );
     }
 
+    function memberHasDept(deptId) {
+      let memberPath = /databases/$(database)/documents/members/$(request.auth.uid);
+      return exists(memberPath) && (
+        ('departmentIds' in get(memberPath).data && get(memberPath).data.departmentIds is list && deptId in get(memberPath).data.departmentIds) ||
+        ('headDepartmentIds' in get(memberPath).data && get(memberPath).data.headDepartmentIds is list && deptId in get(memberPath).data.headDepartmentIds) ||
+        ('assignedDepartments' in get(memberPath).data && get(memberPath).data.assignedDepartments is list && deptId in get(memberPath).data.assignedDepartments)
+      );
+    }
+
+    function memberIsDeptManager(deptId) {
+      let memberPath = /databases/$(database)/documents/members/$(request.auth.uid);
+      return exists(memberPath) && (
+        ('headDepartmentIds' in get(memberPath).data && get(memberPath).data.headDepartmentIds is list && deptId in get(memberPath).data.headDepartmentIds) ||
+        (
+          'role' in get(memberPath).data &&
+          get(memberPath).data.role in ['head', 'department_head', 'deputy_head'] &&
+          (
+            ('departmentIds' in get(memberPath).data && get(memberPath).data.departmentIds is list && deptId in get(memberPath).data.departmentIds) ||
+            ('assignedDepartments' in get(memberPath).data && get(memberPath).data.assignedDepartments is list && deptId in get(memberPath).data.assignedDepartments)
+          )
+        )
+      );
+    }
+
     function hasDeptAccess(deptId) {
-      let memberData = get(/databases/$(database)/documents/members/$(request.auth.uid)).data;
       return isAdmin() || (
         isApprovedMember() && (
           exists(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid)) ||
-          deptId in memberData.departmentIds ||
-          deptId in memberData.headDepartmentIds ||
-          ('assignedDepartments' in memberData && deptId in memberData.assignedDepartments)
+          memberHasDept(deptId)
         )
       );
     }
 
     function isDeptManager(deptId) {
-      let memberData = get(/databases/$(database)/documents/members/$(request.auth.uid)).data;
       return isAdmin() || (
         isApprovedMember() && (
           (
             exists(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid)) &&
             get(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid)).data.isHead == true
           ) ||
-          deptId in memberData.headDepartmentIds ||
-          (
-            memberData.role in ['head', 'department_head', 'deputy_head'] &&
-            (
-              deptId in memberData.departmentIds ||
-              ('assignedDepartments' in memberData && deptId in memberData.assignedDepartments)
-            )
-          )
+          memberIsDeptManager(deptId)
         )
       );
     }
@@ -574,7 +593,7 @@ service cloud.firestore {
         (!('featuredBy' in incoming()) || incoming().featuredBy == null) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        hasDeptAccess('ideas');
+        (isAdmin() || isDeptManager('ideas') || hasDeptAccess('ideas'));
       allow update: if isVerified() && isValidId(ideaId) && isValidIdea(incoming()) &&
         incoming().id == existing().id &&
         incoming().authorId == existing().authorId &&

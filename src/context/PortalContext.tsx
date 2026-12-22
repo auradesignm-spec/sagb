@@ -84,6 +84,7 @@ import {
   saveLocalBrandingLogo,
 } from '../lib/localLogoStore';
 import { clearLocalAvatar } from '../lib/avatarAccessories';
+import { IDEA_CATEGORIES } from '../config/ideaFormFields';
 import { ideaRatingSchema, sanitizePlainText, suggestIdeaSchema } from '../lib/validation';
 import type {
   AgencyAnnouncement,
@@ -3553,34 +3554,79 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const submitIdea = useCallback(
     async (payload: Record<string, string>): Promise<boolean> => {
+      const isEn =
+        typeof document !== 'undefined' &&
+        document.documentElement.getAttribute('data-lang') === 'en';
+
       if (!currentUser) return false;
-      const parsed = suggestIdeaSchema.safeParse({
-        title: sanitizePlainText(payload.title || ''),
-        description: sanitizePlainText(payload.description || ''),
-        category: payload.category || '',
-      });
-      if (!parsed.success) {
-        showToast(parsed.error.issues[0]?.message || 'تحقق من بيانات الفكرة المدخلة.', 'error');
+      const activeAuthUser = auth.currentUser;
+      if (!activeAuthUser) {
+        showToast(
+          isEn
+            ? 'Your login session expired. Please sign in again.'
+            : 'انتهت جلسة تسجيل الدخول. يرجى تسجيل الدخول مجدداً (مسودتك محفوظة).',
+          'error'
+        );
+        return false;
+      }
+      if (activeAuthUser.uid !== currentUser.uid) {
+        if (import.meta.env.DEV) {
+          console.error('[submitIdea] Auth UID mismatch', {
+            authUid: activeAuthUser.uid,
+            profileUid: currentUser.uid,
+          });
+        }
+        showToast(
+          isEn
+            ? 'Active session does not match your profile. Refresh and sign in again.'
+            : 'الجلسة الحالية لا تطابق ملفك الشخصي. حدّث الصفحة وأعد تسجيل الدخول.',
+          'error'
+        );
         return false;
       }
 
-      const lockKey = `idea:${currentUser.uid}:${parsed.data.title.slice(0, 60)}`;
+      const rawCategory = (payload.category || '').trim();
+      const matchedCategoryMeta = IDEA_CATEGORIES.find(
+        (c) => c.id === rawCategory || c.label === rawCategory
+      );
+      const normalizedCategory = matchedCategoryMeta?.id || rawCategory;
+
+      const parsed = suggestIdeaSchema.safeParse({
+        title: sanitizePlainText(payload.title || ''),
+        description: sanitizePlainText(payload.description || ''),
+        category: normalizedCategory,
+      });
+      if (!parsed.success) {
+        const msg = parsed.error.issues[0]?.message || (isEn ? 'Please check the idea fields.' : 'تحقق من بيانات الفكرة المدخلة.');
+        if (import.meta.env.DEV) {
+          console.warn('[submitIdea] Validation failed', {
+            issues: parsed.error.issues,
+            rawCategory,
+          });
+        }
+        showToast(msg, 'error');
+        return false;
+      }
+
+      const lockKey = `idea:${activeAuthUser.uid}:${parsed.data.title.slice(0, 60)}`;
       if (inFlightMutationsRef.current.has(lockKey)) {
         trackDeduped();
         return false;
       }
       inFlightMutationsRef.current.add(lockKey);
 
+      const safeAuthorName = sanitizePlainText(currentUser.displayName || '').slice(0, 80);
+      const resolvedAuthorName = safeAuthorName.length >= 2 ? safeAuthorName : 'عضو ساجب';
       const now = new Date().toISOString();
       const newIdea: IdeaSubmission = {
         id: generateSafeId('idea'),
         title: parsed.data.title,
         category: parsed.data.category,
         description: parsed.data.description,
-        goal: sanitizePlainText(payload.goal || ''),
+        goal: sanitizePlainText(payload.goal || '').slice(0, 600),
         status: 'new',
-        authorId: currentUser.uid,
-        authorName: currentUser.displayName,
+        authorId: activeAuthUser.uid,
+        authorName: resolvedAuthorName,
         authorPhotoURL: (currentUser.photoURL || '').slice(0, 500),
         feedback: '',
         ratingSum: 0,
@@ -3593,25 +3639,75 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updatedAt: now,
       };
 
+      const writePayload = {
+        ...newIdea,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
       setIdeas((prev) => [newIdea, ...prev]);
 
       try {
-        await setDoc(doc(db, 'ideas', newIdea.id), {
-          ...newIdea,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          await setDoc(doc(db, 'ideas', newIdea.id), writePayload);
+        } catch (firstErr) {
+          const firstCode = (firstErr as { code?: string })?.code;
+          if (firstCode === 'permission-denied') {
+            // Refresh ID token once in case roles or admin markers changed since login
+            await activeAuthUser.getIdToken(true);
+            await setDoc(doc(db, 'ideas', newIdea.id), writePayload);
+          } else {
+            throw firstErr;
+          }
+        }
         trackWrite(1);
       } catch (err) {
-        console.error('[submitIdea] Firestore write failed:', err);
+        const errCode = (err as { code?: string })?.code || 'unknown';
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (import.meta.env.DEV) {
+          console.error('[submitIdea] Firestore write failed', {
+            code: errCode,
+            message: errMsg,
+            uid: activeAuthUser.uid,
+            role: currentUser.role,
+            departmentIds: currentUser.departmentIds,
+            headDepartmentIds: currentUser.headDepartmentIds,
+            category: newIdea.category,
+            titleLen: newIdea.title.length,
+            descLen: newIdea.description.length,
+          });
+        }
         setIdeas((prev) => prev.filter((i) => i.id !== newIdea.id));
-        const isEn = typeof document !== 'undefined' && document.documentElement.getAttribute('data-lang') === 'en';
-        showToast(
-          isEn
-            ? 'Could not publish the idea. Check your access permissions and try again.'
-            : 'تعذّر نشر الفكرة. تحقق من صلاحية الوصول وحاول مجدداً.',
-          'error'
-        );
+
+        if (errCode === 'permission-denied') {
+          showToast(
+            isEn
+              ? 'Permission denied (permission-denied). Ensure Firestore rules are deployed and your account has Ideas access. Your draft is saved.'
+              : 'تم رفض الصلاحية (permission-denied). تأكد من نشر قواعد Firestore المحدّثة وصلاحية قسم الأفكار لحسابك. مسودتك محفوظة.',
+            'error'
+          );
+        } else if (errCode === 'invalid-argument') {
+          showToast(
+            isEn
+              ? 'Invalid idea data (invalid-argument). Please check the title, description, and category. Your draft is saved.'
+              : 'بيانات الفكرة غير صالحة (invalid-argument). راجع العنوان والشرح والتصنيف. مسودتك محفوظة.',
+            'error'
+          );
+        } else if (errCode === 'unauthenticated') {
+          showToast(
+            isEn
+              ? 'Session expired (unauthenticated). Please sign in again. Your draft is saved.'
+              : 'انتهت جلسة تسجيل الدخول. يرجى تسجيل الدخول مجدداً. مسودتك محفوظة.',
+            'error'
+          );
+        } else {
+          showToast(
+            isEn
+              ? `Could not publish the idea (${errCode}). Your draft is safely preserved.`
+              : `تعذّر نشر الفكرة (${errCode}). مسودتك محفوظة ويمكنك المحاولة مجدداً.`,
+            'error'
+          );
+        }
         return false;
       } finally {
         inFlightMutationsRef.current.delete(lockKey);
@@ -3619,18 +3715,20 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       // Notification discipline: skip routine idea-submission fan-out to protect write quotas.
       // Authors receive milestone notifications when an idea is featured or points are awarded.
-      showToast('تم نشر الفكرة بنجاح في قسم الأفكار');
+      showToast(
+        isEn ? 'Idea published in Ideas Department!' : 'تم نشر الفكرة بنجاح في قسم الأفكار'
+      );
       triggerCelebration({
         kind: 'publish',
         dedupeKey: `idea-publish:${newIdea.id}`,
         persistDedupe: 'session',
-        title: 'تم نشر فكرتك بنجاح!',
+        title: isEn ? 'Idea Published!' : 'تم نشر فكرتك بنجاح!',
         subtitle: newIdea.title,
         tone: 'publish',
       });
       return true;
     },
-    [currentUser, departments, members, pushNotificationEvent, showToast]
+    [currentUser, showToast]
   );
 
   const rateIdea = useCallback(
