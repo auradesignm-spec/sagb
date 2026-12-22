@@ -31,6 +31,7 @@ import { AvatarWithFlame } from './AvatarWithFlame';
 import { MaroonBadgeStrip } from './MemberIdentityRow';
 import { DailyQuestsCard } from './DailyQuestsCard';
 import { DepartmentCard } from './DepartmentCard';
+import { LeadershipAnalyticsDashboard } from './LeadershipAnalyticsDashboard';
 
 const DEPT_ICONS: Record<DepartmentSlug, React.FC<{ className?: string }>> = {
   management: Building2,
@@ -181,38 +182,43 @@ export const DashboardView: React.FC = () => {
       {/* Active Challenge Banner (only shown when enabled in Executive Suite) */}
       <ActiveChallengeBanner context="dashboard" />
 
-      {/* 4-Column KPI Strip */}
-      <section aria-label="المؤشرات الرئيسية" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {kpis.map((kpi, idx) => (
-          <motion.div
-            key={kpi.label}
-            custom={idx}
-            variants={cardVariants}
-            initial="hidden"
-            animate="show"
-            className="sagb-panel sagb-panel-hover rounded-xl p-5"
-          >
-            <div className="text-xs font-bold text-[var(--text)] opacity-70 mb-2">{kpi.label}</div>
-            <div
-              className={`font-mono text-2xl sm:text-3xl font-bold tabular-nums ${
-                kpi.accent ? 'text-[#630404]' : 'text-[var(--text)]'
-              }`}
-            >
-              {kpi.value}
-            </div>
-            <div
-              className={`text-xs mt-1 font-semibold ${
-                kpi.hintClass ? kpi.hintClass : 'text-[var(--text)] opacity-60'
-              }`}
-            >
-              {kpi.hint}
-            </div>
-          </motion.div>
-        ))}
-      </section>
+      {/* Admin: Full Agency-Wide Performance Analytics Dashboard; Members: Compact Personal & Dept KPI Strip */}
+      {isAdmin ? (
+        <LeadershipAnalyticsDashboard />
+      ) : (
+        <>
+          <section aria-label={pickText(lang, 'المؤشرات الرئيسية', 'Key Metrics')} className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {kpis.map((kpi, idx) => (
+              <motion.div
+                key={kpi.label}
+                custom={idx}
+                variants={cardVariants}
+                initial="hidden"
+                animate="show"
+                className="sagb-panel sagb-panel-hover rounded-xl p-5"
+              >
+                <div className="text-xs font-bold text-[var(--text)] opacity-70 mb-2">{kpi.label}</div>
+                <div
+                  className={`font-mono text-2xl sm:text-3xl font-bold tabular-nums ${
+                    kpi.accent ? 'text-[#630404]' : 'text-[var(--text)]'
+                  }`}
+                >
+                  {kpi.value}
+                </div>
+                <div
+                  className={`text-xs mt-1 font-semibold ${
+                    kpi.hintClass ? kpi.hintClass : 'text-[var(--text)] opacity-60'
+                  }`}
+                >
+                  {kpi.hint}
+                </div>
+              </motion.div>
+            ))}
+          </section>
 
-      {/* Daily Micro-Quests & Forgiving Streak */}
-      <DailyQuestsCard />
+          <DailyQuestsCard />
+        </>
+      )}
 
       {/* Accessible Departments */}
       <section aria-label={pickText(lang, 'الأقسام الداخلية', 'Internal Departments')} className="space-y-4">
@@ -383,6 +389,9 @@ export const DashboardView: React.FC = () => {
           </div>
         </motion.div>
       </section>
+
+      {/* Compact Collapsible Daily Micro-Quests Strip for Admins */}
+      {isAdmin && <DailyQuestsCard collapsible defaultExpanded={false} />}
     </div>
   );
 };

@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   Award,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Flame,
   Shield,
   Sparkles,
@@ -20,7 +22,15 @@ import { pickText, useLang } from '../lib/i18n';
 import { canAccessDepartment, canAwardPoints } from '../lib/rbac';
 import type { DepartmentSlug } from '../types/sagb';
 
-export const DailyQuestsCard: React.FC = () => {
+export interface DailyQuestsCardProps {
+  collapsible?: boolean;
+  defaultExpanded?: boolean;
+}
+
+export const DailyQuestsCard: React.FC<DailyQuestsCardProps> = ({
+  collapsible = false,
+  defaultExpanded = true,
+}) => {
   const {
     currentUser,
     ideas,
@@ -34,6 +44,7 @@ export const DailyQuestsCard: React.FC = () => {
   const lang = useLang();
   const isEn = lang === 'en';
   const [grantingId, setGrantingId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<boolean>(defaultExpanded);
 
   const accessibleDepartments = useMemo<DepartmentSlug[]>(() => {
     if (!currentUser) return [];
@@ -96,7 +107,11 @@ export const DailyQuestsCard: React.FC = () => {
       className="sagb-panel rounded-xl p-5 sm:p-6 space-y-5"
     >
       {/* Top Strip: Title + Forgiving Streak + Featured Badge */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
+      <div
+        className={`flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+          !collapsible || expanded ? 'border-b border-[var(--border-subtle)] pb-4' : ''
+        }`}
+      >
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl sagb-dept-icon-box bg-gradient-to-br from-[#8F1219] to-[#5A0A0E] text-white flex items-center justify-center shrink-0">
             <Target className="w-5 h-5" />
@@ -159,10 +174,27 @@ export const DailyQuestsCard: React.FC = () => {
               </span>
             </div>
           )}
+
+          {collapsible && (
+            <button
+              type="button"
+              onClick={() => setExpanded((prev) => !prev)}
+              aria-expanded={expanded}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover-bg)] text-xs font-extrabold text-[var(--text)] cursor-pointer transition-colors"
+            >
+              <span>
+                {expanded
+                  ? pickText(lang, 'إخفاء المهام', 'Hide')
+                  : pickText(lang, 'عرض المهام', 'Expand')}
+              </span>
+              {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          )}
         </div>
       </div>
 
       {/* Scoped Quest Cards Grid */}
+      {(!collapsible || expanded) && (
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {quests.map((quest) => {
           const pct = Math.min(100, Math.round((quest.current / Math.max(1, quest.target)) * 100));
@@ -248,6 +280,7 @@ export const DailyQuestsCard: React.FC = () => {
           );
         })}
       </div>
+      )}
     </section>
   );
 };
