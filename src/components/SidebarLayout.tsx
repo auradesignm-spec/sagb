@@ -7,6 +7,7 @@ import {
   CalendarClock,
   Camera,
   CheckCheck,
+  ClipboardCheck,
   Compass,
   LayoutDashboard,
   Lightbulb,
@@ -20,7 +21,10 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
+import { collection, getCountFromServer, query, where } from 'firebase/firestore';
 import { usePortal } from '../context/PortalContext';
+import { db } from '../lib/firebase';
+import { LEAVES_CHANGED_EVENT } from '../lib/leaves';
 import { notificationTypeLabel } from '../lib/notifications';
 import {
   canAccessDepartment,
@@ -59,6 +63,7 @@ const getRouteMeta = (route: AppRoute, lang: LangMode): { title: string; section
           chat: { title: 'Internal Chat', section: 'Comms' },
           'admin-requests': { title: 'Join Requests', section: 'Admin' },
           'admin-roles': { title: 'Roles & Departments', section: 'Admin' },
+          'admin-leaves': { title: 'Leave Requests', section: 'Admin' },
           'admin-points': { title: 'Points & Leaderboard', section: 'Admin' },
           profile: { title: 'Profile', section: 'Account' },
           'dept-management': { title: 'Management Dept', section: 'Departments' },
@@ -70,6 +75,7 @@ const getRouteMeta = (route: AppRoute, lang: LangMode): { title: string; section
           chat: { title: 'المحادثات الداخلية', section: 'التواصل' },
           'admin-requests': { title: 'طلبات الانضمام', section: 'الإدارة' },
           'admin-roles': { title: 'إدارة الصلاحيات والأقسام', section: 'الإدارة' },
+          'admin-leaves': { title: 'طلبات الإجازة', section: 'الإدارة' },
           'admin-points': { title: 'نظام النقاط والترتيب', section: 'الإدارة' },
           profile: { title: 'الملف الشخصي', section: 'الحساب' },
           'dept-management': { title: 'قسم الإدارة', section: 'الأقسام' },
@@ -89,6 +95,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
     notifications,
     unreadCount,
     pendingRequestsCount,
+    sessionMode,
     markNotificationRead,
     markAllNotificationsRead,
     logout,
@@ -102,11 +109,42 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
   const [brandEditOpen, setBrandEditOpen] = useState(false);
   const [brandEditFocus, setBrandEditFocus] = useState<'name' | 'logo'>('name');
   const [tourOpen, setTourOpen] = useState(false);
+  const [pendingLeavesCount, setPendingLeavesCount] = useState(0);
 
   const lang = useLang();
   const isEn = lang === 'en';
   const isAdmin = isAdminUser(currentUser);
   const currentUserUid = currentUser?.uid || '';
+
+  // One-shot pending leave count for Admins only (zero global snapshot listeners)
+  useEffect(() => {
+    if (!isAdmin || sessionMode !== 'firebase') {
+      setPendingLeavesCount(0);
+      return;
+    }
+    let cancelled = false;
+    const fetchCount = async () => {
+      try {
+        const snap = await getCountFromServer(
+          query(collection(db, 'leave_requests'), where('status', '==', 'pending'))
+        );
+        if (!cancelled) {
+          setPendingLeavesCount(snap.data().count || 0);
+        }
+      } catch {
+        // Ignore gracefully if leave rules are not yet deployed
+      }
+    };
+    void fetchCount();
+    const handleChanged = () => {
+      void fetchCount();
+    };
+    window.addEventListener(LEAVES_CHANGED_EVENT, handleChanged);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(LEAVES_CHANGED_EVENT, handleChanged);
+    };
+  }, [isAdmin, sessionMode]);
 
   // Auto-start guided tour once for each user upon first approved entry
   useEffect(() => {
@@ -143,7 +181,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const handleTourNavigateAllowed = useCallback(
     (route: AppRoute) => {
-      if (route === 'admin-requests' || route === 'admin-roles') {
+      if (route === 'admin-requests' || route === 'admin-roles' || route === 'admin-leaves') {
         if (!isAdmin) return;
       } else if (route === 'dept-management' && !canAccessDepartment(currentUser, 'management')) {
         return;
@@ -176,6 +214,7 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const adminNav: NavItem[] = [
     { route: 'admin-requests', label: pickText(lang, 'طلبات الانضمام', 'Join Requests'), icon: UserPlus, adminOnly: true },
+    { route: 'admin-leaves', label: pickText(lang, 'طلبات الإجازة', 'Leave Requests'), icon: ClipboardCheck, adminOnly: true },
     { route: 'admin-roles', label: pickText(lang, 'الصلاحيات والأقسام', 'Roles & Depts'), icon: Shield, adminOnly: true },
     { route: 'admin-points', label: pickText(lang, 'النقاط والترتيب', 'Points & Rank'), icon: Award },
   ];
@@ -349,6 +388,11 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                 {item.route === 'admin-requests' && pendingRequestsCount > 0 && (
                   <span className="relative z-10 sagb-badge-white min-w-[20px] h-5 px-1.5 rounded-full bg-white text-[#0A0A0A] font-mono text-[11px] font-extrabold flex items-center justify-center tabular-nums shadow-sm sagb-pulse-dot">
                     {pendingRequestsCount}
+                  </span>
+                )}
+                {item.route === 'admin-leaves' && pendingLeavesCount > 0 && (
+                  <span className="relative z-10 sagb-badge-white min-w-[20px] h-5 px-1.5 rounded-full bg-white text-[#0A0A0A] font-mono text-[11px] font-extrabold flex items-center justify-center tabular-nums shadow-sm sagb-pulse-dot">
+                    {pendingLeavesCount}
                   </span>
                 )}
               </motion.button>

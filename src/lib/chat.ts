@@ -102,7 +102,11 @@ export function canUserAccessChannel(
   if (user.role === 'admin') return true;
   if (user.approvalStatus !== 'approved') return false;
   if (channelId === 'general') return true;
-  return user.departmentIds.includes(channelId);
+  return (
+    user.departmentIds.includes(channelId) ||
+    (Array.isArray(user.assignedDepartments) && user.assignedDepartments.includes(channelId)) ||
+    user.headDepartmentIds.includes(channelId)
+  );
 }
 
 export function isChannelModerator(
@@ -111,8 +115,15 @@ export function isChannelModerator(
 ): boolean {
   if (!user) return false;
   if (user.role === 'admin') return true;
-  if (channelId === 'general') return user.role === 'head';
-  return user.headDepartmentIds.includes(channelId);
+  const isMgrRole =
+    user.role === 'head' || user.role === 'department_head' || user.role === 'deputy_head';
+  if (channelId === 'general') return isMgrRole;
+  return (
+    user.headDepartmentIds.includes(channelId) ||
+    (isMgrRole &&
+      (user.departmentIds.includes(channelId) ||
+        (Array.isArray(user.assignedDepartments) && user.assignedDepartments.includes(channelId))))
+  );
 }
 
 export function canUserSendMessage(params: {

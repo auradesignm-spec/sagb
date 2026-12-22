@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Award, Camera, CheckCircle2, Clock, Flame, Mail, Pencil, Phone, Save, Shield, Sparkles, X } from 'lucide-react';
+import { Award, CalendarDays, Camera, CheckCircle2, Clock, Flame, Mail, Pencil, Phone, Save, Shield, Sparkles, UserRound, X } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import {
   buildFeaturedCountMap,
@@ -24,6 +24,7 @@ import {
 } from '../lib/i18n';
 import { calculateTier, isAdminUser } from '../lib/rbac';
 import { Avatar } from './Avatar';
+import { MemberLeavesTab } from './MemberLeavesTab';
 import { ProfilePhotoModal } from './ProfilePhotoModal';
 
 export const ProfileView: React.FC = () => {
@@ -55,6 +56,7 @@ export const ProfileView: React.FC = () => {
   const [editError, setEditError] = useState('');
   const [saving, setSaving] = useState(false);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<'overview' | 'leaves'>('overview');
 
   const streak = useMemo(() => {
     if (!currentUser) return null;
@@ -133,8 +135,40 @@ export const ProfileView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Futuristic Player Card */}
-      <section className="sagb-panel rounded-xl overflow-hidden relative">
+      {/* Profile Tabs */}
+      <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0F0F13] border border-white/[0.08]">
+        <button
+          type="button"
+          onClick={() => setActiveTab('overview')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            activeTab === 'overview'
+              ? 'sagb-btn-red text-white'
+              : 'text-[#A1A1AA] hover:text-white'
+          }`}
+        >
+          <UserRound className="w-4 h-4 shrink-0" />
+          <span>{pickText(lang, 'الملف الشخصي', 'Profile')}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('leaves')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            activeTab === 'leaves'
+              ? 'sagb-btn-red text-white'
+              : 'text-[#A1A1AA] hover:text-white'
+          }`}
+        >
+          <CalendarDays className="w-4 h-4 shrink-0" />
+          <span>{pickText(lang, 'الإجازات', 'Leaves')}</span>
+        </button>
+      </div>
+
+      {activeTab === 'leaves' ? (
+        <MemberLeavesTab />
+      ) : (
+        <>
+          {/* Futuristic Player Card */}
+          <section className="sagb-panel rounded-xl overflow-hidden relative">
         <div className="h-1.5 w-full bg-gradient-to-l from-[#630404] via-[#8A0B0B]/60 to-transparent" />
         <div className="p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
           <div className="flex flex-col sm:flex-row sm:items-start gap-5 flex-1 min-w-0">
@@ -578,6 +612,8 @@ export const ProfileView: React.FC = () => {
           </section>
         </div>
       </div>
+        </>
+      )}
 
       <ProfilePhotoModal open={photoModalOpen} onClose={() => setPhotoModalOpen(false)} />
     </div>

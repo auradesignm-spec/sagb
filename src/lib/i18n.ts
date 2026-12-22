@@ -73,14 +73,19 @@ export function pickText(lang: LangMode, ar: string, en: string): string {
   return lang === 'en' ? en : ar;
 }
 
-export function roleLabel(role: 'admin' | 'head' | 'member', lang: LangMode): string {
+export function roleLabel(
+  role: 'admin' | 'head' | 'department_head' | 'deputy_head' | 'member',
+  lang: LangMode
+): string {
   if (lang === 'en') {
     if (role === 'admin') return 'Admin';
-    if (role === 'head') return 'Dept Head';
+    if (role === 'head' || role === 'department_head') return 'Dept Head';
+    if (role === 'deputy_head') return 'Deputy Head';
     return 'Member';
   }
   if (role === 'admin') return 'أدمن';
-  if (role === 'head') return 'مدير قسم';
+  if (role === 'head' || role === 'department_head') return 'مدير قسم';
+  if (role === 'deputy_head') return 'نائب مدير القسم';
   return 'عضو';
 }
 

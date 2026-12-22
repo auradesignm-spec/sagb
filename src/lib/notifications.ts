@@ -78,6 +78,10 @@ export function notificationTypeLabel(type: NotificationType, lang: 'ar' | 'en' 
         return 'Chat Mention';
       case 'ON_CHAT_ANNOUNCEMENT':
         return 'Announcement';
+      case 'ON_LEAVE_REQUEST_SUBMITTED':
+        return 'Leave Request';
+      case 'ON_LEAVE_REQUEST_DECIDED':
+        return 'Leave Decision';
     }
   }
   switch (type) {
@@ -101,6 +105,10 @@ export function notificationTypeLabel(type: NotificationType, lang: 'ar' | 'en' 
       return 'إشارة في المحادثة';
     case 'ON_CHAT_ANNOUNCEMENT':
       return 'إعلان عام';
+    case 'ON_LEAVE_REQUEST_SUBMITTED':
+      return 'طلب إجازة';
+    case 'ON_LEAVE_REQUEST_DECIDED':
+      return 'قرار إجازة';
   }
 }
 

@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'head' | 'member';
+export type UserRole = 'admin' | 'head' | 'department_head' | 'deputy_head' | 'member';
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
@@ -24,13 +24,16 @@ export type NotificationType =
   | 'ON_JOIN_APPROVED'
   | 'ON_USER_ONBOARDED'
   | 'ON_CHAT_MENTION'
-  | 'ON_CHAT_ANNOUNCEMENT';
+  | 'ON_CHAT_ANNOUNCEMENT'
+  | 'ON_LEAVE_REQUEST_SUBMITTED'
+  | 'ON_LEAVE_REQUEST_DECIDED';
 
 export type AppRoute =
   | 'dashboard'
   | 'chat'
   | 'admin-requests'
   | 'admin-roles'
+  | 'admin-leaves'
   | 'admin-points'
   | 'profile'
   | 'dept-management'
@@ -159,6 +162,7 @@ export interface MemberProfile {
   secondaryDepartmentId?: DepartmentSlug | null;
   points: number;
   departmentIds: DepartmentSlug[];
+  assignedDepartments?: DepartmentSlug[];
   headDepartmentIds: DepartmentSlug[];
   writeDepartmentIds: DepartmentSlug[];
   achievements: string[];
@@ -299,4 +303,29 @@ export interface IdeaFormFieldConfig {
   options?: { value: string; label: string }[];
   helperText?: string;
   showInPdf?: boolean;
+}
+
+export type LeaveType = 'annual' | 'emergency' | 'sick' | 'other';
+
+export type LeaveStatus = 'pending' | 'approved' | 'rejected';
+
+export interface LeaveRequest {
+  id: string;
+  uid: string;
+  memberName: string;
+  memberPhotoURL?: string;
+  departmentNames: string[];
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  daysCount: number;
+  type: LeaveType;
+  reason: string;
+  handoverNote: string;
+  status: LeaveStatus;
+  adminNote: string;
+  reviewedBy: string | null;
+  reviewedByName?: string;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }

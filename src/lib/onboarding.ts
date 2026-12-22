@@ -274,7 +274,7 @@ export const adminEditMemberSchema = z
     emergencyPhoneCountryCode: z.string().trim().max(8).optional().default(''),
     emergencyPhoneLocal: z.string().trim().max(24).optional().default(''),
     photoURL: optionalPhotoUrlSchema,
-    role: z.enum(['admin', 'head', 'member']),
+    role: z.enum(['admin', 'head', 'department_head', 'deputy_head', 'member']),
     approvalStatus: z.enum(['pending', 'approved', 'rejected']),
   })
   .superRefine((val, ctx) => {

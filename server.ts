@@ -436,6 +436,12 @@ app.post(
       const headDepts = Array.isArray(memberDoc?.headDepartmentIds)
         ? (memberDoc?.headDepartmentIds as string[])
         : [];
+      const memberDepts = Array.from(
+        new Set([
+          ...(Array.isArray(memberDoc?.departmentIds) ? (memberDoc.departmentIds as string[]) : []),
+          ...(Array.isArray(memberDoc?.assignedDepartments) ? (memberDoc.assignedDepartments as string[]) : []),
+        ])
+      );
 
       if (approvalStatus !== 'approved' && role !== 'admin') {
         res.status(403).json({ error: 'حسابك غير معتمد لرفع الملصقات.' });
@@ -449,8 +455,11 @@ app.post(
             : true;
         const locked = Boolean(channelDoc?.locked);
         const uploadPerm = String(channelDoc?.stickerUploadPermission || 'admins_and_heads');
+        const isMgrRole = role === 'head' || role === 'department_head' || role === 'deputy_head';
         const isHead =
-          channelId === 'general' ? role === 'head' : headDepts.includes(channelId);
+          channelId === 'general'
+            ? isMgrRole
+            : headDepts.includes(channelId) || (isMgrRole && memberDepts.includes(channelId));
 
         if (locked) {
           res.status(403).json({ error: 'القناة مقفلة حالياً.' });

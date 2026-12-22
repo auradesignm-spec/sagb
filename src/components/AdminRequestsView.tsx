@@ -41,7 +41,7 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
     }
     setHeadDepts((prev) => {
       const next = prev.includes(deptId) ? prev.filter((id) => id !== deptId) : [...prev, deptId];
-      if (role !== 'admin') {
+      if (role !== 'admin' && role !== 'deputy_head' && role !== 'department_head') {
         setRole(next.length > 0 ? 'head' : 'member');
       }
       return next;
@@ -180,7 +180,8 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
                 className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#630404]"
               >
                 <option value="member">{pickText(lang, 'عضو', 'Member')}</option>
-                <option value="head">{pickText(lang, 'مدير قسم', 'Department Head')}</option>
+                <option value="deputy_head">{pickText(lang, 'نائب مدير القسم', 'Deputy Dept Head')}</option>
+                <option value="department_head">{pickText(lang, 'مدير قسم', 'Department Head')}</option>
                 <option value="admin">{pickText(lang, 'أدمن (كامل الصلاحيات)', 'Admin (Full Access)')}</option>
               </select>
             </div>

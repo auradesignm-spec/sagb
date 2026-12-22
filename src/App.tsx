@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { AdminLeavesView } from './components/AdminLeavesView';
 import { AdminRequestsView } from './components/AdminRequestsView';
 import { AdminRolesView } from './components/AdminRolesView';
 import { AuthPortal } from './components/AuthPortal';
@@ -66,6 +67,8 @@ const PortalRouter: React.FC = () => {
         return <AdminRequestsView />;
       case 'admin-roles':
         return <AdminRolesView />;
+      case 'admin-leaves':
+        return <AdminLeavesView />;
       case 'admin-points':
         return <PointsLeaderboardView />;
       case 'profile':

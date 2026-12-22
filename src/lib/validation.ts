@@ -163,7 +163,7 @@ export const joinRequestUpdateSchema = z.object({
 export const approveJoinRequestSchema = z.object({
   uid: z.string().trim().min(1).max(128),
   title: z.string().trim().min(2, 'المسمى الوظيفي مطلوب').max(80),
-  role: z.enum(['admin', 'head', 'member']),
+  role: z.enum(['admin', 'head', 'department_head', 'deputy_head', 'member']),
   departmentIds: z.array(z.enum(['management', 'planning', 'ideas'])),
   headDepartmentIds: z.array(z.enum(['management', 'planning', 'ideas'])),
   initialPoints: z

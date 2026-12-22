@@ -51,25 +51,39 @@ service cloud.firestore {
     }
 
     function hasDeptAccess(deptId) {
+      let memberData = get(/databases/$(database)/documents/members/$(request.auth.uid)).data;
       return isAdmin() || (
         isApprovedMember() && (
           exists(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid)) ||
-          deptId in get(/databases/$(database)/documents/members/$(request.auth.uid)).data.departmentIds ||
-          deptId in get(/databases/$(database)/documents/members/$(request.auth.uid)).data.headDepartmentIds
+          deptId in memberData.departmentIds ||
+          deptId in memberData.headDepartmentIds ||
+          ('assignedDepartments' in memberData && deptId in memberData.assignedDepartments)
         )
       );
     }
 
-    function isDeptHead(deptId) {
+    function isDeptManager(deptId) {
+      let memberData = get(/databases/$(database)/documents/members/$(request.auth.uid)).data;
       return isAdmin() || (
         isApprovedMember() && (
           (
             exists(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid)) &&
             get(/databases/$(database)/documents/departments/$(deptId)/members/$(request.auth.uid)).data.isHead == true
           ) ||
-          deptId in get(/databases/$(database)/documents/members/$(request.auth.uid)).data.headDepartmentIds
+          deptId in memberData.headDepartmentIds ||
+          (
+            memberData.role in ['head', 'department_head', 'deputy_head'] &&
+            (
+              deptId in memberData.departmentIds ||
+              ('assignedDepartments' in memberData && deptId in memberData.assignedDepartments)
+            )
+          )
         )
       );
+    }
+
+    function isDeptHead(deptId) {
+      return isDeptManager(deptId);
     }
 
     function canAccessChatChannel(channelId) {
@@ -84,8 +98,8 @@ service cloud.firestore {
     function isChatModerator(channelId) {
       return isAdmin() || (
         isApprovedMember() && (
-          (channelId == 'general' && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'head') ||
-          (channelId != 'general' && isDeptHead(channelId))
+          (channelId == 'general' && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role in ['head', 'department_head', 'deputy_head']) ||
+          (channelId != 'general' && isDeptManager(channelId))
         )
       );
     }
@@ -136,12 +150,12 @@ service cloud.firestore {
 
     function isValidMember(data) {
       return data.keys().hasAll(['uid', 'displayName', 'title', 'role', 'approvalStatus', 'points', 'departmentIds', 'headDepartmentIds', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'points', 'departmentIds', 'headDepartmentIds', 'writeDepartmentIds', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'points', 'departmentIds', 'assignedDepartments', 'headDepartmentIds', 'writeDepartmentIds', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         isStringBounded(data.displayName, 2, 80) &&
         isStringBounded(data.title, 2, 80) &&
         (!('photoURL' in data) || isStringBounded(data.photoURL, 0, 500)) &&
-        data.role in ['admin', 'head', 'member'] &&
+        data.role in ['admin', 'head', 'department_head', 'deputy_head', 'member'] &&
         data.approvalStatus in ['pending', 'approved', 'rejected'] &&
         (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
         (!('onboardingStatus' in data) || data.onboardingStatus in ['incomplete', 'pending_approval', 'approved', 'rejected']) &&
@@ -150,6 +164,7 @@ service cloud.firestore {
         data.points is int &&
         data.points >= -100000 && data.points <= 1000000 &&
         isBoundedStringArray(data.departmentIds, 10) &&
+        (!('assignedDepartments' in data) || isBoundedStringArray(data.assignedDepartments, 10)) &&
         isBoundedStringArray(data.headDepartmentIds, 10) &&
         (!('writeDepartmentIds' in data) || isBoundedStringArray(data.writeDepartmentIds, 10)) &&
         data.createdAt is timestamp &&
@@ -363,7 +378,7 @@ service cloud.firestore {
         data.channelId in ['general', 'management', 'planning', 'ideas'] &&
         isValidId(data.authorId) &&
         isStringBounded(data.authorName, 1, 80) &&
-        data.authorRole in ['admin', 'head', 'member'] &&
+        data.authorRole in ['admin', 'head', 'department_head', 'deputy_head', 'member'] &&
         (!('authorPhotoURL' in data) || isStringBounded(data.authorPhotoURL, 0, 500)) &&
         data.type in ['text', 'media', 'voice', 'sticker'] &&
         isStringBounded(data.text, 0, 2000) &&
@@ -447,6 +462,7 @@ service cloud.firestore {
             incoming().approvalStatus == 'pending' &&
             incoming().points == 0 &&
             incoming().departmentIds.size() == 0 &&
+            (!('assignedDepartments' in incoming()) || incoming().assignedDepartments.size() == 0) &&
             incoming().headDepartmentIds.size() == 0 &&
             (!('writeDepartmentIds' in incoming()) || incoming().writeDepartmentIds.size() == 0) &&
             (!('onboardingCompleted' in incoming()) || incoming().onboardingCompleted == false) &&
@@ -464,6 +480,10 @@ service cloud.firestore {
             incoming().approvalStatus == existing().approvalStatus &&
             incoming().points == existing().points &&
             incoming().departmentIds == existing().departmentIds &&
+            (
+              (!('assignedDepartments' in incoming()) && !('assignedDepartments' in existing())) ||
+              (incoming().assignedDepartments == existing().assignedDepartments)
+            ) &&
             incoming().headDepartmentIds == existing().headDepartmentIds &&
             (
               (!('writeDepartmentIds' in incoming()) && !('writeDepartmentIds' in existing())) ||

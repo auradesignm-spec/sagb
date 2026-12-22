@@ -455,6 +455,8 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 className="w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white focus:border-[#630404] disabled:opacity-55 disabled:cursor-not-allowed"
               >
                 <option value="member">{roleLabel('member', lang)}</option>
+                <option value="deputy_head">{roleLabel('deputy_head', lang)}</option>
+                <option value="department_head">{roleLabel('department_head', lang)}</option>
                 <option value="head">{roleLabel('head', lang)}</option>
                 <option value="admin">{pickText(lang, 'أدمن / سوبر أدمن', 'Admin / Super Admin')}</option>
               </select>

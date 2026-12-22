@@ -53,6 +53,11 @@ import {
 import { dispatchNotificationEvent } from '../lib/notifications';
 import { triggerCelebration } from '../lib/celebration';
 import {
+  canAccessDepartment,
+  canManageDepartment,
+  isAdmin as isAdminPermission,
+} from '../lib/permissions';
+import {
   canPromoteToHead,
   computeEffectiveRole,
   generateSafeId,
@@ -344,6 +349,9 @@ function normalizeTimestamp(val: unknown): string {
 
 function mapMemberDoc(data: Record<string, unknown>): MemberProfile {
   const deptIds = Array.isArray(data.departmentIds) ? (data.departmentIds as DepartmentSlug[]) : [];
+  const assignedDepts = Array.isArray(data.assignedDepartments)
+    ? (data.assignedDepartments as DepartmentSlug[])
+    : undefined;
   const headIds = Array.isArray(data.headDepartmentIds)
     ? (data.headDepartmentIds as DepartmentSlug[])
     : [];
@@ -386,6 +394,7 @@ function mapMemberDoc(data: Record<string, unknown>): MemberProfile {
         : null,
     points: pts,
     departmentIds: deptIds,
+    ...(assignedDepts ? { assignedDepartments: assignedDepts } : {}),
     headDepartmentIds: headIds,
     writeDepartmentIds: writeIds,
     achievements:
@@ -737,16 +746,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
       sectionInFlightRef.current.add(section);
-      const isAdminRole = meProfile.role === 'admin';
-      const isIdeasHead = isAdminRole || meProfile.headDepartmentIds.includes('ideas');
+      const isAdminRole = isAdminPermission(meProfile);
+      const isIdeasHead = canManageDepartment(meProfile, 'ideas');
 
       try {
         if (section === 'ideas') {
-          if (
-            !isAdminRole &&
-            !meProfile.departmentIds.includes('ideas') &&
-            !meProfile.headDepartmentIds.includes('ideas')
-          ) {
+          if (!canAccessDepartment(meProfile, 'ideas')) {
             setIdeas([]);
             setIdeasHasMore(false);
             ideasLastDocRef.current = null;
@@ -770,10 +775,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           );
           sectionFetchedAtRef.current.ideas = Date.now();
         } else if (section === 'tasks') {
-          const tasksQuery =
-            isAdminRole ||
-            meProfile.departmentIds.includes('planning') ||
-            meProfile.headDepartmentIds.includes('planning')
+          const tasksQuery = canAccessDepartment(meProfile, 'planning')
               ? query(collection(db, 'tasks'), limit(40))
               : query(
                   collection(db, 'tasks'),
@@ -2744,6 +2746,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const effectiveRole: UserRole =
         input.role === 'admin'
           ? 'admin'
+          : input.role === 'deputy_head'
+          ? 'deputy_head'
+          : input.role === 'department_head'
+          ? 'department_head'
           : finalHeadDepts.length > 0
           ? 'head'
           : 'member';
@@ -2876,7 +2882,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           targetId: req.uid,
           targetName: req.displayName,
           action: 'JOIN_APPROVED',
-          summary: `اعتماد انضمام العضو (${effectiveRole === 'admin' ? 'أدمن' : effectiveRole === 'head' ? 'مدير قسم' : 'عضو'}) · نقاط ابتدائية: ${input.initialPoints}`,
+          summary: `اعتماد انضمام العضو (${effectiveRole === 'admin' ? 'أدمن' : effectiveRole === 'deputy_head' ? 'نائب مدير القسم' : effectiveRole === 'head' || effectiveRole === 'department_head' ? 'مدير قسم' : 'عضو'}) · نقاط ابتدائية: ${input.initialPoints}`,
         });
 
         await pushNotificationEvent(
@@ -3439,10 +3445,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const loadMoreIdeas = useCallback(async () => {
     if (!currentUser) return;
-    const hasAccess =
-      currentUser.role === 'admin' ||
-      currentUser.departmentIds.includes('ideas') ||
-      currentUser.headDepartmentIds.includes('ideas');
+    const hasAccess = canAccessDepartment(currentUser, 'ideas');
     if (!hasAccess || !ideasLastDocRef.current || ideasLoadingMore || !ideasHasMore) return;
     if (inFlightMutationsRef.current.has('ideas:loadMore')) {
       trackDeduped();
@@ -3486,10 +3489,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const loadFeaturedIdeas = useCallback(
     async (force = false) => {
       if (!currentUser) return;
-      const hasAccess =
-        currentUser.role === 'admin' ||
-        currentUser.departmentIds.includes('ideas') ||
-        currentUser.headDepartmentIds.includes('ideas');
+      const hasAccess = canAccessDepartment(currentUser, 'ideas');
       if (!hasAccess) {
         setFeaturedIdeas([]);
         setFeaturedLoaded(true);
@@ -3636,10 +3636,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const rateIdea = useCallback(
     async (ideaId: string, score: number): Promise<boolean> => {
       if (!currentUser) return false;
-      const hasAccess =
-        currentUser.role === 'admin' ||
-        currentUser.departmentIds.includes('ideas') ||
-        currentUser.headDepartmentIds.includes('ideas');
+      const hasAccess = canAccessDepartment(currentUser, 'ideas');
       if (!hasAccess) {
         showToast('التقييم متاح لأعضاء قسم الأفكار فقط.', 'error');
         return false;
@@ -3746,8 +3743,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const toggleFeatureIdea = useCallback(
     async (ideaId: string, nextFeatured: boolean): Promise<boolean> => {
       if (!currentUser) return false;
-      const isAllowed =
-        currentUser.role === 'admin' || currentUser.headDepartmentIds.includes('ideas');
+      const isAllowed = canManageDepartment(currentUser, 'ideas');
       if (!isAllowed) {
         showToast('حفظ الأفكار ضمن أبرز الأفكار مخصص لمدير قسم الأفكار أو الأدمن.', 'error');
         return false;
@@ -3838,8 +3834,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const reviewIdea = useCallback(
     async (ideaId: string, status: IdeaStatus, feedback: string): Promise<boolean> => {
       if (!currentUser) return false;
-      const isAllowed =
-        currentUser.role === 'admin' || currentUser.headDepartmentIds.includes('ideas');
+      const isAllowed = canManageDepartment(currentUser, 'ideas');
       if (!isAllowed) {
         showToast('تغيير حالة الأفكار مخصص لمدير قسم الأفكار أو الأدمن.', 'error');
         return false;

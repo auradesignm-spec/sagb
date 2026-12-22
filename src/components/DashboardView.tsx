@@ -228,11 +228,8 @@ export const DashboardView: React.FC = () => {
             const Icon = DEPT_ICONS[dept.slug];
             const allowed = canAccessDepartment(currentUser, dept.slug);
             const isDeptHead = isDepartmentHead(currentUser, dept.slug);
-            const deptMembersCount = members.filter(
-              (m) =>
-                m.role === 'admin' ||
-                m.departmentIds.includes(dept.slug) ||
-                m.headDepartmentIds.includes(dept.slug)
+            const deptMembersCount = members.filter((m) =>
+              canAccessDepartment(m, dept.slug)
             ).length;
             const headNames = dept.headIds
               .map((id) => members.find((m) => m.uid === id)?.displayName)
