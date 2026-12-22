@@ -2,7 +2,6 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Loader2, Lock, Printer, X } from 'lucide-react';
 import {
   getIdeaCategoryMeta,
-  getIdeaContactChannelLabel,
   getIdeaDecisionMeta,
   getIdeaDomainMeta,
   getIdeaRequirementLabel,
@@ -194,23 +193,6 @@ export const SelectedIdeasPrintModal: React.FC<SelectedIdeasPrintModalProps> = (
                       <div className="text-[10px] font-bold text-[#52525B]">المدة المتوقعة</div>
                       <div className="font-bold text-[#0A0A0A] mt-0.5">
                         {meta?.estimatedDuration || '—'}
-                      </div>
-                    </div>
-                    <div className="col-span-2 p-2.5 rounded-lg border border-zinc-300 bg-white">
-                      <div className="text-[10px] font-bold text-[#52525B]">وسيلة التواصل</div>
-                      <div className="font-bold text-[#0A0A0A] mt-0.5">
-                        {canViewSensitiveDetails ? (
-                          meta?.contactHandle ? (
-                            `${getIdeaContactChannelLabel(meta.contactChannel)} — ${meta.contactHandle}`
-                          ) : (
-                            '—'
-                          )
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-[#52525B] font-semibold">
-                            <Lock className="w-3 h-3" />
-                            <span>مقيدة حسب الصلاحية</span>
-                          </span>
-                        )}
                       </div>
                     </div>
                   </div>

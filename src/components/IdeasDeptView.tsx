@@ -12,7 +12,6 @@ import {
   Lightbulb,
   Link2,
   Loader2,
-  MessageCircle,
   Pencil,
   Plus,
   Printer,
@@ -33,7 +32,6 @@ import {
 } from 'lucide-react';
 import {
   getIdeaCategoryMeta,
-  getIdeaContactChannelLabel,
   getIdeaDecisionMeta,
   getIdeaDomainMeta,
   getIdeaRequirementLabel,
@@ -368,8 +366,6 @@ export const IdeasDeptView: React.FC = () => {
   ): Promise<boolean> => {
     const packed = packQuickIdeaFields({
       submitterName: payload.submitterName,
-      contactChannel: payload.contactChannel,
-      contactHandle: payload.contactHandle,
       submittedDate: payload.submittedDate,
       domain: payload.domain,
       description: payload.description,
@@ -780,10 +776,6 @@ export const IdeasDeptView: React.FC = () => {
                 idea.adminEvaluation || parseAdminEvaluationFromFeedback(idea.feedback, idea.id);
               const decisionMeta = evalData ? getIdeaDecisionMeta(evalData.decision) : null;
               const gradeMeta = evalData ? getEvaluationGradeLabel(evalData.totalScore) : null;
-              const showContact = Boolean(
-                meta?.contactHandle &&
-                  (canViewSensitiveDetails || currentUser?.uid === idea.authorId)
-              );
 
               return (
                 <article
@@ -866,18 +858,6 @@ export const IdeasDeptView: React.FC = () => {
                               <MaroonBadgeStrip member={authorMember} maxBadges={2} compact className="mt-1" />
                               <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#A1A1AA] mt-0.5 tabular-nums">
                                 <span>{meta?.submittedDate || formatPortalDateTime(idea.createdAt, lang)}</span>
-                                {showContact && meta && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span className="inline-flex items-center gap-1 font-bold text-[var(--text)]">
-                                      <MessageCircle className="w-3 h-3 text-[#630404] dark:text-red-300" />
-                                      <span>
-                                        {getIdeaContactChannelLabel(meta.contactChannel)}:{' '}
-                                        {meta.contactHandle}
-                                      </span>
-                                    </span>
-                                  </>
-                                )}
                                 {isFeatured && idea.featuredAt && (
                                   <>
                                     <span aria-hidden="true">·</span>

@@ -1,6 +1,5 @@
 import type {
   IdeaCategoryId,
-  IdeaContactChannel,
   IdeaDecisionId,
   IdeaDomainId,
   IdeaEvalCriterionId,
@@ -225,28 +224,6 @@ export function getIdeaDomainMeta(value?: string | null): IdeaDomainMeta {
   return (
     IDEA_DOMAINS.find((d) => d.id === clean || d.label === clean) || IDEA_DOMAINS[5]
   );
-}
-
-export const IDEA_CONTACT_CHANNELS: ReadonlyArray<{
-  id: IdeaContactChannel;
-  label: string;
-  placeholder: string;
-}> = [
-  {
-    id: 'whatsapp',
-    label: 'واتساب',
-    placeholder: 'مثال: +9665XXXXXXXX',
-  },
-  {
-    id: 'discord',
-    label: 'ديسكورد',
-    placeholder: 'مثال: username#0000 أو @username',
-  },
-] as const;
-
-export function getIdeaContactChannelLabel(channel?: string | null): string {
-  const found = IDEA_CONTACT_CHANNELS.find((c) => c.id === channel || c.label === channel);
-  return found ? found.label : 'واتساب';
 }
 
 export const IDEA_REQUIREMENTS: ReadonlyArray<{

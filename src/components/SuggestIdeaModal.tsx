@@ -6,7 +6,6 @@ import {
   Info,
   Lightbulb,
   Link2,
-  MessageCircle,
   Send,
   Sparkles,
   User,
@@ -14,22 +13,18 @@ import {
   X,
 } from 'lucide-react';
 import {
-  IDEA_CONTACT_CHANNELS,
   IDEA_DOMAINS,
   IDEA_REQUIREMENTS,
 } from '../config/ideaFormFields';
 import { getTodayIsoDate } from '../lib/ideaForms';
 import { quickIdeaSubmissionSchema } from '../lib/validation';
 import type {
-  IdeaContactChannel,
   IdeaDomainId,
   IdeaRequirementId,
 } from '../types/sagb';
 
 export interface QuickIdeaFormSubmitPayload {
   submitterName: string;
-  contactChannel: IdeaContactChannel;
-  contactHandle: string;
   submittedDate: string;
   title: string;
   domain: IdeaDomainId;
@@ -53,8 +48,6 @@ const IDEA_DRAFT_KEY = 'sagb_idea_draft_v2';
 
 interface StoredQuickDraft {
   submitterName: string;
-  contactChannel: IdeaContactChannel;
-  contactHandle: string;
   title: string;
   domain: IdeaDomainId | '';
   description: string;
@@ -69,8 +62,6 @@ interface StoredQuickDraft {
 function emptyDraft(defaultName = ''): StoredQuickDraft {
   return {
     submitterName: defaultName,
-    contactChannel: 'whatsapp',
-    contactHandle: '',
     title: '',
     domain: '',
     description: '',
@@ -89,8 +80,6 @@ function readIdeaDraft(defaultName = ''): StoredQuickDraft {
     const raw = window.localStorage.getItem(IDEA_DRAFT_KEY);
     if (!raw) return emptyDraft(defaultName);
     const parsed = JSON.parse(raw) as Partial<StoredQuickDraft>;
-    const validChannel: IdeaContactChannel =
-      parsed.contactChannel === 'discord' ? 'discord' : 'whatsapp';
     const validDomain = IDEA_DOMAINS.some((d) => d.id === parsed.domain)
       ? (parsed.domain as IdeaDomainId)
       : '';
@@ -104,8 +93,6 @@ function readIdeaDraft(defaultName = ''): StoredQuickDraft {
         typeof parsed.submitterName === 'string' && parsed.submitterName.trim()
           ? parsed.submitterName
           : defaultName,
-      contactChannel: validChannel,
-      contactHandle: typeof parsed.contactHandle === 'string' ? parsed.contactHandle : '',
       title: typeof parsed.title === 'string' ? parsed.title : '',
       domain: validDomain,
       description: typeof parsed.description === 'string' ? parsed.description : '',
@@ -161,7 +148,6 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
     const hasContent = Boolean(
       form.title.trim() ||
         form.description.trim() ||
-        form.contactHandle.trim() ||
         form.goalAndAudience.trim() ||
         form.executionSummary.trim() ||
         form.requirements.length > 0 ||
@@ -238,8 +224,6 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
 
     const parsed = quickIdeaSubmissionSchema.safeParse({
       submitterName: form.submitterName,
-      contactChannel: form.contactChannel,
-      contactHandle: form.contactHandle,
       title: form.title,
       domain: form.domain,
       description: form.description,
@@ -289,7 +273,6 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
   const hasDraft = Boolean(
     form.title.trim() ||
       form.description.trim() ||
-      form.contactHandle.trim() ||
       form.goalAndAudience.trim() ||
       form.executionSummary.trim() ||
       form.requirements.length > 0 ||
@@ -297,9 +280,6 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
       form.attachmentsOrNotes.trim() ||
       form.domain
   );
-
-  const selectedChannelMeta =
-    IDEA_CONTACT_CHANNELS.find((c) => c.id === form.contactChannel) || IDEA_CONTACT_CHANNELS[0];
 
   const inputClass =
     'w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] text-sm font-medium focus:border-[#630404] focus:outline-none transition-colors';
@@ -391,72 +371,23 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                   </span>
                 </div>
 
-                <div className="grid sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label
-                      htmlFor="qi-submitter-name"
-                      className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
-                    >
-                      الاسم <span className="text-[#630404]">*</span>
-                    </label>
-                    <input
-                      id="qi-submitter-name"
-                      type="text"
-                      value={form.submitterName}
-                      onChange={(e) => setField('submitterName', e.target.value)}
-                      maxLength={80}
-                      placeholder="اسم مقدم الفكرة"
-                      className={inputClass}
-                    />
-                    {errorText('submitterName')}
-                  </div>
-
-                  <div>
-                    <span className="block text-xs font-extrabold text-[var(--text)] mb-1.5">
-                      وسيلة التواصل <span className="text-[#630404]">*</span>
-                    </span>
-                    <div className="grid grid-cols-2 gap-2">
-                      {IDEA_CONTACT_CHANNELS.map((ch) => {
-                        const active = form.contactChannel === ch.id;
-                        return (
-                          <button
-                            key={ch.id}
-                            type="button"
-                            onClick={() => setField('contactChannel', ch.id)}
-                            className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border-2 text-xs font-extrabold transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[#630404] border-[#630404] text-white'
-                                : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[#630404]/60'
-                            }`}
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                            <span>{ch.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
                 <div>
                   <label
-                    htmlFor="qi-contact-handle"
+                    htmlFor="qi-submitter-name"
                     className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
                   >
-                    بيانات التواصل ({selectedChannelMeta.label}){' '}
-                    <span className="text-[#630404]">*</span>
+                    الاسم <span className="text-[#630404]">*</span>
                   </label>
                   <input
-                    id="qi-contact-handle"
+                    id="qi-submitter-name"
                     type="text"
-                    value={form.contactHandle}
-                    onChange={(e) => setField('contactHandle', e.target.value)}
+                    value={form.submitterName}
+                    onChange={(e) => setField('submitterName', e.target.value)}
                     maxLength={80}
-                    dir="ltr"
-                    placeholder={selectedChannelMeta.placeholder}
-                    className={`${inputClass} text-right`}
+                    placeholder="اسم مقدم الفكرة"
+                    className={inputClass}
                   />
-                  {errorText('contactHandle')}
+                  {errorText('submitterName')}
                 </div>
               </section>
 

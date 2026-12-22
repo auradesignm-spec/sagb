@@ -44,8 +44,6 @@ export type IdeaDomainId =
   | 'admin_org_dev'
   | 'other';
 
-export type IdeaContactChannel = 'whatsapp' | 'discord';
-
 export type IdeaRequirementId =
   | 'budget'
   | 'team'
@@ -79,8 +77,6 @@ export interface IdeaEvalScores {
 
 export interface IdeaQuickMeta {
   submitterName: string;
-  contactChannel: IdeaContactChannel;
-  contactHandle: string;
   submittedDate: string;
   domain: IdeaDomainId;
   goalAndAudience: string;

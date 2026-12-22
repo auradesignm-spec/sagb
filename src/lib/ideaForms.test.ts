@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   IDEA_ADMIN_DECISIONS,
-  IDEA_CONTACT_CHANNELS,
   IDEA_DOMAINS,
   IDEA_EVAL_CRITERIA,
   IDEA_MAX_EVAL_SCORE,
@@ -35,7 +34,6 @@ test('IDEA_DOMAINS, IDEA_REQUIREMENTS, IDEA_EVAL_CRITERIA, and IDEA_ADMIN_DECISI
       'أخرى',
     ]
   );
-  assert.equal(IDEA_CONTACT_CHANNELS.length, 2);
   assert.equal(IDEA_REQUIREMENTS.length, 7);
   assert.deepEqual(
     IDEA_REQUIREMENTS.map((r) => r.label),
@@ -59,8 +57,6 @@ test('IDEA_DOMAINS, IDEA_REQUIREMENTS, IDEA_EVAL_CRITERIA, and IDEA_ADMIN_DECISI
 test('quickIdeaSubmissionSchema validates required fields and multi-select requirements', () => {
   const valid = quickIdeaSubmissionSchema.safeParse({
     submitterName: 'أحمد العتيبي',
-    contactChannel: 'discord',
-    contactHandle: '@ahmed_tnt',
     title: 'منصة داخلية لتنظيم المهام الأسبوعية',
     domain: 'tech_innovation',
     description: 'إنشاء لوحة بسيطة لمتابعة تقدم فرق ساجب ومشاركة الروابط المهمة في مكان واحد.',
@@ -75,8 +71,6 @@ test('quickIdeaSubmissionSchema validates required fields and multi-select requi
 
   const missingReq = quickIdeaSubmissionSchema.safeParse({
     submitterName: 'أحمد',
-    contactChannel: 'whatsapp',
-    contactHandle: '+966500000000',
     title: 'فكرة جديدة',
     domain: 'events_activities',
     description: 'وصف واضح وكافٍ للفكرة والمشكلة التي تعالجها.',
@@ -92,8 +86,6 @@ test('quickIdeaSubmissionSchema validates required fields and multi-select requi
 test('packQuickIdeaFields and parseQuickIdeaDetails round-trip cleanly within Firestore bounds', () => {
   const packed = packQuickIdeaFields({
     submitterName: 'سارة محمد',
-    contactChannel: 'whatsapp',
-    contactHandle: '+966512345678',
     submittedDate: '2026-12-22',
     domain: 'community_initiatives',
     description: 'مبادرة لتأهيل المتطوعين الجدد.\nتتضمن جلسة تعريفية ومشروعاً عملياً مصغراً.',
@@ -117,8 +109,6 @@ test('packQuickIdeaFields and parseQuickIdeaDetails round-trip cleanly within Fi
 
   assert.equal(parsed.isStructured, true);
   assert.equal(parsed.meta?.submitterName, 'سارة محمد');
-  assert.equal(parsed.meta?.contactChannel, 'whatsapp');
-  assert.equal(parsed.meta?.contactHandle, '+966512345678');
   assert.equal(parsed.meta?.domain, 'community_initiatives');
   assert.deepEqual(parsed.meta?.requirements, ['team', 'venue', 'tools']);
   assert.equal(parsed.meta?.estimatedDuration, 'شهر واحد');

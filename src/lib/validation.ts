@@ -70,14 +70,6 @@ export const quickIdeaSubmissionSchema = z.object({
     .trim()
     .min(2, 'اسم مقدم الفكرة مطلوب (حرفين على الأقل)')
     .max(80, 'يجب ألا يتجاوز الاسم 80 حرفاً'),
-  contactChannel: z.enum(['whatsapp', 'discord'], {
-    error: 'اختر وسيلة التواصل (واتساب أو ديسكورد)',
-  }),
-  contactHandle: z
-    .string()
-    .trim()
-    .min(2, 'أدخل رقم واتساب أو معرف ديسكورد للتواصل')
-    .max(80, 'بيانات التواصل طويلة جداً'),
   title: z
     .string()
     .trim()

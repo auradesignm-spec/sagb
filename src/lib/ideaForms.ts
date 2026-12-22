@@ -1,9 +1,7 @@
 import {
-  getIdeaContactChannelLabel,
   getIdeaDecisionMeta,
   getIdeaDomainMeta,
   getIdeaRequirementLabel,
-  IDEA_CONTACT_CHANNELS,
   IDEA_DOMAINS,
   IDEA_MAX_EVAL_SCORE,
   IDEA_REQUIREMENTS,
@@ -11,7 +9,6 @@ import {
 import type {
   IdeaAdminEvaluation,
   IdeaCategoryId,
-  IdeaContactChannel,
   IdeaDecisionId,
   IdeaDomainId,
   IdeaEvalScores,
@@ -107,8 +104,6 @@ function cleanBlock(value: string, maxLen: number): string {
 
 export interface PackQuickIdeaInput {
   submitterName: string;
-  contactChannel: IdeaContactChannel;
-  contactHandle: string;
   submittedDate: string;
   domain: IdeaDomainId;
   description: string;
@@ -130,7 +125,6 @@ export function packQuickIdeaFields(input: PackQuickIdeaInput): {
   goal: string;
 } {
   const domainMeta = getIdeaDomainMeta(input.domain);
-  const channelLabel = getIdeaContactChannelLabel(input.contactChannel);
   const reqLabels = input.requirements
     .map((r) => getIdeaRequirementLabel(r))
     .join('، ');
@@ -138,7 +132,6 @@ export function packQuickIdeaFields(input: PackQuickIdeaInput): {
   const headerLines = [
     QUICK_IDEA_MARKER,
     `مقدم الفكرة: ${cleanLine(input.submitterName, 80)}`,
-    `التواصل: ${channelLabel} | ${cleanLine(input.contactHandle, 80)}`,
     `التاريخ: ${cleanLine(input.submittedDate, 32)}`,
     `المجال: ${domainMeta.label}`,
   ];
@@ -179,14 +172,6 @@ export interface ParsedQuickIdeaDetails {
   meta: IdeaQuickMeta | null;
   cleanDescription: string;
   goalAndAudience: string;
-}
-
-function parseChannelFromArabic(raw: string): IdeaContactChannel {
-  const clean = raw.trim().toLowerCase();
-  const match = IDEA_CONTACT_CHANNELS.find(
-    (c) => clean === c.id || clean === c.label.toLowerCase()
-  );
-  return match ? match.id : 'whatsapp';
 }
 
 function parseDomainFromArabic(raw: string): IdeaDomainId {
@@ -248,13 +233,8 @@ export function parseQuickIdeaDetails(
     return '';
   };
 
-  const contactRaw = readVal(headerPart, 'التواصل:');
-  const [channelPart = 'واتساب', ...handleParts] = contactRaw.split('|');
-
   const meta: IdeaQuickMeta = {
     submitterName: readVal(headerPart, 'مقدم الفكرة:') || idea.authorName,
-    contactChannel: parseChannelFromArabic(channelPart),
-    contactHandle: handleParts.join('|').trim(),
     submittedDate: readVal(headerPart, 'التاريخ:') || (idea.createdAt || '').slice(0, 10),
     domain: parseDomainFromArabic(readVal(headerPart, 'المجال:')),
     goalAndAudience: idea.goal || '',
