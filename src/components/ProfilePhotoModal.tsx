@@ -29,8 +29,10 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
   const lang = useLang();
   const isEn = lang === 'en';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
 
-  const [photoDraft, setPhotoDraft] = useState('');
+  const [draftPhotoUrl, setDraftPhotoUrl] = useState('');
+  const [uploadedPreviewDataUrl, setUploadedPreviewDataUrl] = useState('');
   const [urlInput, setUrlInput] = useState('');
   const [showUrlField, setShowUrlField] = useState(false);
   const [pendingUpload, setPendingUpload] = useState<PreparedAvatarUpload | null>(null);
@@ -40,12 +42,35 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
   const [saving, setSaving] = useState(false);
   const [savingAccessory, setSavingAccessory] = useState(false);
 
+  const revokePreviewObjectUrl = () => {
+    if (objectUrlRef.current) {
+      try {
+        URL.revokeObjectURL(objectUrlRef.current);
+      } catch {
+        // Ignore revoke errors
+      }
+      objectUrlRef.current = null;
+    }
+  };
+
   useEffect(() => {
-    if (!open || !currentUser?.uid) return;
+    return () => {
+      revokePreviewObjectUrl();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open || !currentUser?.uid) {
+      revokePreviewObjectUrl();
+      return;
+    }
+    revokePreviewObjectUrl();
     const savedLocal = loadLocalAvatar(currentUser.uid);
     // Persisted Firestore photoURL always wins over any stale browser local cache
     const initialPhoto = currentUser.photoURL || savedLocal || '';
-    setPhotoDraft(initialPhoto);
+    const isDataPhoto = initialPhoto.startsWith('data:');
+    setDraftPhotoUrl(isDataPhoto ? '' : initialPhoto);
+    setUploadedPreviewDataUrl(isDataPhoto ? initialPhoto : '');
     setUrlInput(
       currentUser.photoURL && !currentUser.photoURL.startsWith('data:') ? currentUser.photoURL : ''
     );
@@ -70,29 +95,68 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
 
   if (!currentUser) return null;
 
-  const previewSrc =
-    pendingUpload?.dataUrl ||
-    (removedExplicitly
-      ? undefined
+  // Single authoritative preview source used identically across hero avatar and all accessory cards
+  const rawActivePreview = removedExplicitly
+    ? ''
+    : draftPhotoUrl || uploadedPreviewDataUrl || currentUser.photoURL || '';
+  const activePreviewSrc = rawActivePreview
+    ? rawActivePreview.startsWith('blob:') || rawActivePreview.startsWith('data:')
+      ? rawActivePreview
       : withAvatarVersion(
-          photoDraft,
-          photoDraft === currentUser.photoURL ? currentUser.photoUpdatedAt : undefined
-        )) ||
-    undefined;
+          rawActivePreview,
+          rawActivePreview === currentUser.photoURL ? currentUser.photoUpdatedAt : undefined
+        ) || ''
+    : '';
+  const previewSrc = activePreviewSrc || undefined;
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     setError('');
+
+    // Show immediate synchronous preview via object URL before async 192x192 WebP/JPEG compression finishes
+    revokePreviewObjectUrl();
+    const tempObjectUrl = URL.createObjectURL(file);
+    objectUrlRef.current = tempObjectUrl;
+    setDraftPhotoUrl('');
+    setUploadedPreviewDataUrl(tempObjectUrl);
+    setRemovedExplicitly(false);
+    setShowUrlField(false);
+
     try {
       const prepared = await prepareAvatarUpload(file);
+      // Swap from temporary blob preview to compressed data URL and revoke old object URL
+      if (objectUrlRef.current === tempObjectUrl) {
+        revokePreviewObjectUrl();
+      }
       setPendingUpload(prepared);
-      setPhotoDraft(prepared.dataUrl);
+      setDraftPhotoUrl('');
+      setUploadedPreviewDataUrl(prepared.dataUrl);
       setRemovedExplicitly(false);
       setShowUrlField(false);
     } catch (err) {
+      if (objectUrlRef.current === tempObjectUrl) {
+        revokePreviewObjectUrl();
+        const fallbackExisting = currentUser.photoURL || '';
+        setUploadedPreviewDataUrl(fallbackExisting.startsWith('data:') ? fallbackExisting : '');
+        setDraftPhotoUrl(fallbackExisting.startsWith('data:') ? '' : fallbackExisting);
+      }
+      setPendingUpload(null);
       setError(err instanceof Error ? err.message : 'تعذّر تجهيز ملف الصورة.');
+    }
+  };
+
+  const handleUrlInputChange = (value: string) => {
+    setUrlInput(value);
+    const trimmed = value.trim();
+    if (trimmed && isSafePhotoUrl(trimmed)) {
+      revokePreviewObjectUrl();
+      setError('');
+      setPendingUpload(null);
+      setUploadedPreviewDataUrl('');
+      setDraftPhotoUrl(trimmed);
+      setRemovedExplicitly(false);
     }
   };
 
@@ -109,15 +173,19 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
       );
       return;
     }
+    revokePreviewObjectUrl();
     setPendingUpload(null);
-    setPhotoDraft(trimmed);
+    setUploadedPreviewDataUrl('');
+    setDraftPhotoUrl(trimmed);
     setRemovedExplicitly(!trimmed);
   };
 
   const handleRemovePhoto = () => {
+    revokePreviewObjectUrl();
     setError('');
     setPendingUpload(null);
-    setPhotoDraft('');
+    setDraftPhotoUrl('');
+    setUploadedPreviewDataUrl('');
     setUrlInput('');
     setShowUrlField(false);
     setRemovedExplicitly(true);
@@ -159,7 +227,10 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
         ? pendingUpload.dataUrl
         : typedUrl
         ? typedUrl
-        : photoDraft.trim();
+        : draftPhotoUrl.trim() || uploadedPreviewDataUrl.trim();
+      if (nextUrl.startsWith('blob:')) {
+        nextUrl = '';
+      }
       let photoInvalidError = '';
 
       if (!nextUrl) {
@@ -388,7 +459,7 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
                     type="url"
                     dir="ltr"
                     value={urlInput}
-                    onChange={(e) => setUrlInput(e.target.value)}
+                    onChange={(e) => handleUrlInputChange(e.target.value)}
                     maxLength={1000}
                     placeholder="https://example.com/avatar.jpg"
                     className={`flex-1 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-transparent text-sm font-mono ${
@@ -447,10 +518,12 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
                         }`}
                       >
                         <Avatar
+                          key={`acc-${item.id}-${activePreviewSrc ? activePreviewSrc.slice(0, 48) : 'empty'}-${activePreviewSrc.length}`}
                           name={currentUser.displayName}
                           src={previewSrc}
                           accessory={item.id}
                           size="md"
+                          disablePreview
                         />
                         <div>
                           <div className="text-xs font-extrabold text-[var(--text)]">

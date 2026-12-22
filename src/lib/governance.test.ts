@@ -11,6 +11,7 @@ import {
   dmMessageSchema,
   formatFirestoreOperationError,
   memberReportSchema,
+  resolveDmMessageReceipt,
 } from './governance.ts';
 import {
   canApproveLeaves,
@@ -226,6 +227,56 @@ test('dm_threads rules and DirectMessagesView guard against permission-denied on
   assert.match(dmView, /!threadExists/);
   assert.match(dmView, /writeBatch\(db\)/);
   assert.match(dmView, /batch\.update\(threadRef/);
+  assert.match(dmView, /MessageReceiptTicks/);
+  assert.match(dmView, /arrayUnion\(uid\)/);
+  assert.match(dmView, /lastReadAt\.\$\{uid\}/);
   assert.doesNotMatch(dmView, /تفعيل Firebase Storage/);
+  assert.match(rules, /affectedKeys\(\)\.hasOnly\(\['readBy'\]\)/);
+});
+
+test('resolveDmMessageReceipt marks delivered vs seen via readBy and lastReadAt fallback', () => {
+  assert.equal(
+    resolveDmMessageReceipt({
+      otherUid: 'peer_1',
+      createdAt: '2026-12-22T10:00:00.000Z',
+      readBy: ['me'],
+      deliveredTo: ['me', 'peer_1'],
+    }),
+    'delivered'
+  );
+  assert.equal(
+    resolveDmMessageReceipt({
+      otherUid: 'peer_1',
+      createdAt: '2026-12-22T10:00:00.000Z',
+      readBy: ['me', 'peer_1'],
+    }),
+    'seen'
+  );
+  assert.equal(
+    resolveDmMessageReceipt({
+      otherUid: 'peer_1',
+      createdAt: '2026-12-22T10:00:00.000Z',
+      readBy: ['me'],
+      otherLastReadAt: '2026-12-22T10:05:00.000Z',
+    }),
+    'seen'
+  );
+  assert.equal(
+    resolveDmMessageReceipt({
+      otherUid: 'peer_1',
+      createdAt: '2026-12-22T10:05:00.000Z',
+      readBy: ['me'],
+      otherLastReadAt: '2026-12-22T10:00:00.000Z',
+    }),
+    'delivered'
+  );
+});
+
+test('ProfilePhotoModal computes single activePreviewSrc and revokes object URLs', () => {
+  const modal = readFileSync(resolve(process.cwd(), 'src/components/ProfilePhotoModal.tsx'), 'utf8');
+  assert.match(modal, /draftPhotoUrl \|\| uploadedPreviewDataUrl \|\| currentUser\.photoURL \|\| ''/);
+  assert.match(modal, /URL\.revokeObjectURL/);
+  assert.match(modal, /URL\.createObjectURL/);
+  assert.match(modal, /key=\{`acc-\$\{item\.id\}/);
 });
 

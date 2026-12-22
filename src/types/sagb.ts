@@ -555,6 +555,7 @@ export interface DmThread {
   lastMessageBy: string;
   lastMessageAt: string;
   unreadBy: Record<string, number>;
+  lastReadAt?: Record<string, string>;
 }
 
 export interface DmMessage {
@@ -564,6 +565,8 @@ export interface DmMessage {
   senderName: string;
   text: string;
   createdAt: string;
+  deliveredTo?: string[];
+  readBy?: string[];
   pending?: boolean;
 }
 

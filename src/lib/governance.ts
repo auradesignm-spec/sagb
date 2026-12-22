@@ -15,6 +15,28 @@ export function buildDmThreadId(uidA: string, uidB: string): string {
   return [uidA.trim(), uidB.trim()].sort().join('_');
 }
 
+export function resolveDmMessageReceipt(params: {
+  otherUid: string;
+  createdAt: string;
+  readBy?: string[];
+  deliveredTo?: string[];
+  otherLastReadAt?: string;
+}): 'delivered' | 'seen' {
+  const { otherUid, createdAt, readBy, otherLastReadAt } = params;
+  if (!otherUid) return 'delivered';
+  if (Array.isArray(readBy) && readBy.includes(otherUid)) {
+    return 'seen';
+  }
+  if (otherLastReadAt) {
+    const readMs = Date.parse(otherLastReadAt);
+    const createdMs = Date.parse(createdAt);
+    if (Number.isFinite(readMs) && Number.isFinite(createdMs) && readMs >= createdMs) {
+      return 'seen';
+    }
+  }
+  return 'delivered';
+}
+
 export function canViewIncident(
   user: Pick<MemberProfile, 'uid' | 'role'> | null | undefined,
   incident: Pick<AdminIncident, 'visibleTo' | 'createdBy'>

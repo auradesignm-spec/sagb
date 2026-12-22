@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Mail, MessageSquareLock, Send } from 'lucide-react';
 import {
+  arrayUnion,
   collection,
   doc,
   getDocs,
@@ -22,6 +23,7 @@ import {
   dmMessageSchema,
   formatMuscatDateTime,
   mapGovernanceErrorMessage,
+  resolveDmMessageReceipt,
 } from '../lib/governance';
 import { pickText, useLang } from '../lib/i18n';
 import { canUseDm } from '../lib/permissions';
@@ -30,6 +32,7 @@ import type { DmMessage } from '../types/sagb';
 import { AccessLockedView } from './AccessLockedView';
 import { AvatarWithFlame } from './AvatarWithFlame';
 import { MaroonBadgeStrip } from './MemberIdentityRow';
+import { MessageReceiptTicks } from './MessageReceiptTicks';
 
 const PAGE_SIZE = 30;
 const THREADS_LIMIT = 50;
@@ -38,6 +41,20 @@ interface ExistingThreadMeta {
   lastMessage: string;
   lastMessageAt: string;
   unreadCount: number;
+  lastReadAt: Record<string, string>;
+}
+
+function normalizeLastReadAt(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (v && typeof (v as { toDate?: () => Date }).toDate === 'function') {
+      result[k] = (v as { toDate: () => Date }).toDate().toISOString();
+    } else if (typeof v === 'string' && v) {
+      result[k] = v;
+    }
+  }
+  return result;
 }
 
 export const DirectMessagesView: React.FC = () => {
@@ -63,6 +80,23 @@ export const DirectMessagesView: React.FC = () => {
   const activeThreadIdRef = useRef<string>('');
   const initialThreadsSettledRef = useRef<boolean>(false);
   const messagesUnsubRef = useRef<(() => void) | null>(null);
+  const markedReadRef = useRef<Set<string>>(new Set());
+  const readFallbackDoneRef = useRef<string>('');
+  const [windowFocused, setWindowFocused] = useState<boolean>(
+    () => (typeof document === 'undefined' ? true : document.hasFocus())
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onFocus = () => setWindowFocused(true);
+    const onBlur = () => setWindowFocused(false);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
 
   const peers = useMemo(
     () =>
@@ -123,6 +157,7 @@ export const DirectMessagesView: React.FC = () => {
                 ? (data.lastMessageAt as { toDate: () => Date }).toDate().toISOString()
                 : '',
             unreadCount: typeof rawUnread === 'number' && rawUnread > 0 ? rawUnread : 0,
+            lastReadAt: normalizeLastReadAt(data.lastReadAt),
           };
         }
         initialThreadsSettledRef.current = true;
@@ -155,6 +190,8 @@ export const DirectMessagesView: React.FC = () => {
       messagesUnsubRef.current = null;
     }
     activeThreadIdRef.current = threadId;
+    markedReadRef.current.clear();
+    readFallbackDoneRef.current = '';
     setError('');
     setMessages([]);
     setOlderMessages([]);
@@ -207,6 +244,12 @@ export const DirectMessagesView: React.FC = () => {
                 typeof (data.createdAt as { toDate?: () => Date })?.toDate === 'function'
                   ? (data.createdAt as { toDate: () => Date }).toDate().toISOString()
                   : new Date().toISOString(),
+              deliveredTo: Array.isArray(data.deliveredTo)
+                ? (data.deliveredTo as unknown[]).map(String)
+                : [],
+              readBy: Array.isArray(data.readBy)
+                ? (data.readBy as unknown[]).map(String)
+                : [],
             };
           })
           .reverse();
@@ -248,6 +291,80 @@ export const DirectMessagesView: React.FC = () => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
 
+  // Mark incoming DM messages as read via arrayUnion(currentUid) and update lastReadAt[currentUid] fallback
+  useEffect(() => {
+    const uid = currentUser?.uid || '';
+    if (
+      !authReady ||
+      !uid ||
+      !threadId ||
+      !threadExists ||
+      !isVisible ||
+      !windowFocused ||
+      sessionMode !== 'firebase'
+    ) {
+      return;
+    }
+
+    const unreadIncoming = messages
+      .filter(
+        (m) =>
+          m.senderId &&
+          m.senderId !== uid &&
+          !(Array.isArray(m.readBy) && m.readBy.includes(uid)) &&
+          !markedReadRef.current.has(m.id)
+      )
+      .slice(-15);
+
+    const threadMeta = threadMap[threadId];
+    const lastIncomingAt =
+      messages.filter((m) => m.senderId !== uid).slice(-1)[0]?.createdAt || '';
+    const needThreadFallback =
+      unreadIncoming.length > 0 ||
+      Boolean(threadMeta && threadMeta.unreadCount > 0) ||
+      Boolean(lastIncomingAt && readFallbackDoneRef.current !== `${threadId}:${lastIncomingAt}`);
+
+    if (unreadIncoming.length === 0 && !needThreadFallback) return;
+
+    const targetThreadId = threadId;
+    const fallbackKey = `${targetThreadId}:${lastIncomingAt || 'open'}`;
+    const timer = window.setTimeout(() => {
+      if (activeThreadIdRef.current !== targetThreadId) return;
+      const batch = writeBatch(db);
+      let ops = 0;
+
+      const toMark = unreadIncoming.filter((m) => !markedReadRef.current.has(m.id));
+      for (const m of toMark) {
+        markedReadRef.current.add(m.id);
+        batch.update(doc(db, 'dm_threads', targetThreadId, 'messages', m.id), {
+          readBy: arrayUnion(uid),
+        });
+        ops += 1;
+      }
+
+      if (needThreadFallback) {
+        readFallbackDoneRef.current = fallbackKey;
+        batch.update(doc(db, 'dm_threads', targetThreadId), {
+          [`lastReadAt.${uid}`]: serverTimestamp(),
+          [`unreadBy.${uid}`]: 0,
+        });
+        ops += 1;
+      }
+
+      if (ops === 0) return;
+      void batch.commit().catch(() => {
+        for (const m of toMark) markedReadRef.current.delete(m.id);
+        if (readFallbackDoneRef.current === fallbackKey) {
+          readFallbackDoneRef.current = '';
+        }
+      });
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [authReady, currentUser?.uid, threadId, threadExists, isVisible, windowFocused, sessionMode, messages, threadMap]);
+
   if (!allowed) {
     return <AccessLockedView sectionName={pickText(lang, 'الرسائل الخاصة', 'Direct Messages')} />;
   }
@@ -279,6 +396,12 @@ export const DirectMessagesView: React.FC = () => {
               typeof (data.createdAt as { toDate?: () => Date })?.toDate === 'function'
                 ? (data.createdAt as { toDate: () => Date }).toDate().toISOString()
                 : new Date().toISOString(),
+            deliveredTo: Array.isArray(data.deliveredTo)
+              ? (data.deliveredTo as unknown[]).map(String)
+              : [],
+            readBy: Array.isArray(data.readBy)
+              ? (data.readBy as unknown[]).map(String)
+              : [],
           };
         })
         .reverse();
@@ -363,6 +486,8 @@ export const DirectMessagesView: React.FC = () => {
             senderId: currentUser.uid,
             senderName: (currentUser.displayName || 'عضو').slice(0, 80),
             text: parsed.data.text,
+            deliveredTo: [currentUser.uid, activePeer.uid],
+            readBy: [currentUser.uid],
             createdAt: serverTimestamp(),
           });
 
@@ -392,6 +517,10 @@ export const DirectMessagesView: React.FC = () => {
             lastMessage: parsed.data.text.slice(0, 140),
             lastMessageAt: nowIso,
             unreadCount: 0,
+            lastReadAt: {
+              ...(prev[threadId]?.lastReadAt || {}),
+              [currentUser.uid]: nowIso,
+            },
           },
         }));
       } else {
@@ -514,6 +643,16 @@ export const DirectMessagesView: React.FC = () => {
               {combined.map((m) => {
                 const mine = m.senderId === currentUser?.uid;
                 const senderMember = mine ? currentUser : activePeer;
+                const otherLastReadAt = threadMap[threadId]?.lastReadAt?.[activePeer.uid];
+                const receiptStatus = mine
+                  ? resolveDmMessageReceipt({
+                      otherUid: activePeer.uid,
+                      createdAt: m.createdAt,
+                      readBy: m.readBy,
+                      deliveredTo: m.deliveredTo,
+                      otherLastReadAt,
+                    })
+                  : 'delivered';
                 return (
                   <div
                     key={m.id}
@@ -530,8 +669,20 @@ export const DirectMessagesView: React.FC = () => {
                       }`}
                     >
                       <p className="whitespace-pre-wrap break-words">{m.text}</p>
-                      <div className="text-[10px] opacity-65 mt-1">
-                        {formatMuscatDateTime(m.createdAt, lang)}
+                      <div className="text-[10px] opacity-80 mt-1 flex items-center gap-1.5 justify-end">
+                        <span className="opacity-75">{formatMuscatDateTime(m.createdAt, lang)}</span>
+                        {mine && (
+                          <MessageReceiptTicks
+                            status={receiptStatus}
+                            reader={receiptStatus === 'seen' ? activePeer : null}
+                            lang={lang}
+                            seenAtLabel={
+                              receiptStatus === 'seen' && otherLastReadAt
+                                ? formatMuscatDateTime(otherLastReadAt, lang)
+                                : undefined
+                            }
+                          />
+                        )}
                       </div>
                     </div>
                     {!mine && (

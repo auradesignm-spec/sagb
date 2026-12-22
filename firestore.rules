@@ -1399,8 +1399,19 @@ service cloud.firestore {
           incoming().threadId == threadId &&
           incoming().senderId == request.auth.uid &&
           isStringBounded(incoming().text, 1, 2000) &&
+          (!('readBy' in incoming()) || (incoming().readBy is list && incoming().readBy.size() <= 4)) &&
+          (!('deliveredTo' in incoming()) || (incoming().deliveredTo is list && incoming().deliveredTo.size() <= 4)) &&
           incoming().createdAt == request.time;
-        allow update, delete: if false;
+        allow update: if isVerified() && isValidId(threadId) && isValidId(messageId) &&
+          exists(/databases/$(database)/documents/dm_threads/$(threadId)) &&
+          request.auth.uid in get(/databases/$(database)/documents/dm_threads/$(threadId)).data.participants &&
+          existing().senderId != request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['readBy']) &&
+          incoming().readBy is list &&
+          incoming().readBy.size() <= 4 &&
+          request.auth.uid in incoming().readBy &&
+          incoming().readBy.hasAll(existing().get('readBy', []));
+        allow delete: if false;
       }
     }
 
