@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   Clock,
   FileDown,
+  FileEdit,
   Lightbulb,
   Link2,
   Loader2,
@@ -31,6 +32,19 @@ import {
   X,
 } from 'lucide-react';
 import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { auth, db } from '../lib/firebase';
+import {
   getIdeaCategoryMeta,
   getIdeaDecisionMeta,
   getIdeaDomainMeta,
@@ -38,6 +52,7 @@ import {
   IDEA_CATEGORIES,
   IDEA_MAX_EVAL_SCORE,
   IDEA_STATUS_META,
+  normalizeIdeaCategory,
 } from '../config/ideaFormFields';
 import { usePortal } from '../context/PortalContext';
 import { useDebouncedValue } from '../hooks/useQuotaGuards';
@@ -60,10 +75,21 @@ import { canCreateIdea } from '../lib/permissions';
 import {
   canAccessDepartment,
   canExportIdeasPdf,
+  generateSafeId,
   isAdminUser,
   isDepartmentHead,
 } from '../lib/rbac';
-import type { IdeaCategoryId, IdeaSubmission } from '../types/sagb';
+import {
+  diagnoseSendError,
+  draftToIdeaPayload,
+  hasDraftContent,
+  isDraftPublishable,
+  loadLocalIdeaDrafts,
+  mapIdeaDraftDoc,
+  mergeIdeaDrafts,
+  saveLocalIdeaDrafts,
+} from '../lib/ideaDrafts';
+import type { IdeaCategoryId, IdeaDraft, IdeaSubmission } from '../types/sagb';
 import { isIdeaHallOfFame } from '../lib/gamification';
 import {
   createIdeaHandoffSnapshot,
@@ -81,10 +107,11 @@ import { IdeasPdfModal, MAX_PDF_EXPORT_ITEMS } from './IdeasPdfModal';
 import { SelectedIdeasPrintModal } from './SelectedIdeasPrintReport';
 import {
   SuggestIdeaModal,
+  type IdeaDraftSaveInput,
   type QuickIdeaFormSubmitPayload,
 } from './SuggestIdeaModal';
 
-type ViewTab = 'feed' | 'featured';
+type ViewTab = 'feed' | 'featured' | 'drafts';
 type CategoryFilter = 'all' | IdeaCategoryId;
 
 const RATING_SCALE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
@@ -183,6 +210,7 @@ const IdeaRatingBar: React.FC<{
 export const IdeasDeptView: React.FC = () => {
   const {
     currentUser,
+    sessionMode,
     members,
     ideas,
     ideasHasMore,
@@ -204,6 +232,7 @@ export const IdeasDeptView: React.FC = () => {
     trackIdeaHandoffRollup,
   } = usePortal();
 
+  const currentUid = currentUser?.uid || '';
   const memberByUid = useMemo(() => buildMemberByUidMap(members), [members]);
 
   const [activeTab, setActiveTab] = useState<ViewTab>('feed');
@@ -212,6 +241,13 @@ export const IdeasDeptView: React.FC = () => {
   const debouncedSearch = useDebouncedValue(searchQuery, 250);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+
+  const [drafts, setDrafts] = useState<IdeaDraft[]>([]);
+  const [draftsLoading, setDraftsLoading] = useState(false);
+  const [draftsSyncedAt, setDraftsSyncedAt] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState<IdeaDraft | null>(null);
+  const [publishingDraftId, setPublishingDraftId] = useState<string | null>(null);
+  const [deletingDraftId, setDeletingDraftId] = useState<string | null>(null);
 
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [pdfOpen, setPdfOpen] = useState(false);
@@ -227,6 +263,82 @@ export const IdeasDeptView: React.FC = () => {
   const lang = useLang();
   const isEn = lang === 'en';
   const hasAccess = canAccessDepartment(currentUser, 'ideas');
+
+  // Hydrate drafts from localStorage (+ migrate legacy sagb_idea_draft_v2 if present) and sync with Firestore
+  useEffect(() => {
+    if (!hasAccess || !currentUid) {
+      setDrafts([]);
+      return;
+    }
+
+    let localBackup = loadLocalIdeaDrafts(currentUid);
+
+    if (typeof window !== 'undefined') {
+      try {
+        const legacyRaw = window.localStorage.getItem('sagb_idea_draft_v2');
+        if (legacyRaw) {
+          const parsed = JSON.parse(legacyRaw) as Record<string, unknown>;
+          const mappedLegacy = mapIdeaDraftDoc(
+            generateSafeId('draft'),
+            {
+              ...parsed,
+              authorId: currentUid,
+              goal: typeof parsed.goalAndAudience === 'string' ? parsed.goalAndAudience : '',
+              updatedAt: new Date().toISOString(),
+              createdAt: new Date().toISOString(),
+            },
+            false
+          );
+          if (hasDraftContent(mappedLegacy)) {
+            localBackup = [mappedLegacy, ...localBackup];
+            saveLocalIdeaDrafts(currentUid, localBackup);
+          }
+          window.localStorage.removeItem('sagb_idea_draft_v2');
+        }
+      } catch {
+        // Ignore malformed legacy draft
+      }
+    }
+
+    setDrafts(localBackup);
+
+    if (sessionMode !== 'firebase') {
+      return;
+    }
+
+    let cancelled = false;
+    setDraftsLoading(true);
+    void (async () => {
+      try {
+        const draftsQuery = query(
+          collection(db, 'idea_drafts'),
+          where('authorId', '==', currentUid),
+          limit(40)
+        );
+        const snap = await getDocs(draftsQuery);
+        if (cancelled) return;
+        const remote = snap.docs.map((d) =>
+          mapIdeaDraftDoc(d.id, d.data() as Record<string, unknown>, true)
+        );
+        const merged = mergeIdeaDrafts(remote, loadLocalIdeaDrafts(currentUid));
+        setDrafts(merged);
+        saveLocalIdeaDrafts(currentUid, merged);
+        setDraftsSyncedAt(new Date().toISOString());
+      } catch {
+        if (!cancelled) {
+          setDrafts(loadLocalIdeaDrafts(currentUid));
+        }
+      } finally {
+        if (!cancelled) {
+          setDraftsLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUid, hasAccess, sessionMode]);
 
   useEffect(() => {
     if (hasAccess && activeTab === 'featured') {
@@ -281,6 +393,26 @@ export const IdeasDeptView: React.FC = () => {
       );
     });
   }, [activeTab, categoryFilter, debouncedSearch, fromDate, sourceList, toDate]);
+
+  const visibleDrafts = useMemo(() => {
+    const trimmed = debouncedSearch.trim().toLowerCase();
+    return drafts.filter((draft) => {
+      if (categoryFilter !== 'all') {
+        const normalized = normalizeIdeaCategory(draft.category);
+        if (normalized !== categoryFilter) return false;
+      }
+      if (!trimmed) return true;
+      const catLabel = draft.category ? getIdeaCategoryMeta(draft.category).label.toLowerCase() : '';
+      const domainLabel = draft.domain ? getIdeaDomainMeta(draft.domain).label.toLowerCase() : '';
+      return (
+        draft.title.toLowerCase().includes(trimmed) ||
+        draft.description.toLowerCase().includes(trimmed) ||
+        draft.goal.toLowerCase().includes(trimmed) ||
+        catLabel.includes(trimmed) ||
+        domainLabel.includes(trimmed)
+      );
+    });
+  }, [categoryFilter, debouncedSearch, drafts]);
 
   const ideasForPdf = useMemo(
     () => visibleIdeas.slice(0, MAX_PDF_EXPORT_ITEMS),
@@ -361,6 +493,215 @@ export const IdeasDeptView: React.FC = () => {
     setPdfOpen(true);
   };
 
+  const handleSaveDraft = async (
+    input: IdeaDraftSaveInput,
+    opts?: { silent?: boolean }
+  ): Promise<IdeaDraft | null> => {
+    if (!currentUid) return null;
+    const nowIso = new Date().toISOString();
+    const targetId = input.id || generateSafeId('draft');
+    const existingDraft = drafts.find((d) => d.id === targetId);
+    const localRecord: IdeaDraft = {
+      id: targetId,
+      authorId: currentUid,
+      title: input.title.trim().slice(0, 140),
+      description: input.description.trim().slice(0, 2500),
+      category: normalizeIdeaCategory(input.category),
+      goal: (input.goal || '').trim().slice(0, 600),
+      submitterName: (input.submitterName || '').trim().slice(0, 80),
+      domain: input.domain || '',
+      executionSummary: (input.executionSummary || '').trim().slice(0, 500),
+      requirements: Array.isArray(input.requirements) ? input.requirements.slice(0, 7) : [],
+      estimatedDuration: (input.estimatedDuration || '').trim().slice(0, 100),
+      uniqueValue: (input.uniqueValue || '').trim().slice(0, 300),
+      attachmentsOrNotes: (input.attachmentsOrNotes || '').trim().slice(0, 300),
+      synced: false,
+      createdAt: existingDraft?.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+
+    setDrafts((prev) => {
+      const nextLocal = [localRecord, ...prev.filter((d) => d.id !== targetId)];
+      saveLocalIdeaDrafts(currentUid, nextLocal);
+      return nextLocal;
+    });
+
+    if (sessionMode === 'firebase') {
+      if (!auth.currentUser) {
+        if (!opts?.silent) {
+          showToast(
+            pickText(
+              lang,
+              'تم حفظ المسودة محلياً لأن جلسة الدخول انتهت. أعد تسجيل الدخول للمزامنة السحابية.',
+              'Draft saved locally because your session expired. Sign in again to sync.'
+            ),
+            'info'
+          );
+        }
+        return localRecord;
+      }
+
+      const draftFields = {
+        title: localRecord.title,
+        description: localRecord.description,
+        category: localRecord.category,
+        goal: localRecord.goal,
+        submitterName: localRecord.submitterName || '',
+        domain: localRecord.domain || '',
+        executionSummary: localRecord.executionSummary || '',
+        requirements: localRecord.requirements || [],
+        estimatedDuration: localRecord.estimatedDuration || '',
+        uniqueValue: localRecord.uniqueValue || '',
+        attachmentsOrNotes: localRecord.attachmentsOrNotes || '',
+        updatedAt: serverTimestamp(),
+      };
+
+      try {
+        const draftRef = doc(db, 'idea_drafts', targetId);
+        if (existingDraft?.synced) {
+          try {
+            await updateDoc(draftRef, draftFields);
+          } catch (updateErr) {
+            if ((updateErr as { code?: string })?.code === 'not-found') {
+              await setDoc(draftRef, {
+                id: targetId,
+                authorId: currentUid,
+                ...draftFields,
+                createdAt: serverTimestamp(),
+              });
+            } else {
+              throw updateErr;
+            }
+          }
+        } else {
+          await setDoc(draftRef, {
+            id: targetId,
+            authorId: currentUid,
+            ...draftFields,
+            createdAt: serverTimestamp(),
+          });
+        }
+
+        const syncedRecord: IdeaDraft = { ...localRecord, synced: true };
+        setDrafts((prev) => {
+          const updated = [syncedRecord, ...prev.filter((d) => d.id !== targetId)];
+          saveLocalIdeaDrafts(currentUid, updated);
+          return updated;
+        });
+        setDraftsSyncedAt(new Date().toISOString());
+        if (!opts?.silent) {
+          showToast(
+            pickText(
+              lang,
+              'تم حفظ الفكرة في تبويب «المسودات» ومزامنتها سحابياً.',
+              'Idea saved to Drafts tab and synced.'
+            )
+          );
+        }
+        return syncedRecord;
+      } catch (err) {
+        if (!opts?.silent) {
+          showToast(diagnoseSendError(err, 'draft', lang), 'info');
+        }
+      }
+    } else if (!opts?.silent) {
+      showToast(pickText(lang, 'تم حفظ الفكرة في المسودات.', 'Idea saved to Drafts.'));
+    }
+    return localRecord;
+  };
+
+  const handleDeleteDraft = async (draftId: string) => {
+    if (!currentUid || deletingDraftId) return;
+    setDeletingDraftId(draftId);
+    try {
+      if (sessionMode === 'firebase' && auth.currentUser) {
+        await deleteDoc(doc(db, 'idea_drafts', draftId)).catch(() => undefined);
+      }
+      setDrafts((prev) => {
+        const next = prev.filter((d) => d.id !== draftId);
+        saveLocalIdeaDrafts(currentUid, next);
+        return next;
+      });
+      if (editingDraft?.id === draftId) {
+        setEditingDraft(null);
+      }
+      showToast(pickText(lang, 'تم حذف المسودة.', 'Draft deleted.'));
+    } finally {
+      setDeletingDraftId(null);
+    }
+  };
+
+  const handlePublishDraft = async (draft: IdeaDraft) => {
+    if (!currentUid || publishingDraftId) return;
+    if (!isDraftPublishable(draft)) {
+      setEditingDraft(draft);
+      setSuggestOpen(true);
+      showToast(
+        pickText(
+          lang,
+          'أكمل الحقول المطلوبة (العنوان، التصنيف، الشرح) قبل الإرسال لجميع الأعضاء.',
+          'Complete the required fields before publishing to all members.'
+        ),
+        'info'
+      );
+      return;
+    }
+
+    setPublishingDraftId(draft.id);
+    try {
+      const base = draftToIdeaPayload(draft);
+      let descriptionToPublish = base.description;
+      let goalToPublish = base.goal;
+      if (
+        draft.domain &&
+        draft.executionSummary &&
+        Array.isArray(draft.requirements) &&
+        draft.requirements.length > 0 &&
+        draft.estimatedDuration &&
+        draft.uniqueValue
+      ) {
+        const packed = packQuickIdeaFields({
+          submitterName: draft.submitterName || currentUser?.displayName || 'عضو ساجب',
+          submittedDate: new Date().toISOString().slice(0, 10),
+          domain: draft.domain,
+          description: base.description,
+          goalAndAudience: base.goal,
+          executionSummary: draft.executionSummary,
+          requirements: draft.requirements,
+          estimatedDuration: draft.estimatedDuration,
+          uniqueValue: draft.uniqueValue,
+          attachmentsOrNotes: draft.attachmentsOrNotes || '',
+        });
+        descriptionToPublish = packed.description;
+        goalToPublish = packed.goal;
+      }
+
+      const ok = await submitIdea({
+        title: base.title,
+        category: base.category,
+        description: descriptionToPublish,
+        goal: goalToPublish,
+      });
+
+      if (ok) {
+        if (sessionMode === 'firebase' && auth.currentUser) {
+          await deleteDoc(doc(db, 'idea_drafts', draft.id)).catch(() => undefined);
+        }
+        setDrafts((prev) => {
+          const next = prev.filter((d) => d.id !== draft.id);
+          saveLocalIdeaDrafts(currentUid, next);
+          return next;
+        });
+        if (editingDraft?.id === draft.id) {
+          setEditingDraft(null);
+        }
+        setActiveTab('feed');
+      }
+    } finally {
+      setPublishingDraftId(null);
+    }
+  };
+
   const handleSuggestSubmit = async (
     payload: QuickIdeaFormSubmitPayload
   ): Promise<boolean> => {
@@ -376,12 +717,25 @@ export const IdeasDeptView: React.FC = () => {
       uniqueValue: payload.uniqueValue,
       attachmentsOrNotes: payload.attachmentsOrNotes,
     });
-    return submitIdea({
+    const ok = await submitIdea({
       title: payload.title,
-      category: packed.category,
+      category: payload.category,
       description: packed.description,
       goal: packed.goal,
     });
+    if (ok && payload.draftId) {
+      if (sessionMode === 'firebase' && auth.currentUser) {
+        await deleteDoc(doc(db, 'idea_drafts', payload.draftId)).catch(() => undefined);
+      }
+      setDrafts((prev) => {
+        const next = prev.filter((d) => d.id !== payload.draftId);
+        if (currentUid) saveLocalIdeaDrafts(currentUid, next);
+        return next;
+      });
+      setEditingDraft(null);
+      setActiveTab('feed');
+    }
+    return ok;
   };
 
   const handleRate = async (ideaId: string, score: number) => {
@@ -486,7 +840,10 @@ export const IdeasDeptView: React.FC = () => {
             {canEditIdeas && (
               <button
                 type="button"
-                onClick={() => setSuggestOpen(true)}
+                onClick={() => {
+                  setEditingDraft(null);
+                  setSuggestOpen(true);
+                }}
                 className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-add inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
@@ -537,6 +894,29 @@ export const IdeasDeptView: React.FC = () => {
                 </span>
               )}
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('drafts')}
+              className={`sagb-act-pop inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold cursor-pointer border ${
+                activeTab === 'drafts'
+                  ? 'sagb-btn-red border-[#630404] text-white'
+                  : 'bg-[#0F0F13] border-white/[0.08] text-[#A1A1AA] hover:text-white'
+              }`}
+            >
+              <FileEdit className="w-4 h-4" />
+              <span>{pickText(lang, 'المسودات', 'Drafts')}</span>
+              {drafts.length > 0 && (
+                <span
+                  className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded tabular-nums ${
+                    activeTab === 'drafts'
+                      ? 'bg-black/30 text-white'
+                      : 'bg-[var(--hover-bg)] text-[var(--text)]'
+                  }`}
+                >
+                  {drafts.length}
+                </span>
+              )}
+            </button>
           </div>
 
           {activeTab === 'featured' && (
@@ -549,6 +929,11 @@ export const IdeasDeptView: React.FC = () => {
               <RefreshCw className={`w-3.5 h-3.5 ${featuredLoading ? 'animate-spin' : ''}`} />
               <span>{pickText(lang, 'تحديث القائمة', 'Refresh')}</span>
             </button>
+          )}
+          {activeTab === 'drafts' && draftsSyncedAt && (
+            <span className="text-[11px] font-semibold text-zinc-400">
+              {pickText(lang, 'محفوظة تلقائياً ومتزامنة', 'Auto-saved & synced')}
+            </span>
           )}
         </div>
 
@@ -612,7 +997,7 @@ export const IdeasDeptView: React.FC = () => {
           </div>
 
           {/* Selection Controls Bar */}
-          {visibleIdeas.length > 0 && (
+          {activeTab !== 'drafts' && visibleIdeas.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)]">
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
@@ -721,8 +1106,174 @@ export const IdeasDeptView: React.FC = () => {
           )}
         </div>
 
-        {/* Ideas List */}
-        {activeTab === 'featured' && featuredLoading && !featuredLoaded ? (
+        {/* Drafts List vs Published Ideas List */}
+        {activeTab === 'drafts' ? (
+          draftsLoading && drafts.length === 0 ? (
+            <div className="sagb-panel rounded-xl p-12 text-center">
+              <Loader2 className="w-7 h-7 mx-auto mb-3 text-[#630404] animate-spin" />
+              <p className="text-sm text-[#A1A1AA]">
+                {pickText(lang, 'جارٍ تحميل مسوداتك...', 'Loading your drafts...')}
+              </p>
+            </div>
+          ) : visibleDrafts.length === 0 ? (
+            <div className="sagb-panel rounded-xl p-12 text-center">
+              <FileEdit className="w-8 h-8 mx-auto mb-3 text-zinc-600" />
+              <p className="text-base font-bold text-white mb-1">
+                {pickText(lang, 'لا توجد مسودات محفوظة حالياً', 'No saved drafts yet')}
+              </p>
+              <p className="text-sm text-[#A1A1AA] mb-5">
+                {pickText(
+                  lang,
+                  'أي فكرة تحفظها كمسودة أو تغلقها قبل الإرسال ستظهر هنا تلقائياً لتعديلها أو إرسالها لاحقاً.',
+                  'Any idea saved as a draft or closed before sending appears here automatically.'
+                )}
+              </p>
+              {canEditIdeas && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingDraft(null);
+                    setSuggestOpen(true);
+                  }}
+                  className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-add inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{pickText(lang, 'إنشاء فكرة أو مسودة', 'Create Idea or Draft')}</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {visibleDrafts.map((draft) => {
+                const catMeta = draft.category ? getIdeaCategoryMeta(draft.category) : null;
+                const domainMeta = draft.domain ? getIdeaDomainMeta(draft.domain) : null;
+                const ready = isDraftPublishable(draft);
+                const isBusyPublish = publishingDraftId === draft.id;
+                const isBusyDelete = deletingDraftId === draft.id;
+
+                return (
+                  <article
+                    key={draft.id}
+                    className="sagb-panel rounded-xl p-5 sm:p-6 border border-[#630404]/30 space-y-3"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-3 border-b border-white/[0.06]">
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-base sm:text-lg font-extrabold text-white break-words">
+                            {draft.title || pickText(lang, 'مسودة بدون عنوان', 'Untitled draft')}
+                          </h3>
+                          {catMeta && (
+                            <span
+                              className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${catMeta.bgClass} ${catMeta.borderClass} ${catMeta.textClass}`}
+                            >
+                              {ideaCategoryLabel(catMeta.id, lang, catMeta.label)}
+                            </span>
+                          )}
+                          {domainMeta && (
+                            <span
+                              className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${domainMeta.badgeClass}`}
+                            >
+                              {domainMeta.label}
+                            </span>
+                          )}
+                          <span
+                            className={`px-2 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${
+                              draft.synced
+                                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                                : 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                            }`}
+                          >
+                            {draft.synced
+                              ? pickText(lang, 'متزامنة سحابياً', 'Cloud synced')
+                              : pickText(lang, 'محفوظة محلياً', 'Saved locally')}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#A1A1AA] tabular-nums">
+                          {pickText(lang, 'آخر تعديل:', 'Last updated:')}{' '}
+                          {formatPortalDateTime(draft.updatedAt, lang)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {draft.description && (
+                      <p className="text-sm text-zinc-300 leading-relaxed whitespace-pre-line line-clamp-3">
+                        {draft.description}
+                      </p>
+                    )}
+
+                    {draft.goal && (
+                      <p className="text-xs text-zinc-400">
+                        <span className="font-bold text-zinc-200">
+                          {pickText(lang, 'الهدف: ', 'Goal: ')}
+                        </span>
+                        {draft.goal}
+                      </p>
+                    )}
+
+                    {!ready && (
+                      <p className="text-xs font-semibold text-amber-300">
+                        {pickText(
+                          lang,
+                          'مسودة غير مكتملة — افتحها لإكمال الحقول المطلوبة قبل الإرسال لجميع الأعضاء.',
+                          'Incomplete draft — open it to finish required fields before publishing.'
+                        )}
+                      </p>
+                    )}
+
+                    <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusyPublish || isBusyDelete}
+                        onClick={() => {
+                          setEditingDraft(draft);
+                          setSuggestOpen(true);
+                        }}
+                        className="sagb-btn-white inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-[#630404]" />
+                        <span>{pickText(lang, 'تعديل', 'Edit')}</span>
+                      </button>
+
+                      {canEditIdeas && (
+                        <button
+                          type="button"
+                          disabled={isBusyPublish || isBusyDelete}
+                          onClick={() => void handlePublishDraft(draft)}
+                          className="sagb-btn-red sagb-btn-sheen inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                        >
+                          {isBusyPublish ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Send className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {ready
+                              ? pickText(lang, 'إرسال لجميع الأعضاء', 'Publish to All')
+                              : pickText(lang, 'إكمال ونشر', 'Complete & Publish')}
+                          </span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={isBusyPublish || isBusyDelete}
+                        onClick={() => void handleDeleteDraft(draft.id)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#630404]/40 bg-[#630404]/10 text-[#8A0B0B] dark:text-red-300 hover:bg-[#630404] hover:text-white text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {isBusyDelete ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>{pickText(lang, 'حذف', 'Delete')}</span>
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )
+        ) : activeTab === 'featured' && featuredLoading && !featuredLoaded ? (
           <div className="sagb-panel rounded-xl p-12 text-center">
             <Loader2 className="w-7 h-7 mx-auto mb-3 text-[#630404] animate-spin" />
             <p className="text-sm text-[#A1A1AA]">
@@ -829,19 +1380,18 @@ export const IdeasDeptView: React.FC = () => {
                                 <span className="font-mono text-[10px] font-extrabold px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--hover-bg)] text-[var(--text)]">
                                   {ideaCode}
                                 </span>
-                                {domainMeta ? (
+                                {domainMeta && (
                                   <span
                                     className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${domainMeta.badgeClass}`}
                                   >
                                     {domainMeta.label}
                                   </span>
-                                ) : (
-                                  <span
-                                    className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${catMeta.bgClass} ${catMeta.borderClass} ${catMeta.textClass}`}
-                                  >
-                                    {ideaCategoryLabel(idea.category, lang, catMeta.label)}
-                                  </span>
                                 )}
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${catMeta.bgClass} ${catMeta.borderClass} ${catMeta.textClass}`}
+                                >
+                                  {ideaCategoryLabel(idea.category, lang, catMeta.label)}
+                                </span>
                                 {isFeatured && (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-bold whitespace-nowrap">
                                     <Star className="w-3 h-3 fill-amber-300" />
@@ -1172,8 +1722,13 @@ export const IdeasDeptView: React.FC = () => {
       <SuggestIdeaModal
         open={suggestOpen}
         defaultSubmitterName={currentUser?.displayName || ''}
-        onClose={() => setSuggestOpen(false)}
+        initialDraft={editingDraft}
+        onClose={() => {
+          setSuggestOpen(false);
+          setEditingDraft(null);
+        }}
         onSubmit={handleSuggestSubmit}
+        onSaveDraft={handleSaveDraft}
       />
 
       {/* Form 2: Standalone Administrative Evaluation & Review Form */}

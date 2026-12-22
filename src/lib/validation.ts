@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { IDEA_FORM_FIELDS } from '../config/ideaFormFields';
+import { IDEA_CATEGORY_IDS, IDEA_FORM_FIELDS } from '../config/ideaFormFields';
 import {
   formatFullPhone,
   hasUnsafeMarkup,
@@ -39,8 +39,8 @@ export const suggestIdeaSchema = z.object({
     .trim()
     .min(10, 'شرح الفكرة مطلوب (10 أحرف على الأقل)')
     .max(2500, 'يجب ألا يتجاوز شرح الفكرة 2500 حرف'),
-  category: z.enum(['marketing', 'entertainment', 'advertising', 'educational'], {
-    error: 'اختر نوع الفكرة من الخيارات الأربعة',
+  category: z.enum(IDEA_CATEGORY_IDS, {
+    error: 'اختر نوع الفكرة من الخيارات المعتمدة',
   }),
 });
 

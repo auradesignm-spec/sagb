@@ -110,7 +110,12 @@ import {
   type AvatarAccessoryId,
   type PreparedAvatarUpload,
 } from '../lib/avatarAccessories';
-import { getIdeaDecisionMeta, IDEA_CATEGORIES } from '../config/ideaFormFields';
+import {
+  getIdeaDecisionMeta,
+  IDEA_CATEGORIES,
+  normalizeIdeaCategory,
+} from '../config/ideaFormFields';
+import { isTransientFirestoreError } from '../lib/ideaDrafts';
 import {
   EVAL_MARKER,
   parseAdminEvaluationFromFeedback,
@@ -4600,7 +4605,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const matchedCategoryMeta = IDEA_CATEGORIES.find(
         (c) => c.id === rawCategory || c.label === rawCategory
       );
-      const normalizedCategory = matchedCategoryMeta?.id || rawCategory;
+      const normalizedCategory =
+        matchedCategoryMeta?.id || normalizeIdeaCategory(rawCategory) || rawCategory;
 
       const parsed = suggestIdeaSchema.safeParse({
         title: sanitizePlainText(payload.title || ''),
@@ -4671,6 +4677,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (firstCode === 'permission-denied') {
             // Refresh ID token once in case roles or admin markers changed since login
             await activeAuthUser.getIdToken(true);
+            await setDoc(doc(db, 'ideas', newIdea.id), writePayload);
+          } else if (isTransientFirestoreError(firstErr)) {
+            await new Promise((resolve) => window.setTimeout(resolve, 650));
             await setDoc(doc(db, 'ideas', newIdea.id), writePayload);
           } else {
             throw firstErr;

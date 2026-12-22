@@ -425,6 +425,25 @@ export interface IdeaSubmission {
   updatedAt: string;
 }
 
+export interface IdeaDraft {
+  id: string;
+  authorId: string;
+  title: string;
+  category: IdeaCategoryId | '';
+  description: string;
+  goal: string;
+  submitterName?: string;
+  domain?: IdeaDomainId | '';
+  executionSummary?: string;
+  requirements?: IdeaRequirementId[];
+  estimatedDuration?: string;
+  uniqueValue?: string;
+  attachmentsOrNotes?: string;
+  synced: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DepartmentTask {
   id: string;
   title: string;

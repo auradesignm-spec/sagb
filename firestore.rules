@@ -504,6 +504,26 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidIdeaDraft(data) {
+      return data.keys().hasAll(['id', 'authorId', 'title', 'category', 'description', 'goal', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'authorId', 'title', 'category', 'description', 'goal', 'submitterName', 'domain', 'executionSummary', 'requirements', 'estimatedDuration', 'uniqueValue', 'attachmentsOrNotes', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.authorId) &&
+        isStringBounded(data.title, 0, 140) &&
+        data.category in ['', 'marketing', 'entertainment', 'advertising', 'educational'] &&
+        isStringBounded(data.description, 0, 2500) &&
+        isStringBounded(data.goal, 0, 600) &&
+        (!('submitterName' in data) || isStringBounded(data.submitterName, 0, 80)) &&
+        (!('domain' in data) || data.domain in ['', 'tech_innovation', 'education_dev', 'community_initiatives', 'events_activities', 'admin_org_dev', 'other']) &&
+        (!('executionSummary' in data) || isStringBounded(data.executionSummary, 0, 500)) &&
+        (!('requirements' in data) || isBoundedStringArray(data.requirements, 7)) &&
+        (!('estimatedDuration' in data) || isStringBounded(data.estimatedDuration, 0, 100)) &&
+        (!('uniqueValue' in data) || isStringBounded(data.uniqueValue, 0, 300)) &&
+        (!('attachmentsOrNotes' in data) || isStringBounded(data.attachmentsOrNotes, 0, 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidIdeaVote(data) {
       return data.keys().hasAll(['uid', 'score', 'updatedAt']) &&
         data.keys().hasOnly(['uid', 'score', 'updatedAt']) &&
@@ -659,7 +679,7 @@ service cloud.firestore {
         data.channelId in ['general', 'management', 'planning', 'ideas'] &&
         isValidId(data.authorId) &&
         isStringBounded(data.authorName, 1, 80) &&
-        data.authorRole in ['admin', 'head', 'department_head', 'deputy_head', 'member'] &&
+        data.authorRole in ['executive', 'admin', 'head', 'department_head', 'deputy_head', 'member'] &&
         (!('authorPhotoURL' in data) || isStringBounded(data.authorPhotoURL, 0, 500)) &&
         data.type in ['text', 'media', 'voice', 'sticker'] &&
         isStringBounded(data.text, 0, 2000) &&
@@ -1149,7 +1169,7 @@ service cloud.firestore {
           incoming().channelId == channelId &&
           incoming().authorId == request.auth.uid &&
           (
-            (isAdmin() && incoming().authorRole == 'admin') ||
+            (isAdmin() && incoming().authorRole in ['admin', 'executive']) ||
             (!isAdmin() && incoming().authorRole == get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role)
           ) &&
           incoming().readBy.size() <= 1 &&
@@ -1438,6 +1458,26 @@ service cloud.firestore {
         isAdmin() || (isApprovedMember() && isValidRollupMemberIncrement(existing(), incoming()))
       );
       allow delete: if false;
+    }
+
+    // 23. Idea Drafts (private per-author workspace, synced with localStorage)
+    match /idea_drafts/{draftId} {
+      allow get: if isValidId(draftId) && (isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.authorId == request.auth.uid);
+      allow create: if isVerified() && (isAdmin() || isApprovedMember()) && isValidId(draftId) &&
+        isValidIdeaDraft(incoming()) &&
+        incoming().id == draftId &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && (isAdmin() || isApprovedMember()) && isValidId(draftId) &&
+        isValidIdeaDraft(incoming()) &&
+        existing().authorId == request.auth.uid &&
+        incoming().id == existing().id &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(draftId) && (isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
     }
   }
 }

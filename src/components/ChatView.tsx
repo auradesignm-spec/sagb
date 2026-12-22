@@ -60,7 +60,13 @@ import {
   resolveMentionRecipients,
   type SeenReader,
 } from '../lib/chat';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  diagnoseSendError,
+  isTransientFirestoreError,
+  loadChatDraft,
+  saveChatDraft,
+} from '../lib/ideaDrafts';
 import { createEphemeralTypingBus } from '../lib/ephemeralPresence';
 import { usePageVisible } from '../hooks/useQuotaGuards';
 import { dispatchNotificationEvent } from '../lib/notifications';
@@ -848,8 +854,19 @@ export const ChatView: React.FC = () => {
     typingBusRef.current?.sendStop(currentUser.uid);
   }, [currentUser]);
 
+  // Restore per-channel draft from localStorage so unsent messages survive refresh or channel switch
+  useEffect(() => {
+    if (!userId) return;
+    const saved = loadChatDraft(userId, activeChannelId);
+    setDraft(saved);
+    setMentionQuery(null);
+  }, [activeChannelId, userId]);
+
   const handleDraftChange = (value: string) => {
     setDraft(value);
+    if (userId) {
+      saveChatDraft(userId, activeChannelId, value);
+    }
     const cursorMatch = value.match(/(?:^|\s)@([a-zA-Z0-9_\u0600-\u06FF]*)$/);
     setMentionQuery(cursorMatch ? cursorMatch[1].toLowerCase() : null);
     if (value.trim().length > 0) {
@@ -862,6 +879,9 @@ export const ChatView: React.FC = () => {
   const insertMention = (token: string) => {
     const updated = draft.replace(/(^|\s)@[a-zA-Z0-9_\u0600-\u06FF]*$/, `$1@${token} `);
     setDraft(updated);
+    if (userId) {
+      saveChatDraft(userId, activeChannelId, updated);
+    }
     setMentionQuery(null);
     composerRef.current?.focus();
   };
@@ -1032,32 +1052,53 @@ export const ChatView: React.FC = () => {
       return;
     }
 
+    const activeAuthUser = auth.currentUser;
+    if (!activeAuthUser) {
+      showToast(
+        pickText(
+          lang,
+          'انتهت جلسة تسجيل الدخول. يرجى إعادة تسجيل الدخول والمحاولة مجدداً.',
+          'Your session expired. Please sign in again and retry.'
+        ),
+        'error'
+      );
+      return;
+    }
+
     recentSentRef.current = [...recentSentRef.current.filter((t) => nowMs - t < 15_000), nowMs];
     triggerPlaneLaunch();
     const msgId = generateSafeId('msg');
-    const mentions = extractMentions(cleanText);
+    const safeText = cleanText.slice(0, 2000);
+    const safeAuthorName = sanitizePlainText(currentUser.displayName || '').slice(0, 80) || 'عضو ساجب';
+    const safeAuthorPhoto =
+      currentUser.photoURL &&
+      !currentUser.photoURL.startsWith('data:') &&
+      currentUser.photoURL.length <= 500
+        ? currentUser.photoURL
+        : undefined;
+    const mentions = extractMentions(safeText).slice(0, 10);
     const nowIso = new Date().toISOString();
 
     const optimistic: ChatMessage = {
       id: msgId,
       channelId: activeChannelId,
-      authorId: currentUser.uid,
-      authorName: currentUser.displayName,
+      authorId: activeAuthUser.uid,
+      authorName: safeAuthorName,
       authorRole: currentUser.role,
       authorPhotoURL: currentUser.photoURL,
       type: opts.type,
-      text: cleanText,
+      text: safeText,
       mediaUrl: parsed.data.mediaUrl,
-      mediaName: parsed.data.mediaName,
+      mediaName: parsed.data.mediaName?.slice(0, 120),
       voiceDurationSec: parsed.data.voiceDurationSec,
       stickerUrl: parsed.data.stickerUrl,
-      stickerLabel: parsed.data.stickerLabel,
+      stickerLabel: parsed.data.stickerLabel?.slice(0, 80),
       stickerPackId: parsed.data.stickerPackId,
       replyTo: replyTo || null,
       mentions,
       pinned: false,
       deleted: false,
-      readBy: [currentUser.uid],
+      readBy: [activeAuthUser.uid],
       pending: true,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -1066,6 +1107,7 @@ export const ChatView: React.FC = () => {
     // Optimistic UI update
     setPendingMessages((prev) => [...prev, optimistic]);
     setDraft('');
+    if (userId) saveChatDraft(userId, activeChannelId, '');
     setReplyTo(null);
     setMentionQuery(null);
     setMediaUrl('');
@@ -1078,54 +1120,59 @@ export const ChatView: React.FC = () => {
     const payload: Record<string, unknown> = {
       id: msgId,
       channelId: activeChannelId,
-      authorId: currentUser.uid,
-      authorName: currentUser.displayName,
+      authorId: activeAuthUser.uid,
+      authorName: safeAuthorName,
       authorRole: currentUser.role,
       type: opts.type,
-      text: cleanText,
+      text: safeText,
       mentions,
       pinned: false,
       deleted: false,
-      readBy: [currentUser.uid],
+      readBy: [activeAuthUser.uid],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    if (currentUser.photoURL && !currentUser.photoURL.startsWith('data:') && currentUser.photoURL.length <= 500) {
-      payload.authorPhotoURL = currentUser.photoURL;
+    if (safeAuthorPhoto) {
+      payload.authorPhotoURL = safeAuthorPhoto;
     }
     if (parsed.data.mediaUrl) payload.mediaUrl = parsed.data.mediaUrl;
-    if (parsed.data.mediaName) payload.mediaName = parsed.data.mediaName;
+    if (parsed.data.mediaName) payload.mediaName = parsed.data.mediaName.slice(0, 120);
     if (typeof parsed.data.voiceDurationSec === 'number') {
       payload.voiceDurationSec = parsed.data.voiceDurationSec;
     }
     if (parsed.data.stickerUrl) payload.stickerUrl = parsed.data.stickerUrl;
-    if (parsed.data.stickerLabel) payload.stickerLabel = parsed.data.stickerLabel;
+    if (parsed.data.stickerLabel) payload.stickerLabel = parsed.data.stickerLabel.slice(0, 80);
     if (parsed.data.stickerPackId) payload.stickerPackId = parsed.data.stickerPackId;
     if (optimistic.replyTo) {
       payload.replyTo = optimistic.replyTo;
     }
 
+    const msgRef = doc(db, 'chat_channels', activeChannelId, 'messages', msgId);
     try {
-      await setDoc(doc(db, 'chat_channels', activeChannelId, 'messages', msgId), payload);
+      try {
+        await setDoc(msgRef, payload);
+      } catch (firstErr) {
+        const firstCode = (firstErr as { code?: string })?.code;
+        if (firstCode === 'permission-denied') {
+          await activeAuthUser.getIdToken(true);
+          await setDoc(msgRef, payload);
+        } else if (isTransientFirestoreError(firstErr)) {
+          await new Promise((resolve) => window.setTimeout(resolve, 600));
+          await setDoc(msgRef, payload);
+        } else {
+          throw firstErr;
+        }
+      }
       trackWrite(1);
-      void dispatchChatNotifications(cleanText, opts.type);
+      void dispatchChatNotifications(safeText, opts.type);
     } catch (err) {
-      // Rollback optimistic message
+      // Rollback optimistic message and preserve user's unsent text safely
       setPendingMessages((prev) => prev.filter((p) => p.id !== msgId));
-      setDraft(opts.text);
-      const msg =
-        err instanceof Error && err.message.includes('permission')
-          ? pickText(
-              lang,
-              'تم رفض الرسالة حسب صلاحيات القناة أو الكتم.',
-              'Message rejected due to channel permissions or mute status.'
-            )
-          : pickText(
-              lang,
-              'تعذّر إرسال الرسالة، يرجى المحاولة مجدداً.',
-              'Could not send message. Please try again.'
-            );
-      showToast(msg, 'error');
+      if (opts.type === 'text' && opts.text.trim()) {
+        setDraft(opts.text);
+        if (userId) saveChatDraft(userId, activeChannelId, opts.text);
+      }
+      showToast(diagnoseSendError(err, 'chat', lang), 'error');
     } finally {
       setSending(false);
     }

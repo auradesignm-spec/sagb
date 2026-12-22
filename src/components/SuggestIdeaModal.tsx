@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  BookmarkPlus,
   Calendar,
   Check,
   Info,
@@ -8,25 +9,34 @@ import {
   Link2,
   Send,
   Sparkles,
+  Tag,
   User,
   Wrench,
   X,
 } from 'lucide-react';
 import {
+  getIdeaDomainMeta,
+  IDEA_CATEGORIES,
   IDEA_DOMAINS,
   IDEA_REQUIREMENTS,
+  normalizeIdeaCategory,
 } from '../config/ideaFormFields';
+import { hasDraftContent } from '../lib/ideaDrafts';
 import { getTodayIsoDate } from '../lib/ideaForms';
 import { quickIdeaSubmissionSchema } from '../lib/validation';
 import type {
+  IdeaCategoryId,
   IdeaDomainId,
+  IdeaDraft,
   IdeaRequirementId,
 } from '../types/sagb';
 
 export interface QuickIdeaFormSubmitPayload {
+  draftId?: string;
   submitterName: string;
   submittedDate: string;
   title: string;
+  category: IdeaCategoryId;
   domain: IdeaDomainId;
   description: string;
   goalAndAudience: string;
@@ -37,11 +47,31 @@ export interface QuickIdeaFormSubmitPayload {
   attachmentsOrNotes: string;
 }
 
+export interface IdeaDraftSaveInput {
+  id?: string;
+  title: string;
+  category: IdeaCategoryId | '';
+  description: string;
+  goal: string;
+  submitterName: string;
+  domain: IdeaDomainId | '';
+  executionSummary: string;
+  requirements: IdeaRequirementId[];
+  estimatedDuration: string;
+  uniqueValue: string;
+  attachmentsOrNotes: string;
+}
+
 interface SuggestIdeaModalProps {
   open: boolean;
   defaultSubmitterName?: string;
+  initialDraft?: IdeaDraft | null;
   onClose: () => void;
   onSubmit: (payload: QuickIdeaFormSubmitPayload) => Promise<boolean>;
+  onSaveDraft?: (
+    input: IdeaDraftSaveInput,
+    opts?: { silent?: boolean }
+  ) => Promise<IdeaDraft | null>;
 }
 
 const IDEA_DRAFT_KEY = 'sagb_idea_draft_v2';
@@ -49,6 +79,7 @@ const IDEA_DRAFT_KEY = 'sagb_idea_draft_v2';
 interface StoredQuickDraft {
   submitterName: string;
   title: string;
+  category: IdeaCategoryId | '';
   domain: IdeaDomainId | '';
   description: string;
   goalAndAudience: string;
@@ -63,6 +94,7 @@ function emptyDraft(defaultName = ''): StoredQuickDraft {
   return {
     submitterName: defaultName,
     title: '',
+    category: '',
     domain: '',
     description: '',
     goalAndAudience: '',
@@ -94,6 +126,7 @@ function readIdeaDraft(defaultName = ''): StoredQuickDraft {
           ? parsed.submitterName
           : defaultName,
       title: typeof parsed.title === 'string' ? parsed.title : '',
+      category: normalizeIdeaCategory(typeof parsed.category === 'string' ? parsed.category : ''),
       domain: validDomain,
       description: typeof parsed.description === 'string' ? parsed.description : '',
       goalAndAudience: typeof parsed.goalAndAudience === 'string' ? parsed.goalAndAudience : '',
@@ -122,39 +155,71 @@ function clearIdeaDraft(): void {
 export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
   open,
   defaultSubmitterName = '',
+  initialDraft = null,
   onClose,
   onSubmit,
+  onSaveDraft,
 }) => {
   const [form, setForm] = useState<StoredQuickDraft>(() => readIdeaDraft(defaultSubmitterName));
+  const [activeDraftId, setActiveDraftId] = useState<string | undefined>(undefined);
+  const [categoryTouched, setCategoryTouched] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitFailed, setSubmitFailed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   const submittingRef = useRef(false);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const dirtyRef = useRef(false);
 
   const submittedDate = useMemo(() => getTodayIsoDate(), [open]);
 
-  // Pre-fill submitter name if still empty when opening
+  // Load selected draft from the visible Drafts tab when opening
   useEffect(() => {
-    if (!open || !defaultSubmitterName) return;
+    if (!open) return;
+    if (initialDraft) {
+      setActiveDraftId(initialDraft.id);
+      setCategoryTouched(Boolean(initialDraft.category));
+      setForm({
+        submitterName: initialDraft.submitterName || defaultSubmitterName,
+        title: initialDraft.title || '',
+        category: normalizeIdeaCategory(initialDraft.category),
+        domain: initialDraft.domain || '',
+        description: initialDraft.description || '',
+        goalAndAudience: initialDraft.goal || '',
+        executionSummary: initialDraft.executionSummary || '',
+        requirements: Array.isArray(initialDraft.requirements) ? initialDraft.requirements : [],
+        estimatedDuration: initialDraft.estimatedDuration || '',
+        uniqueValue: initialDraft.uniqueValue || '',
+        attachmentsOrNotes: initialDraft.attachmentsOrNotes || '',
+      });
+      dirtyRef.current = false;
+      setFieldErrors({});
+      setSubmitFailed(false);
+      return;
+    }
+    setActiveDraftId(undefined);
+    setCategoryTouched(false);
     setForm((prev) =>
       prev.submitterName.trim() ? prev : { ...prev, submitterName: defaultSubmitterName }
     );
-  }, [open, defaultSubmitterName]);
+    dirtyRef.current = false;
+  }, [open, initialDraft, defaultSubmitterName]);
 
-  // Persist draft locally so users never lose long entries
+  // Persist backup draft locally so users never lose long entries
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const hasContent = Boolean(
-      form.title.trim() ||
-        form.description.trim() ||
-        form.goalAndAudience.trim() ||
-        form.executionSummary.trim() ||
-        form.requirements.length > 0 ||
-        form.uniqueValue.trim() ||
-        form.attachmentsOrNotes.trim() ||
-        form.domain
-    );
+    if (typeof window === 'undefined' || activeDraftId) return;
+    const hasContent = hasDraftContent({
+      title: form.title,
+      category: form.category,
+      description: form.description,
+      goal: form.goalAndAudience,
+      domain: form.domain,
+      executionSummary: form.executionSummary,
+      requirements: form.requirements,
+      estimatedDuration: form.estimatedDuration,
+      uniqueValue: form.uniqueValue,
+      attachmentsOrNotes: form.attachmentsOrNotes,
+    });
     try {
       if (!hasContent) {
         window.localStorage.removeItem(IDEA_DRAFT_KEY);
@@ -164,13 +229,56 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
     } catch {
       // Ignore storage quota errors
     }
-  }, [form]);
+  }, [form, activeDraftId]);
+
+  const toDraftInput = (draftIdOverride?: string): IdeaDraftSaveInput => ({
+    id: draftIdOverride ?? activeDraftId,
+    title: form.title,
+    category: form.category,
+    description: form.description,
+    goal: form.goalAndAudience,
+    submitterName: form.submitterName,
+    domain: form.domain,
+    executionSummary: form.executionSummary,
+    requirements: form.requirements,
+    estimatedDuration: form.estimatedDuration,
+    uniqueValue: form.uniqueValue,
+    attachmentsOrNotes: form.attachmentsOrNotes,
+  });
+
+  const hasDraft = hasDraftContent({
+    title: form.title,
+    category: form.category,
+    description: form.description,
+    goal: form.goalAndAudience,
+    domain: form.domain,
+    executionSummary: form.executionSummary,
+    requirements: form.requirements,
+    estimatedDuration: form.estimatedDuration,
+    uniqueValue: form.uniqueValue,
+    attachmentsOrNotes: form.attachmentsOrNotes,
+  });
+
+  const closeKeepingDraft = async () => {
+    if (submittingRef.current) return;
+    if (onSaveDraft && hasDraft && dirtyRef.current) {
+      try {
+        await onSaveDraft(toDraftInput(), { silent: true });
+      } catch {
+        // Never block modal close if backup fails
+      }
+    }
+    dirtyRef.current = false;
+    setFieldErrors({});
+    setSubmitFailed(false);
+    onClose();
+  };
 
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !submittingRef.current) {
-        onClose();
+        void closeKeepingDraft();
       }
     };
     window.addEventListener('keydown', handleKey);
@@ -181,16 +289,27 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
       window.removeEventListener('keydown', handleKey);
       window.clearTimeout(timer);
     };
-  }, [open, onClose]);
+  }, [open, hasDraft, form, activeDraftId]);
 
   const setField = <K extends keyof StoredQuickDraft>(key: K, value: StoredQuickDraft[K]) => {
-    setForm((prev) => ({ ...prev, [key]: value }));
+    dirtyRef.current = true;
+    setForm((prev) => {
+      const next: StoredQuickDraft = { ...prev, [key]: value };
+      if (key === 'domain' && value && !categoryTouched && !prev.category) {
+        next.category = getIdeaDomainMeta(String(value)).legacyCategory;
+      }
+      return next;
+    });
+    if (key === 'category') {
+      setCategoryTouched(true);
+    }
     if (fieldErrors[key]) {
       setFieldErrors((prev) => ({ ...prev, [key]: '' }));
     }
   };
 
   const toggleRequirement = (reqId: IdeaRequirementId) => {
+    dirtyRef.current = true;
     setForm((prev) => {
       const exists = prev.requirements.includes(reqId);
       const next = exists
@@ -203,24 +322,50 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
     }
   };
 
-  const closeKeepingDraft = () => {
-    if (submittingRef.current) return;
-    setFieldErrors({});
-    setSubmitFailed(false);
-    onClose();
-  };
-
   const handleClearDraft = () => {
     if (submittingRef.current) return;
+    dirtyRef.current = false;
+    setActiveDraftId(undefined);
+    setCategoryTouched(false);
     setForm(emptyDraft(defaultSubmitterName));
     setFieldErrors({});
     setSubmitFailed(false);
     clearIdeaDraft();
   };
 
+  const handleSaveDraftClick = async () => {
+    if (submittingRef.current || !onSaveDraft) return;
+    if (!hasDraft) {
+      setFieldErrors({
+        form: 'أدخل عنواناً أو وصفاً أو اختر تصنيفاً على الأقل لحفظ المسودة.',
+      });
+      return;
+    }
+    setFieldErrors({});
+    setSubmitFailed(false);
+    submittingRef.current = true;
+    setSavingDraft(true);
+    try {
+      const saved = await onSaveDraft(toDraftInput(), { silent: false });
+      if (saved) {
+        setActiveDraftId(saved.id);
+        dirtyRef.current = false;
+        clearIdeaDraft();
+        onClose();
+      }
+    } finally {
+      submittingRef.current = false;
+      setSavingDraft(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingRef.current) return;
+
+    const resolvedCategory =
+      normalizeIdeaCategory(form.category) ||
+      (form.domain ? getIdeaDomainMeta(form.domain).legacyCategory : '');
 
     const parsed = quickIdeaSubmissionSchema.safeParse({
       submitterName: form.submitterName,
@@ -235,12 +380,17 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
       attachmentsOrNotes: form.attachmentsOrNotes,
     });
 
+    const nextErrors: Record<string, string> = {};
     if (!parsed.success) {
-      const nextErrors: Record<string, string> = {};
       for (const issue of parsed.error.issues) {
         const key = String(issue.path[0] || 'form');
         if (!nextErrors[key]) nextErrors[key] = issue.message;
       }
+    }
+    if (!resolvedCategory) {
+      nextErrors.category = 'اختر تصنيف الفكرة من التصنيفات المعتمدة.';
+    }
+    if (Object.keys(nextErrors).length > 0 || !parsed.success || !resolvedCategory) {
       setFieldErrors(nextErrors);
       setSubmitFailed(false);
       return;
@@ -253,9 +403,14 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
     try {
       const ok = await onSubmit({
         ...parsed.data,
+        draftId: activeDraftId,
+        category: resolvedCategory,
         submittedDate,
       });
       if (ok) {
+        dirtyRef.current = false;
+        setActiveDraftId(undefined);
+        setCategoryTouched(false);
         setForm(emptyDraft(defaultSubmitterName));
         setFieldErrors({});
         setSubmitFailed(false);
@@ -263,23 +418,19 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
         onClose();
       } else {
         setSubmitFailed(true);
+        if (onSaveDraft && hasDraft) {
+          const backup = await onSaveDraft(toDraftInput(), { silent: true });
+          if (backup) {
+            setActiveDraftId(backup.id);
+            dirtyRef.current = false;
+          }
+        }
       }
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
     }
   };
-
-  const hasDraft = Boolean(
-    form.title.trim() ||
-      form.description.trim() ||
-      form.goalAndAudience.trim() ||
-      form.executionSummary.trim() ||
-      form.requirements.length > 0 ||
-      form.uniqueValue.trim() ||
-      form.attachmentsOrNotes.trim() ||
-      form.domain
-  );
 
   const inputClass =
     'w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] text-sm font-medium focus:border-[#630404] focus:outline-none transition-colors';
@@ -463,6 +614,49 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                     })}
                   </div>
                   {errorText('domain')}
+                </fieldset>
+
+                <fieldset>
+                  <legend className="flex items-center gap-1.5 text-xs font-extrabold text-[var(--text)] mb-2">
+                    <Tag className="w-3.5 h-3.5 text-[#630404] dark:text-red-300" />
+                    <span>
+                      تصنيف الفكرة <span className="text-[#630404]">*</span>
+                    </span>
+                  </legend>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {IDEA_CATEGORIES.map((cat) => {
+                      const selected = form.category === cat.id;
+                      return (
+                        <label
+                          key={cat.id}
+                          className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border-2 text-xs font-bold transition-colors cursor-pointer select-none ${
+                            selected
+                              ? 'bg-[#630404]/12 border-[#630404] text-[var(--text)]'
+                              : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[#630404]/60'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="idea-category"
+                            value={cat.id}
+                            checked={selected}
+                            onChange={() => setField('category', cat.id)}
+                            className="sr-only"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className={`w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                              selected ? 'border-[#630404]' : 'border-[var(--border)]'
+                            }`}
+                          >
+                            {selected && <span className="w-1.5 h-1.5 rounded-full bg-[#630404]" />}
+                          </span>
+                          <span className="leading-snug">{cat.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {errorText('category')}
                 </fieldset>
 
                 <div>
@@ -657,8 +851,8 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                   role="alert"
                   className="p-3 rounded-xl border border-[#630404]/45 bg-[#630404]/10 text-xs font-bold text-[#8A0B0B] dark:text-red-300"
                 >
-                  لم يتم إرسال الفكرة بعد، ولكن مسودتك محفوظة بالكامل ولن تضيع. يمكنك إعادة
-                  المحاولة.
+                  لم يتم نشر الفكرة بعد، ولكن تم حفظها تلقائياً في تبويب «المسودات» داخل قسم
+                  الأفكار ولن تضيع. راجع رسالة الخطأ أعلاه ثم أعد المحاولة.
                 </div>
               )}
 
@@ -670,26 +864,37 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                   {hasDraft && (
                     <button
                       type="button"
-                      disabled={submitting}
+                      disabled={submitting || savingDraft}
                       onClick={handleClearDraft}
                       className="text-xs font-bold text-[var(--text)] opacity-65 hover:opacity-100 hover:underline cursor-pointer disabled:opacity-30"
                     >
-                      مسح المسودة
+                      مسح الحقول
                     </button>
                   )}
                 </div>
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={submitting}
-                    onClick={closeKeepingDraft}
+                    disabled={submitting || savingDraft}
+                    onClick={() => void closeKeepingDraft()}
                     className="sagb-btn-white px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-40"
                   >
                     إغلاق
                   </button>
+                  {onSaveDraft && (
+                    <button
+                      type="button"
+                      disabled={submitting || savingDraft}
+                      onClick={() => void handleSaveDraftClick()}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#630404]/45 bg-[#630404]/10 text-[#8A0B0B] dark:text-red-300 hover:bg-[#630404]/20 text-sm font-extrabold transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <BookmarkPlus className="w-4 h-4" />
+                      <span>{savingDraft ? 'جارٍ الحفظ...' : 'حفظ كمسودة'}</span>
+                    </button>
+                  )}
                   <motion.button
                     type="submit"
-                    disabled={submitting}
+                    disabled={submitting || savingDraft}
                     whileHover={{ y: -1, scale: 1.02 }}
                     whileTap={{ scale: 0.97 }}
                     className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-send inline-flex items-center gap-2 px-6 py-2.5 rounded-xl disabled:opacity-60 disabled:cursor-not-allowed text-sm font-extrabold cursor-pointer min-w-[132px] justify-center"

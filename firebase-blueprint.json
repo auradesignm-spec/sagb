@@ -304,7 +304,7 @@
         "channelId": { "type": "string", "enum": ["general", "management", "planning", "ideas"] },
         "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "authorRole": { "type": "string", "enum": ["admin", "head", "department_head", "deputy_head", "member"] },
+        "authorRole": { "type": "string", "enum": ["executive", "admin", "head", "department_head", "deputy_head", "member"] },
         "authorPhotoURL": { "type": "string", "maxLength": 500 },
         "type": { "type": "string", "enum": ["text", "media", "voice", "sticker"] },
         "text": { "type": "string", "maxLength": 2000 },
@@ -440,6 +440,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["month", "updatedAt"]
+    },
+    "IdeaDraft": {
+      "title": "Idea Draft",
+      "description": "Private per-author draft inside Ideas Department before publishing to all members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 140 },
+        "category": { "type": "string", "enum": ["", "marketing", "entertainment", "advertising", "educational"] },
+        "description": { "type": "string", "maxLength": 2500 },
+        "goal": { "type": "string", "maxLength": 600 },
+        "submitterName": { "type": "string", "maxLength": 80 },
+        "domain": { "type": "string", "enum": ["", "tech_innovation", "education_dev", "community_initiatives", "events_activities", "admin_org_dev", "other"] },
+        "executionSummary": { "type": "string", "maxLength": 500 },
+        "requirements": { "type": "array" },
+        "estimatedDuration": { "type": "string", "maxLength": 100 },
+        "uniqueValue": { "type": "string", "maxLength": 300 },
+        "attachmentsOrNotes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "title", "category", "description", "goal", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -472,6 +495,7 @@
     "/dm_threads/{threadId}": { "description": "Private 1-on-1 direct message threads (participants only)" },
     "/dm_threads/{threadId}/messages/{messageId}": { "description": "Paginated private 1-on-1 messages" },
     "/portal_config/{configId}": { "schema": { "$ref": "#/entities/EngagementConfig" }, "description": "Single global engagement/gamification config doc (engagement) editable by primary Admins only" },
-    "/analytics_rollups/{monthKey}": { "schema": { "$ref": "#/entities/AnalyticsRollup" }, "description": "Monthly pre-aggregated zero-waste analytics rollups readable by primary Admins only" }
+    "/analytics_rollups/{monthKey}": { "schema": { "$ref": "#/entities/AnalyticsRollup" }, "description": "Monthly pre-aggregated zero-waste analytics rollups readable by primary Admins only" },
+    "/idea_drafts/{draftId}": { "schema": { "$ref": "#/entities/IdeaDraft" }, "description": "Private per-author idea drafts synced with localStorage" }
   }
 }

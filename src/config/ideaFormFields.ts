@@ -57,8 +57,34 @@ export const IDEA_CATEGORIES: readonly IdeaCategoryMeta[] = [
   },
 ] as const;
 
+export const IDEA_CATEGORY_IDS = [
+  'marketing',
+  'entertainment',
+  'advertising',
+  'educational',
+] as const;
+
+export function normalizeIdeaCategory(category: string | null | undefined): IdeaCategoryId | '' {
+  if (!category) return '';
+  const trimmed = category.trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  const matched = IDEA_CATEGORIES.find(
+    (c) => c.id === lower || c.label === trimmed || c.label.replace(/^الأفكار\s+/, 'أفكار ') === trimmed
+  );
+  if (matched) return matched.id;
+  if (trimmed.includes('تسويق')) return 'marketing';
+  if (trimmed.includes('ترفيه')) return 'entertainment';
+  if (trimmed.includes('إعلان') || trimmed.includes('اعلان')) return 'advertising';
+  if (trimmed.includes('تعليم')) return 'educational';
+  return '';
+}
+
 export function getIdeaCategoryMeta(category: string): IdeaCategoryMeta {
-  const byId = IDEA_CATEGORIES.find((c) => c.id === category || c.label === category);
+  const normalized = normalizeIdeaCategory(category);
+  const byId = IDEA_CATEGORIES.find(
+    (c) => c.id === category || c.label === category || (normalized && c.id === normalized)
+  );
   if (byId) return byId;
   return {
     id: 'marketing',
