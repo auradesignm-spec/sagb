@@ -23,7 +23,8 @@ import {
   useLang,
 } from '../lib/i18n';
 import { calculateTier, isAdminUser } from '../lib/rbac';
-import { Avatar } from './Avatar';
+import { AvatarWithFlame } from './AvatarWithFlame';
+import { MaroonBadgeStrip } from './MemberIdentityRow';
 import { MemberLeavesTab } from './MemberLeavesTab';
 import { MemberReportModal } from './MemberReportModal';
 import { ProfilePhotoModal } from './ProfilePhotoModal';
@@ -54,6 +55,7 @@ export const ProfileView: React.FC = () => {
   const [emergencyPhoneCountryCode, setEmergencyPhoneCountryCode] = useState('+966');
   const [emergencyPhoneLocal, setEmergencyPhoneLocal] = useState('');
   const [photoURL, setPhotoURL] = useState('');
+  const [photoDirty, setPhotoDirty] = useState(false);
   const [editError, setEditError] = useState('');
   const [saving, setSaving] = useState(false);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
@@ -97,6 +99,7 @@ export const ProfileView: React.FC = () => {
     setEmergencyPhoneCountryCode(initialEmergencyPhone.dialCode || '+966');
     setEmergencyPhoneLocal(initialEmergencyPhone.localNumber);
     setPhotoURL(currentUser.photoURL || '');
+    setPhotoDirty(false);
     setEditError('');
     setEditing(true);
   };
@@ -111,7 +114,7 @@ export const ProfileView: React.FC = () => {
       phoneLocal,
       emergencyPhoneCountryCode: emergencyPhoneLocal.trim() ? emergencyPhoneCountryCode : '',
       emergencyPhoneLocal: emergencyPhoneLocal.trim(),
-      photoURL: photoURL.trim(),
+      photoURL: photoDirty ? photoURL.trim() : currentUser.photoURL || '',
     });
     if (!parsed.success) {
       setEditError(parsed.error.issues[0]?.message || 'تحقق من الحقول المدخلة.');
@@ -125,7 +128,7 @@ export const ProfileView: React.FC = () => {
       phoneLocal: parsed.data.phoneLocal,
       emergencyPhoneCountryCode: parsed.data.emergencyPhoneCountryCode,
       emergencyPhoneLocal: parsed.data.emergencyPhoneLocal,
-      photoURL: parsed.data.photoURL,
+      ...(photoDirty ? { photoURL: parsed.data.photoURL } : {}),
     });
     setSaving(false);
     if (!res.ok) {
@@ -182,11 +185,13 @@ export const ProfileView: React.FC = () => {
                 title={pickText(lang, 'تعديل الصورة والإكسسوار', 'Edit photo & accessory')}
                 className="group relative inline-flex rounded-xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#630404]"
               >
-                <Avatar
+                <AvatarWithFlame
+                  member={currentUser}
                   name={currentUser.displayName}
                   src={currentUser.photoURL}
                   uid={currentUser.uid}
                   disablePreview
+                  showFlameChip={false}
                   size="xl"
                   className="border-[#630404]/40 shrink-0 transition-transform duration-150 group-hover:scale-[1.03]"
                 />
@@ -207,6 +212,7 @@ export const ProfileView: React.FC = () => {
               <h2 className="text-2xl sm:text-3xl font-extrabold text-white mb-1 leading-relaxed pb-1 break-words">
                 {currentUser.displayName}
               </h2>
+              <MaroonBadgeStrip member={currentUser} className="mb-2" />
               <p className="text-sm text-[#A1A1AA] mb-3">{currentUser.title}</p>
 
               <div className="grid sm:grid-cols-2 gap-x-6 gap-y-2 text-xs text-zinc-300 mb-3">
@@ -502,8 +508,11 @@ export const ProfileView: React.FC = () => {
                   type="url"
                   dir="ltr"
                   value={photoURL}
-                  onChange={(e) => setPhotoURL(e.target.value)}
-                  maxLength={500}
+                  onChange={(e) => {
+                    setPhotoURL(e.target.value);
+                    setPhotoDirty(true);
+                  }}
+                  maxLength={1000}
                   placeholder="https://example.com/avatar.jpg"
                   className={`w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white ${
                     isEn ? 'text-left' : 'text-right'

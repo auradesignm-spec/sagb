@@ -29,6 +29,12 @@ import {
   type DocumentData,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
+import {
+  deleteObject,
+  getDownloadURL,
+  ref as storageRef,
+  uploadBytes,
+} from 'firebase/storage';
 import { INITIAL_DEPARTMENTS } from '../data/seedData';
 import {
   auth,
@@ -37,6 +43,7 @@ import {
   handleFirestoreError,
   isBootstrapAdminEmail,
   OperationType,
+  storage,
   testConnection,
 } from '../lib/firebase';
 import { usePageVisible } from '../hooks/useQuotaGuards';
@@ -84,9 +91,28 @@ import {
   loadLocalBrandingLogo,
   saveLocalBrandingLogo,
 } from '../lib/localLogoStore';
-import { clearLocalAvatar } from '../lib/avatarAccessories';
+import {
+  buildAvatarStoragePath,
+  clearLocalAvatar,
+  extractOwnStorageAvatarPath,
+  MAX_PHOTO_URL_LENGTH,
+  resolveSafePreservedPhotoUrl,
+  type PreparedAvatarUpload,
+} from '../lib/avatarAccessories';
 import { IDEA_CATEGORIES } from '../config/ideaFormFields';
 import { ideaRatingSchema, sanitizePlainText, suggestIdeaSchema } from '../lib/validation';
+import {
+  computeNextStreak,
+  engagementConfigSchema,
+  getMuscatDateKey,
+  getMuscatMonthKey,
+  loadCachedEngagementConfig,
+  markDailyVisitRecorded,
+  normalizeEngagementConfig,
+  normalizeMemberStats,
+  saveCachedEngagementConfig,
+  shouldRecordDailyVisit,
+} from '../lib/gamification';
 import type {
   AgencyAnnouncement,
   AppRoute,
@@ -95,6 +121,7 @@ import type {
   Department,
   DepartmentSlug,
   DepartmentTask,
+  EngagementConfig,
   IdeaStatus,
   IdeaSubmission,
   JoinRequest,
@@ -212,9 +239,18 @@ interface PortalContextValue {
   completeOnboarding: (input: CompleteOnboardingInput) => Promise<{ ok: boolean; error?: string }>;
   updateMyProfile: (input: UpdateMyProfileInput) => Promise<{ ok: boolean; error?: string }>;
   uploadMyAvatar: (
-    dataBase64: string
-  ) => Promise<{ ok: boolean; url?: string; localFallback?: boolean; error?: string }>;
-  updateMyAvatarUrl: (photoURL: string) => Promise<{ ok: boolean; error?: string }>;
+    input: string | PreparedAvatarUpload
+  ) => Promise<{
+    ok: boolean;
+    url?: string;
+    storageProvider?: 'firebase' | 'server';
+    localFallback?: boolean;
+    error?: string;
+  }>;
+  updateMyAvatarUrl: (
+    photoURL: string,
+    options?: { explicitRemove?: boolean }
+  ) => Promise<{ ok: boolean; error?: string }>;
   loadMemberPrivateInfo: (uid: string) => Promise<MemberPrivateInfo | null>;
   adminUpdateMemberProfile: (input: AdminUpdateMemberInput) => Promise<{ ok: boolean; error?: string }>;
   branding: SiteBranding;
@@ -269,6 +305,12 @@ interface PortalContextValue {
   markNotificationRead: (notifId: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
   refreshWorkspace: () => Promise<void>;
+  engagementConfig: EngagementConfig;
+  saveEngagementConfig: (
+    next: Omit<EngagementConfig, 'updatedAt' | 'updatedBy'>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  assignMemberBadges: (uid: string, badgeIds: string[]) => Promise<{ ok: boolean; error?: string }>;
+  trackIdeaHandoffRollup: () => Promise<void>;
 }
 
 const PortalContext = createContext<PortalContextValue | null>(null);
@@ -381,7 +423,8 @@ function mapMemberDoc(data: Record<string, unknown>): MemberProfile {
     uid: String(data.uid || ''),
     displayName: String(data.displayName || 'عضو ساجب'),
     title: String(data.title || 'عضو الفريق'),
-    photoURL: typeof data.photoURL === 'string' && data.photoURL ? data.photoURL : undefined,
+    photoURL: typeof data.photoURL === 'string' && data.photoURL.trim() ? data.photoURL.trim() : undefined,
+    ...(data.photoUpdatedAt ? { photoUpdatedAt: normalizeTimestamp(data.photoUpdatedAt) } : {}),
     role,
     approvalStatus,
     onboardingCompleted,
@@ -410,6 +453,14 @@ function mapMemberDoc(data: Record<string, unknown>): MemberProfile {
         : approvalStatus === 'approved'
         ? ['عضو معتمد']
         : [],
+    ...(Array.isArray(data.badgeIds)
+      ? { badgeIds: data.badgeIds.filter((id): id is string => typeof id === 'string').slice(0, 20) }
+      : {}),
+    stats: normalizeMemberStats(data.stats),
+    ...(typeof data.lastActiveDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.lastActiveDay)
+      ? { lastActiveDay: data.lastActiveDay }
+      : {}),
+    ...(data.lastActiveAt ? { lastActiveAt: normalizeTimestamp(data.lastActiveAt) } : {}),
     createdAt: normalizeTimestamp(data.createdAt),
     updatedAt: normalizeTimestamp(data.updatedAt),
   };
@@ -472,6 +523,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [pointsLedger, setPointsLedger] = useState<PointsLedgerEntry[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [engagementConfig, setEngagementConfig] = useState<EngagementConfig>(() =>
+    loadCachedEngagementConfig()
+  );
+  const dailyVisitAttemptedUidRef = useRef<string>('');
 
   const pageVisible = usePageVisible();
   const pendingDisplayNameRef = useRef<string | null>(null);
@@ -933,6 +988,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         );
 
+        // Single cached read for global gamification config (portal_config/engagement)
+        try {
+          const engSnap = await getDoc(doc(db, 'portal_config', 'engagement'));
+          trackRead(1, 'portal_config/engagement');
+          if (engSnap.exists()) {
+            const normalizedEng = normalizeEngagementConfig(engSnap.data());
+            setEngagementConfig(normalizedEng);
+            saveCachedEngagementConfig(normalizedEng);
+          }
+        } catch {
+          // Keep cached/default engagement config silently if not yet initialized
+        }
+
         // Reset lazy section TTLs on explicit workspace bootstrap
         sectionFetchedAtRef.current = {};
       } catch (err) {
@@ -1075,6 +1143,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           };
         } else {
           profile = mapMemberDoc(profileSnap.data() as Record<string, unknown>);
+          // Critical Sync Guard: never overwrite a non-empty persisted photoURL with null/empty/placeholder.
+          // Only fall back to Auth photoURL if Firestore has no photoURL yet, and clear stale local cache.
+          if (profile.photoURL) {
+            clearLocalAvatar(user.uid);
+          } else if (user.photoURL && user.photoURL.trim()) {
+            profile = { ...profile, photoURL: user.photoURL.trim().slice(0, MAX_PHOTO_URL_LENGTH) };
+          }
 
           // Ensure bootstrap admin always has approved admin privileges across all departments
           const allAdminDepts: DepartmentSlug[] = ['management', 'planning', 'ideas'];
@@ -1220,6 +1295,181 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
     return unsubscribe;
   }, [bootstrapSignedInUser, clearWorkspaceState, showToast]);
+
+  // Helper: non-blocking atomic increment on analytics_rollups/{YYYY-MM}
+  const incrementMonthlyRollup = useCallback(async (patch: Record<string, unknown>) => {
+    try {
+      const monthKey = getMuscatMonthKey();
+      await setDoc(
+        doc(db, 'analytics_rollups', monthKey),
+        {
+          month: monthKey,
+          ...patch,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      trackWrite(1);
+    } catch (err) {
+      if (import.meta.env.DEV) {
+        console.warn('[SAGB Analytics] Skipped rollup increment:', err);
+      }
+    }
+  }, []);
+
+  const trackIdeaHandoffRollup = useCallback(async () => {
+    if (sessionMode !== 'firebase' || !currentUser) return;
+    await incrementMonthlyRollup({ handoffsTotal: increment(1) });
+  }, [currentUser, incrementMonthlyRollup, sessionMode]);
+
+  // Daily Visit Tracking Guard (strict max 1 write per user per Muscat day, multi-tab safe)
+  useEffect(() => {
+    if (sessionMode !== 'firebase' || !currentUser || !fbUser) return;
+    const isApprovedEntry =
+      currentUser.role === 'admin' ||
+      (currentUser.onboardingCompleted && currentUser.approvalStatus === 'approved');
+    if (!isApprovedEntry) return;
+
+    const todayKey = getMuscatDateKey();
+    const guardKey = `${currentUser.uid}:${todayKey}`;
+    if (dailyVisitAttemptedUidRef.current === guardKey) return;
+
+    const storage = typeof window !== 'undefined' ? window.localStorage : null;
+    if (
+      !shouldRecordDailyVisit({
+        uid: currentUser.uid,
+        lastActiveDay: currentUser.lastActiveDay,
+        todayKey,
+        storage,
+      })
+    ) {
+      dailyVisitAttemptedUidRef.current = guardKey;
+      return;
+    }
+
+    dailyVisitAttemptedUidRef.current = guardKey;
+    markDailyVisitRecorded(currentUser.uid, todayKey, storage);
+
+    const prevStats = normalizeMemberStats(currentUser.stats);
+    const nextStreak = computeNextStreak(currentUser.lastActiveDay, todayKey, prevStats.streakDays);
+    const nextVisits = prevStats.visitDaysCount + 1;
+    const nowIso = new Date().toISOString();
+
+    const recordVisit = async () => {
+      try {
+        await updateDoc(doc(db, 'members', currentUser.uid), {
+          lastActiveDay: todayKey,
+          lastActiveAt: serverTimestamp(),
+          stats: {
+            ...prevStats,
+            visitDaysCount: nextVisits,
+            streakDays: nextStreak,
+          },
+          updatedAt: serverTimestamp(),
+        });
+        trackWrite(1);
+        setCurrentUser((prev) =>
+          prev && prev.uid === currentUser.uid
+            ? {
+                ...prev,
+                lastActiveDay: todayKey,
+                lastActiveAt: nowIso,
+                stats: { ...prevStats, visitDaysCount: nextVisits, streakDays: nextStreak },
+              }
+            : prev
+        );
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.uid === currentUser.uid
+              ? {
+                  ...m,
+                  lastActiveDay: todayKey,
+                  lastActiveAt: nowIso,
+                  stats: { ...prevStats, visitDaysCount: nextVisits, streakDays: nextStreak },
+                }
+              : m
+          )
+        );
+        void incrementMonthlyRollup({ activeVisitsTotal: increment(1) });
+      } catch (err) {
+        if (import.meta.env.DEV) {
+          console.warn('[SAGB Analytics] Daily visit touch skipped:', err);
+        }
+      }
+    };
+    void recordVisit();
+  }, [currentUser, fbUser, incrementMonthlyRollup, sessionMode]);
+
+  const saveEngagementConfig = useCallback(
+    async (
+      next: Omit<EngagementConfig, 'updatedAt' | 'updatedBy'>
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser || !isAdminPermission(currentUser)) {
+        return { ok: false, error: 'هذه الإعدادات مخصصة للإدارة العليا فقط.' };
+      }
+      const parsed = engagementConfigSchema.safeParse(next);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: parsed.error.issues[0]?.message || 'يرجى التحقق من صحة قيم التحفيز والتحدي.',
+        };
+      }
+      const clean: EngagementConfig = {
+        ...parsed.data,
+        updatedAt: new Date().toISOString(),
+        updatedBy: currentUser.uid,
+      };
+      try {
+        await setDoc(doc(db, 'portal_config', 'engagement'), {
+          challenge: parsed.data.challenge,
+          hallOfFame: parsed.data.hallOfFame,
+          badges: parsed.data.badges,
+          seasonRewardLabel: parsed.data.seasonRewardLabel,
+          updatedBy: currentUser.uid,
+          updatedAt: serverTimestamp(),
+        });
+        trackWrite(1);
+        setEngagementConfig(clean);
+        saveCachedEngagementConfig(clean);
+        return { ok: true };
+      } catch (err) {
+        if (import.meta.env.DEV) {
+          console.error('[saveEngagementConfig] failed:', err);
+        }
+        return {
+          ok: false,
+          error: 'تعذّر حفظ إعدادات التحفيز في قاعدة البيانات.',
+        };
+      }
+    },
+    [currentUser]
+  );
+
+  const assignMemberBadges = useCallback(
+    async (targetUid: string, badgeIds: string[]): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser || !isAdminPermission(currentUser)) {
+        return { ok: false, error: 'إسناد الأوسمة مخصص للأدمن فقط.' };
+      }
+      const cleanIds = Array.from(new Set(badgeIds.filter((b) => typeof b === 'string' && b.trim()))).slice(0, 20);
+      try {
+        await updateDoc(doc(db, 'members', targetUid), {
+          badgeIds: cleanIds,
+          updatedAt: serverTimestamp(),
+        });
+        trackWrite(1);
+        setMembers((prev) =>
+          prev.map((m) => (m.uid === targetUid ? { ...m, badgeIds: cleanIds } : m))
+        );
+        if (currentUser.uid === targetUid) {
+          setCurrentUser((prev) => (prev ? { ...prev, badgeIds: cleanIds } : prev));
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'تعذّر تحديث أوسمة العضو.' };
+      }
+    },
+    [currentUser]
+  );
 
   // Live listener on current user's member document (so Pending -> Approved unlocks instantly!)
   const uid = fbUser?.uid || '';
@@ -1791,7 +2041,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         isAdmin && parsed.data.title
           ? sanitizePlainText(parsed.data.title).slice(0, 80)
           : currentUser.title;
-      const cleanPhoto = (parsed.data.photoURL ?? currentUser.photoURL ?? '').trim().slice(0, 500);
+      const cleanPhoto = resolveSafePreservedPhotoUrl(
+        parsed.data.photoURL,
+        currentUser.photoURL,
+        parsed.data.photoURL === ''
+      ).slice(0, MAX_PHOTO_URL_LENGTH);
       const fullPhone = formatFullPhone(parsed.data.phoneCountryCode, parsed.data.phoneLocal).slice(
         0,
         24
@@ -1850,6 +2104,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         if (photoChanged) {
           memberPatch.photoURL = cleanPhoto;
+          memberPatch.photoUpdatedAt = serverTimestamp();
         }
         batch.update(doc(db, 'members', fbUser.uid), memberPatch);
 
@@ -1888,7 +2143,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 ...prev,
                 displayName: cleanFullName,
                 title: isAdmin ? cleanTitle : prev.title,
-                photoURL: photoChanged ? cleanPhoto : prev.photoURL,
+                photoURL: photoChanged ? cleanPhoto || undefined : prev.photoURL,
+                ...(photoChanged ? { photoUpdatedAt: nowIso } : {}),
                 phone: fullPhone,
                 phoneCountryCode: parsed.data.phoneCountryCode,
                 emergencyPhone: emergencyChanged ? fullEmergency : prev.emergencyPhone,
@@ -1906,7 +2162,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   ...m,
                   displayName: cleanFullName,
                   title: isAdmin ? cleanTitle : m.title,
-                  photoURL: photoChanged ? cleanPhoto : m.photoURL,
+                  photoURL: photoChanged ? cleanPhoto || undefined : m.photoURL,
+                  ...(photoChanged ? { photoUpdatedAt: nowIso } : {}),
                   updatedAt: nowIso,
                 }
               : m
@@ -1952,11 +2209,41 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const uploadMyAvatar = useCallback(
     async (
-      dataBase64: string
-    ): Promise<{ ok: boolean; url?: string; localFallback?: boolean; error?: string }> => {
+      input: string | PreparedAvatarUpload
+    ): Promise<{
+      ok: boolean;
+      url?: string;
+      storageProvider?: 'firebase' | 'server';
+      localFallback?: boolean;
+      error?: string;
+    }> => {
       if (!fbUser) {
         return { ok: false, error: 'يجب تسجيل الدخول أولاً لرفع الصورة الشخصية.' };
       }
+
+      const dataBase64 = typeof input === 'string' ? input : input.dataUrl;
+      const preparedBlob = typeof input === 'string' ? null : input.blob;
+      const preparedExt = typeof input === 'string' ? 'jpg' : input.extension;
+      const preparedContentType = typeof input === 'string' ? 'image/jpeg' : input.contentType;
+
+      // 1) Primary persistent cloud upload: Firebase Storage (owner-scoped versioned path)
+      if (preparedBlob) {
+        try {
+          const objectPath = buildAvatarStoragePath(fbUser.uid, preparedExt, Date.now());
+          const fileRef = storageRef(storage, objectPath);
+          await uploadBytes(fileRef, preparedBlob, {
+            contentType: preparedContentType,
+            cacheControl: 'public,max-age=31536000,immutable',
+          });
+          const downloadUrl = await getDownloadURL(fileRef);
+          clearLocalAvatar(fbUser.uid);
+          return { ok: true, url: downloadUrl, storageProvider: 'firebase' };
+        } catch (storageErr) {
+          console.warn('[SAGB Storage] Avatar upload fell back from Firebase Storage:', storageErr);
+        }
+      }
+
+      // 2) Secondary backup: authenticated Express upload endpoint (if available)
       try {
         const token = await fbUser.getIdToken();
         const res = await fetch('/api/avatars/upload', {
@@ -1975,56 +2262,98 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (res.ok && payload.url) {
           clearLocalAvatar(fbUser.uid);
-          return { ok: true, url: payload.url };
-        }
-
-        // Static deployments (e.g., Vercel SPA without Express server.ts) return 404/405/HTML.
-        // Fall back seamlessly to local device storage instead of failing the user's save.
-        const serverUnavailable =
-          !isJson || res.status === 404 || res.status === 405 || res.status === 501 || res.status === 502 || res.status === 503;
-        if (serverUnavailable) {
-          return { ok: true, localFallback: true };
+          return { ok: true, url: payload.url, storageProvider: 'server' };
         }
 
         return {
           ok: false,
-          error: payload.error || 'تعذّر رفع الصورة الشخصية على الخادم.',
+          error:
+            payload.error ||
+            'تعذّر رفع الصورة الشخصية إلى التخزين السحابي حالياً. تأكد من تفعيل Firebase Storage وصلاحيات الحفظ.',
         };
       } catch {
-        return { ok: true, localFallback: true };
+        return {
+          ok: false,
+          error:
+            'تعذّر الاتصال بخدمة تخزين الصور السحابية. تحقّق من الاتصال بالإنترنت أو تفعيل Firebase Storage.',
+        };
       }
     },
     [fbUser]
   );
 
   const updateMyAvatarUrl = useCallback(
-    async (photoURL: string): Promise<{ ok: boolean; error?: string }> => {
+    async (
+      photoURL: string,
+      options?: { explicitRemove?: boolean }
+    ): Promise<{ ok: boolean; error?: string }> => {
       if (!fbUser || !currentUser) {
         return { ok: false, error: 'يجب تسجيل الدخول أولاً.' };
       }
-      const cleanPhoto = photoURL.trim().slice(0, 500);
-      if (cleanPhoto === (currentUser.photoURL || '')) {
+      const previousPhoto = (currentUser.photoURL || '').trim();
+      const rawCandidate = photoURL.trim().slice(0, MAX_PHOTO_URL_LENGTH);
+      const nextPhoto = resolveSafePreservedPhotoUrl(
+        rawCandidate,
+        previousPhoto,
+        Boolean(options?.explicitRemove)
+      );
+      if (nextPhoto === previousPhoto && !options?.explicitRemove) {
         return { ok: true };
       }
-      if (cleanPhoto && !/^(\/api\/avatars\/file\/[a-f0-9\-]{8,64}\.(png|webp|jpg|jpeg|gif)|\/[a-zA-Z0-9_\-./]+|https?:\/\/.+)$/.test(cleanPhoto)) {
+      if (
+        nextPhoto &&
+        !/^(\/api\/avatars\/file\/[a-f0-9\-]{8,64}\.(png|webp|jpg|jpeg|gif)|\/assets\/[a-zA-Z0-9_\-./]+|https?:\/\/.+)$/.test(
+          nextPhoto
+        )
+      ) {
         return { ok: false, error: 'رابط الصورة غير صالح. ارفع صورة أو أدخل رابط https:// صحيح.' };
       }
 
       try {
         await updateDoc(doc(db, 'members', fbUser.uid), {
-          photoURL: cleanPhoto,
+          photoURL: nextPhoto,
+          photoUpdatedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
         trackWrite(1);
+
+        // Sync Firebase Auth profile so subsequent logins/sessions share the same single source of truth
+        try {
+          await updateProfile(fbUser, { photoURL: nextPhoto || null });
+        } catch (authSyncErr) {
+          console.warn('[SAGB Auth] Non-blocking Auth photoURL sync skipped:', authSyncErr);
+        }
+
+        // Best-effort cleanup of replaced Firebase Storage avatar owned by this exact user
+        const oldStoragePath = extractOwnStorageAvatarPath(previousPhoto, fbUser.uid);
+        const newStoragePath = extractOwnStorageAvatarPath(nextPhoto, fbUser.uid);
+        if (oldStoragePath && oldStoragePath !== newStoragePath) {
+          void deleteObject(storageRef(storage, oldStoragePath)).catch(() => {
+            // Non-blocking cleanup
+          });
+        }
+
         clearLocalAvatar(fbUser.uid);
         const nowIso = new Date().toISOString();
         setCurrentUser((prev) =>
-          prev ? { ...prev, photoURL: cleanPhoto || undefined, updatedAt: nowIso } : prev
+          prev
+            ? {
+                ...prev,
+                photoURL: nextPhoto || undefined,
+                photoUpdatedAt: nowIso,
+                updatedAt: nowIso,
+              }
+            : prev
         );
         setMembers((prev) =>
           prev.map((m) =>
             m.uid === fbUser.uid
-              ? { ...m, photoURL: cleanPhoto || undefined, updatedAt: nowIso }
+              ? {
+                  ...m,
+                  photoURL: nextPhoto || undefined,
+                  photoUpdatedAt: nowIso,
+                  updatedAt: nowIso,
+                }
               : m
           )
         );
@@ -2094,7 +2423,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const cleanName = sanitizePlainText(data.displayName).slice(0, 80);
       const cleanTitle = sanitizePlainText(data.title).slice(0, 80);
       const cleanEmail = data.email.trim().slice(0, 160);
-      const cleanPhoto = (data.photoURL || '').trim().slice(0, 500);
+      const cleanPhoto =
+        data.photoURL === undefined
+          ? (target.photoURL || '')
+          : resolveSafePreservedPhotoUrl(data.photoURL, target.photoURL, false).slice(
+              0,
+              MAX_PHOTO_URL_LENGTH
+            );
       const hasPhone = Boolean((data.phoneLocal || '').trim() && data.phoneCountryCode);
       const fullPhone = hasPhone
         ? formatFullPhone(data.phoneCountryCode || '', data.phoneLocal || '').slice(0, 24)
@@ -2173,7 +2508,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           };
           if (nameChanged) memberUpdate.displayName = cleanName;
           if (titleChanged) memberUpdate.title = cleanTitle;
-          if (photoChanged) memberUpdate.photoURL = cleanPhoto;
+          if (photoChanged) {
+            memberUpdate.photoURL = cleanPhoto;
+            memberUpdate.photoUpdatedAt = serverTimestamp();
+          }
           if (roleChanged) memberUpdate.role = data.role;
           if (statusChanged) {
             memberUpdate.approvalStatus = data.approvalStatus;
@@ -2343,7 +2681,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   ...m,
                   displayName: cleanName,
                   title: cleanTitle,
-                  photoURL: photoChanged ? cleanPhoto : m.photoURL,
+                  photoURL: photoChanged ? cleanPhoto || undefined : m.photoURL,
+                  ...(photoChanged ? { photoUpdatedAt: nowIso } : {}),
                   role: data.role,
                   approvalStatus: data.approvalStatus,
                   onboardingStatus:
@@ -2378,7 +2717,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   ...prev,
                   displayName: cleanName,
                   title: cleanTitle,
-                  photoURL: photoChanged ? cleanPhoto : prev.photoURL,
+                  photoURL: photoChanged ? cleanPhoto || undefined : prev.photoURL,
+                  ...(photoChanged ? { photoUpdatedAt: nowIso } : {}),
                   email: emailForPrivate || prev.email,
                   phone: !piiWarning ? fullPhone || undefined : prev.phone,
                   phoneCountryCode: !piiWarning ? phoneCode || undefined : prev.phoneCountryCode,
@@ -3679,6 +4019,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         }
         trackWrite(1);
+        // Atomic zero-waste analytics rollup increment
+        const catKey = parsed.data.category;
+        void incrementMonthlyRollup({
+          ideasTotal: increment(1),
+          ideasByCategory: { [catKey]: increment(1) },
+        });
+        if (isAdminPermission(currentUser)) {
+          void updateDoc(doc(db, 'members', activeAuthUser.uid), {
+            'stats.ideasCount': increment(1),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
       } catch (err) {
         const errCode = (err as { code?: string })?.code || 'unknown';
         const errMsg = err instanceof Error ? err.message : String(err);
@@ -3746,7 +4098,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       return true;
     },
-    [currentUser, showToast]
+    [currentUser, incrementMonthlyRollup, showToast]
   );
 
   const rateIdea = useCallback(
@@ -3823,6 +4175,16 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return true;
         }
         trackWrite(2);
+        void incrementMonthlyRollup({
+          ratingsTotal: increment(1),
+          ratingsSum: increment(parsed.data.score),
+        });
+        if (isAdminPermission(currentUser)) {
+          void updateDoc(doc(db, 'members', currentUser.uid), {
+            'stats.ratingsCount': increment(1),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
 
         const nowIso = new Date().toISOString();
         const applyRating = (item: IdeaSubmission): IdeaSubmission =>
@@ -3853,7 +4215,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
     },
-    [currentUser, showToast]
+    [currentUser, incrementMonthlyRollup, showToast]
   );
 
   const toggleFeatureIdea = useCallback(
@@ -3909,6 +4271,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt: serverTimestamp(),
         });
         trackWrite(1);
+        if (nextFeatured) {
+          void incrementMonthlyRollup({ featuredTotal: increment(1) });
+        }
         if (nextFeatured && target.authorId && target.authorId !== currentUser.uid) {
           await pushNotificationEvent(
             'ON_IDEA_STATUS_UPDATED',
@@ -3944,7 +4309,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
     },
-    [currentUser, featuredIdeas, ideas, pushNotificationEvent, showToast]
+    [currentUser, featuredIdeas, ideas, incrementMonthlyRollup, pushNotificationEvent, showToast]
   );
 
   const reviewIdea = useCallback(
@@ -4071,6 +4436,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt: serverTimestamp(),
         });
         trackWrite(1);
+        void incrementMonthlyRollup({ tasksByStatus: { todo: increment(1) } });
       } catch {
         setTasks((prev) => prev.filter((t) => t.id !== newTask.id));
         showToast('تعذّر إنشاء المهمة. تأكد من امتلاك صلاحية إدارة التخطيط.', 'error');
@@ -4089,7 +4455,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       return true;
     },
-    [currentUser, members, showToast]
+    [currentUser, incrementMonthlyRollup, members, showToast]
   );
 
   const updateTaskStatus = useCallback(
@@ -4110,6 +4476,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt: serverTimestamp(),
         });
         trackWrite(1);
+        if (status === 'done' || status === 'in_progress') {
+          void incrementMonthlyRollup({ tasksByStatus: { [status]: increment(1) } });
+        }
+        if (status === 'done' && previous && isAdminPermission(currentUser)) {
+          void updateDoc(doc(db, 'members', previous.assigneeId), {
+            'stats.tasksCompleted': increment(1),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
         if (status === 'done' && previous) {
           triggerCelebration({
             kind: 'task-completed',
@@ -4127,7 +4502,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('تعذّر تحديث حالة المهمة حسب صلاحياتك الحالية.', 'error');
       }
     },
-    [showToast, tasks]
+    [currentUser, incrementMonthlyRollup, showToast, tasks]
   );
 
   const createAnnouncement = useCallback(
@@ -4289,6 +4664,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     markNotificationRead,
     markAllNotificationsRead,
     refreshWorkspace,
+    engagementConfig,
+    saveEngagementConfig,
+    assignMemberBadges,
+    trackIdeaHandoffRollup,
   };
 
   return <PortalContext.Provider value={value}>{children}</PortalContext.Provider>;

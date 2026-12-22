@@ -23,12 +23,17 @@ import { AnimeBackdrop } from './components/AnimeBackdrop';
 import { BrandLogo } from './components/BrandLogo';
 import { CelebrationBurst } from './components/CelebrationBurst';
 import { PortalProvider, usePortal } from './context/PortalContext';
-import { useLang } from './lib/i18n';
+import { OFFICIAL_SAGB_SITE_NAME } from './lib/branding';
+import { pickText, useLang } from './lib/i18n';
 import { isAdmin } from './lib/permissions';
 
 const PortalRouter: React.FC = () => {
   const { branding, resolvedLogoUrl, authReady, workspaceLoading, sessionMode, currentUser, activeRoute } = usePortal();
   const lang = useLang();
+  const displaySiteName =
+    branding.siteName === OFFICIAL_SAGB_SITE_NAME
+      ? pickText(lang, 'ساجب', 'SAGB')
+      : branding.siteName;
 
   if (!authReady || (sessionMode === 'firebase' && workspaceLoading && !currentUser)) {
     return (
@@ -45,7 +50,17 @@ const PortalRouter: React.FC = () => {
               size="lg"
             />
           </div>
-          <p className="text-sm text-[#A1A1AA]">جارٍ تجهيز بوابة {branding.siteName}...</p>
+          <p className="text-sm text-[#A1A1AA]">
+            {lang === 'en' ? (
+              <>
+                Preparing <bdi dir="auto">{displaySiteName}</bdi> Portal...
+              </>
+            ) : (
+              <>
+                جارٍ تجهيز بوابة <bdi dir="auto">{displaySiteName}</bdi>...
+              </>
+            )}
+          </p>
         </div>
       </div>
     );

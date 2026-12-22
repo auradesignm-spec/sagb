@@ -14,6 +14,7 @@ import {
   Send,
   ShieldCheck,
   Star,
+  Trophy,
   Users,
 } from 'lucide-react';
 import {
@@ -39,13 +40,17 @@ import {
   isDepartmentHead,
 } from '../lib/rbac';
 import type { IdeaCategoryId, IdeaStatus, IdeaSubmission } from '../types/sagb';
+import { isIdeaHallOfFame } from '../lib/gamification';
 import {
   createIdeaHandoffSnapshot,
   MAX_HANDOFF_IDEAS,
   saveIdeaHandoffSnapshot,
 } from '../lib/ideaHandoffs';
+import { buildMemberByUidMap } from '../lib/memberIdentity';
+import { ActiveChallengeBanner } from './ActiveChallengeBanner';
 import { AccessLockedView } from './AccessLockedView';
-import { Avatar } from './Avatar';
+import { AvatarWithFlame } from './AvatarWithFlame';
+import { MaroonBadgeStrip } from './MemberIdentityRow';
 import { IdeasPdfModal, MAX_PDF_EXPORT_ITEMS } from './IdeasPdfModal';
 import { SuggestIdeaModal } from './SuggestIdeaModal';
 
@@ -215,6 +220,7 @@ const IdeaRatingBar: React.FC<{
 export const IdeasDeptView: React.FC = () => {
   const {
     currentUser,
+    members,
     ideas,
     ideasHasMore,
     ideasLoadingMore,
@@ -229,7 +235,11 @@ export const IdeasDeptView: React.FC = () => {
     toggleFeatureIdea,
     reviewIdea,
     showToast,
+    engagementConfig,
+    trackIdeaHandoffRollup,
   } = usePortal();
+
+  const memberByUid = useMemo(() => buildMemberByUidMap(members), [members]);
 
   const [activeTab, setActiveTab] = useState<ViewTab>('feed');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
@@ -411,6 +421,7 @@ export const IdeasDeptView: React.FC = () => {
                     createdByName: currentUser?.displayName || 'قسم الأفكار',
                   });
                   saveIdeaHandoffSnapshot(snapshot);
+                  void trackIdeaHandoffRollup();
                   showToast(
                     pickText(
                       lang,
@@ -437,6 +448,9 @@ export const IdeasDeptView: React.FC = () => {
             )}
           </div>
         </div>
+
+        {/* Active Weekly Challenge Banner */}
+        <ActiveChallengeBanner context="ideas" />
 
         {/* Main Section Tabs */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
@@ -655,18 +669,23 @@ export const IdeasDeptView: React.FC = () => {
                 >
                   {/* Card Header: Author, Category Badge, Publish Date */}
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4 pb-3 border-b border-white/[0.06]">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Avatar
-                        name={idea.authorName}
-                        src={idea.authorPhotoURL}
-                        uid={idea.authorId}
-                        size="sm"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-extrabold text-white truncate">
-                            {idea.authorName}
-                          </span>
+                    <div className="flex items-start gap-3 min-w-0">
+                      {(() => {
+                        const authorMember = memberByUid.get(idea.authorId) || null;
+                        return (
+                          <>
+                            <AvatarWithFlame
+                              member={authorMember}
+                              name={idea.authorName}
+                              src={idea.authorPhotoURL}
+                              uid={idea.authorId}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-extrabold text-white truncate">
+                                  {idea.authorName}
+                                </span>
                           <span
                             className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${catMeta.bgClass} ${catMeta.borderClass} ${catMeta.textClass}`}
                           >
@@ -678,20 +697,30 @@ export const IdeasDeptView: React.FC = () => {
                               <span>{pickText(lang, 'فكرة بارزة', 'Featured')}</span>
                             </span>
                           )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#A1A1AA] mt-0.5 tabular-nums">
-                          <span>{formatPortalDateTime(idea.createdAt, lang)}</span>
-                          {isFeatured && idea.featuredAt && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-amber-300/90">
-                                {pickText(lang, 'حُفظت في:', 'Saved on:')}{' '}
-                                {formatPortalDate(idea.featuredAt, lang)}
-                              </span>
-                            </>
+                          {isIdeaHallOfFame(idea, engagementConfig.hallOfFame) && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#5A0A0E] border border-[#6E0C12] text-white text-[11px] font-extrabold whitespace-nowrap">
+                              <Trophy className="w-3 h-3 text-amber-300" />
+                              <span>{pickText(lang, 'صالة الشرف', 'Hall of Fame')}</span>
+                            </span>
                           )}
-                        </div>
-                      </div>
+                              </div>
+                              <MaroonBadgeStrip member={authorMember} maxBadges={2} compact className="mt-1" />
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#A1A1AA] mt-0.5 tabular-nums">
+                                <span>{formatPortalDateTime(idea.createdAt, lang)}</span>
+                                {isFeatured && idea.featuredAt && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="text-amber-300/90">
+                                      {pickText(lang, 'حُفظت في:', 'Saved on:')}{' '}
+                                      {formatPortalDate(idea.featuredAt, lang)}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          </>
+                        );
+                      })()}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">

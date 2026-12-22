@@ -31,7 +31,8 @@ import {
 import { MEMBER_PREVIEW_EVENT, type MemberPreviewTarget } from '../lib/memberPreview';
 import { calculateTier, isAdminUser } from '../lib/rbac';
 import type { AppRoute, UserRole } from '../types/sagb';
-import { Avatar } from './Avatar';
+import { AvatarWithFlame } from './AvatarWithFlame';
+import { MaroonBadgeStrip } from './MemberIdentityRow';
 
 interface MemberProfilePreviewModalProps {
   onNavigate?: (route: AppRoute) => void;
@@ -231,12 +232,13 @@ export const MemberProfilePreviewModal: React.FC<MemberProfilePreviewModalProps>
             <div className="p-5 space-y-5 overflow-y-auto">
               {/* Identity Hero */}
               <div className="flex items-start gap-4">
-                <Avatar
+                <AvatarWithFlame
+                  member={member}
                   name={displayName}
                   src={displayPhoto}
                   uid={target.uid}
                   disablePreview
-                  size="xl"
+                  size="lg"
                   className="border-[#630404]/40 shrink-0"
                 />
                 <div className="min-w-0 flex-1 pt-0.5">
@@ -250,6 +252,7 @@ export const MemberProfilePreviewModal: React.FC<MemberProfilePreviewModalProps>
                   >
                     {displayName}
                   </h2>
+                  <MaroonBadgeStrip member={member || { uid: target.uid, displayName, role: displayRole, points }} className="mb-1.5" />
                   <p className="text-xs text-[var(--text)] opacity-70 break-words">
                     {displayTitle}
                   </p>

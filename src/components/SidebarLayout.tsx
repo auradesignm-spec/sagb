@@ -50,7 +50,8 @@ import {
   type LangMode,
 } from '../lib/i18n';
 import type { AppRoute, DepartmentSlug } from '../types/sagb';
-import { Avatar } from './Avatar';
+import { AvatarWithFlame } from './AvatarWithFlame';
+import { MaroonBadgeStrip } from './MemberIdentityRow';
 import { BrandEditModal } from './BrandEditModal';
 import { BrandLogo } from './BrandLogo';
 import { GuidedTourOverlay } from './GuidedTourOverlay';
@@ -509,20 +510,24 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                 isEn ? 'text-left' : 'text-right'
               } cursor-pointer`}
             >
-              <Avatar
+              <AvatarWithFlame
+                member={currentUser}
                 name={currentUser.displayName}
                 src={currentUser.photoURL}
                 uid={currentUser.uid}
                 disablePreview
+                showFlameChip={false}
                 size="sm"
               />
               <div className="min-w-0">
                 <div className="text-sm font-bold text-white leading-relaxed py-0.5 truncate">
                   {currentUser.displayName}
                 </div>
-                <div className="text-xs text-[#A1A1AA] truncate">
-                  {roleLabel(currentUser.role, lang)} ·{' '}
-                  <span className="font-mono tabular-nums text-zinc-300">{currentUser.points}</span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <MaroonBadgeStrip member={currentUser} maxBadges={1} compact />
+                  <span className="text-xs font-mono tabular-nums text-zinc-300 shrink-0">
+                    {currentUser.points}
+                  </span>
                 </div>
               </div>
             </button>

@@ -14,7 +14,8 @@ import {
 } from '../lib/rbac';
 import { createAnnouncementSchema } from '../lib/validation';
 import { AccessLockedView } from './AccessLockedView';
-import { Avatar } from './Avatar';
+import { AvatarWithFlame } from './AvatarWithFlame';
+import { MaroonBadgeStrip } from './MemberIdentityRow';
 import { DiscordMeetingCard } from './DiscordMeetingCard';
 
 export const ManagementDeptView: React.FC = () => {
@@ -149,7 +150,8 @@ export const ManagementDeptView: React.FC = () => {
             {members.map((m) => (
               <div key={m.uid} className="py-3 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  <Avatar
+                  <AvatarWithFlame
+                    member={m}
                     name={m.displayName}
                     src={m.photoURL}
                     uid={m.uid}
@@ -159,11 +161,9 @@ export const ManagementDeptView: React.FC = () => {
                   <div className="min-w-0">
                     <div className="text-sm font-bold text-white truncate">{m.displayName}</div>
                     <div className="text-xs text-[#A1A1AA] truncate">{m.title}</div>
+                    <MaroonBadgeStrip member={m} maxBadges={2} compact className="mt-1" />
                   </div>
                 </div>
-                <span className="text-xs font-semibold text-zinc-300 shrink-0">
-                  {roleLabel(m.role, lang)}
-                </span>
               </div>
             ))}
           </div>

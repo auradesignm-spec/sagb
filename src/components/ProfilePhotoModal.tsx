@@ -5,17 +5,18 @@ import { usePortal } from '../context/PortalContext';
 import {
   AVATAR_ACCESSORIES,
   clearLocalAvatar,
-  compactAvatarDataUrlForLocal,
   loadAvatarAccessory,
   loadLocalAvatar,
-  prepareAvatarUploadDataUrl,
+  prepareAvatarUpload,
   saveAvatarAccessory,
-  saveLocalAvatar,
+  withAvatarVersion,
   type AvatarAccessoryId,
+  type PreparedAvatarUpload,
 } from '../lib/avatarAccessories';
 import { pickText, useLang } from '../lib/i18n';
 import { isSafePhotoUrl } from '../lib/onboarding';
 import { Avatar } from './Avatar';
+import { AvatarWithFlame } from './AvatarWithFlame';
 
 interface ProfilePhotoModalProps {
   open: boolean;
@@ -31,7 +32,8 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
   const [photoDraft, setPhotoDraft] = useState('');
   const [urlInput, setUrlInput] = useState('');
   const [showUrlField, setShowUrlField] = useState(false);
-  const [pendingDataUrl, setPendingDataUrl] = useState<string | null>(null);
+  const [pendingUpload, setPendingUpload] = useState<PreparedAvatarUpload | null>(null);
+  const [removedExplicitly, setRemovedExplicitly] = useState(false);
   const [accessory, setAccessory] = useState<AvatarAccessoryId>('none');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -39,11 +41,13 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
   useEffect(() => {
     if (!open || !currentUser) return;
     const savedLocal = loadLocalAvatar(currentUser.uid);
-    const initialPhoto = savedLocal || currentUser.photoURL || '';
+    // Cloud photoURL always wins over any stale browser local cache
+    const initialPhoto = currentUser.photoURL || savedLocal || '';
     setPhotoDraft(initialPhoto);
     setUrlInput(currentUser.photoURL || '');
     setShowUrlField(false);
-    setPendingDataUrl(null);
+    setPendingUpload(null);
+    setRemovedExplicitly(false);
     setAccessory(loadAvatarAccessory(currentUser.uid));
     setError('');
     setSaving(false);
@@ -60,7 +64,10 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
 
   if (!currentUser) return null;
 
-  const previewSrc = pendingDataUrl || photoDraft || undefined;
+  const previewSrc =
+    pendingUpload?.dataUrl ||
+    withAvatarVersion(photoDraft, photoDraft === currentUser.photoURL ? currentUser.photoUpdatedAt : undefined) ||
+    undefined;
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -68,9 +75,10 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
     if (!file) return;
     setError('');
     try {
-      const prepared = await prepareAvatarUploadDataUrl(file);
-      setPendingDataUrl(prepared);
-      setPhotoDraft(prepared);
+      const prepared = await prepareAvatarUpload(file);
+      setPendingUpload(prepared);
+      setPhotoDraft(prepared.dataUrl);
+      setRemovedExplicitly(false);
       setShowUrlField(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذّر تجهيز ملف الصورة.');
@@ -90,15 +98,17 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
       );
       return;
     }
-    setPendingDataUrl(null);
+    setPendingUpload(null);
     setPhotoDraft(trimmed);
+    setRemovedExplicitly(!trimmed);
   };
 
   const handleRemovePhoto = () => {
     setError('');
-    setPendingDataUrl(null);
+    setPendingUpload(null);
     setPhotoDraft('');
     setUrlInput('');
+    setRemovedExplicitly(true);
   };
 
   const handleSave = async () => {
@@ -106,40 +116,42 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
     setSaving(true);
     try {
       let nextUrl = photoDraft.trim();
-      let savedLocally = false;
+      let usedServerFallback = false;
 
-      if (pendingDataUrl) {
-        const uploaded = await uploadMyAvatar(pendingDataUrl);
-        if (uploaded.localFallback) {
-          const compact = await compactAvatarDataUrlForLocal(pendingDataUrl);
-          if (!saveLocalAvatar(currentUser.uid, compact)) {
-            setError(
-              pickText(
-                lang,
-                'مساحة التخزين على الجهاز غير كافية لحفظ الصورة. جرّب صورة أصغر أو رابطاً مباشراً.',
-                'Not enough device storage to save this image. Try a smaller photo or an image URL.'
-              )
-            );
-            setSaving(false);
-            return;
-          }
-          savedLocally = true;
-        } else if (!uploaded.ok || !uploaded.url) {
+      if (pendingUpload) {
+        const uploaded = await uploadMyAvatar(pendingUpload);
+        if (!uploaded.ok || !uploaded.url) {
           setError(
             uploaded.error ||
-              pickText(lang, 'تعذّر رفع الصورة الشخصية حالياً.', 'Failed to upload profile photo.')
+              pickText(
+                lang,
+                'تعذّر رفع الصورة الشخصية إلى التخزين السحابي حالياً.',
+                'Failed to upload profile photo to cloud storage.'
+              )
           );
           setSaving(false);
           return;
+        }
+        nextUrl = uploaded.url;
+        usedServerFallback = uploaded.storageProvider === 'server';
+        clearLocalAvatar(currentUser.uid);
+      } else if (!nextUrl) {
+        if (!removedExplicitly && currentUser.photoURL) {
+          // Guard against accidental blank draft wiping an existing saved avatar
+          nextUrl = currentUser.photoURL;
         } else {
-          nextUrl = uploaded.url;
           clearLocalAvatar(currentUser.uid);
         }
-      } else if (!nextUrl) {
-        clearLocalAvatar(currentUser.uid);
       } else if (nextUrl.startsWith('data:image/')) {
-        // Already saved locally and unchanged
-        savedLocally = true;
+        setError(
+          pickText(
+            lang,
+            'أعد اختيار الصورة لرفعها وحفظها بشكل دائم عبر جميع الأجهزة.',
+            'Re-select the image to upload and sync it permanently across all devices.'
+          )
+        );
+        setSaving(false);
+        return;
       } else if (!isSafePhotoUrl(nextUrl)) {
         setError(
           pickText(
@@ -152,32 +164,36 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
         return;
       }
 
-      if (!savedLocally) {
-        const photoChanged = nextUrl !== (currentUser.photoURL || '');
-        if (photoChanged) {
-          const res = await updateMyAvatarUrl(nextUrl);
-          if (!res.ok) {
-            setError(res.error || pickText(lang, 'تعذّر حفظ الصورة.', 'Failed to save photo.'));
-            setSaving(false);
-            return;
-          }
+      const photoChanged =
+        Boolean(pendingUpload) ||
+        removedExplicitly ||
+        nextUrl !== (currentUser.photoURL || '');
+      if (photoChanged) {
+        const res = await updateMyAvatarUrl(nextUrl, {
+          explicitRemove: removedExplicitly && !nextUrl,
+        });
+        if (!res.ok) {
+          setError(res.error || pickText(lang, 'تعذّر حفظ الصورة.', 'Failed to save photo.'));
+          setSaving(false);
+          return;
         }
-        clearLocalAvatar(currentUser.uid);
       }
+      clearLocalAvatar(currentUser.uid);
 
       saveAvatarAccessory(currentUser.uid, accessory);
       showToast(
-        savedLocally && pendingDataUrl
+        usedServerFallback
           ? pickText(
               lang,
-              'تم حفظ الصورة والإكسسوار الشخصي على هذا الجهاز.',
-              'Profile photo and accessory saved on this device.'
+              'تم حفظ الصورة عبر الخادم الاحتياطي. يُنصح بتفعيل Firebase Storage ونشر قواعد التخزين للمزامنة الدائمة.',
+              'Photo saved via backup server. Enable Firebase Storage and deploy storage.rules for permanent cloud sync.'
             )
           : pickText(
               lang,
-              'تم تحديث الصورة والإكسسوار الشخصي بنجاح.',
-              'Profile photo and accessory updated.'
-            )
+              'تم تحديث الصورة والإكسسوار الشخصي وحفظهما بشكل دائم.',
+              'Profile photo and accessory updated and synced permanently.'
+            ),
+        usedServerFallback ? 'info' : 'success'
       );
       onClose();
     } finally {
@@ -237,11 +253,14 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
               {/* Live Preview + Upload Controls */}
               <div className="flex flex-col sm:flex-row items-center gap-5">
                 <div className="p-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--hover-bg)] shrink-0">
-                  <Avatar
+                  <AvatarWithFlame
+                    member={currentUser}
                     name={currentUser.displayName}
                     src={previewSrc}
                     accessory={accessory}
                     size="2xl"
+                    disablePreview
+                    showFlameChip={false}
                   />
                 </div>
 
@@ -306,7 +325,7 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
                     dir="ltr"
                     value={urlInput}
                     onChange={(e) => setUrlInput(e.target.value)}
-                    maxLength={500}
+                    maxLength={1000}
                     placeholder="https://example.com/avatar.jpg"
                     className={`flex-1 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-transparent text-sm font-mono ${
                       isEn ? 'text-left' : 'text-right'

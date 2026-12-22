@@ -17,7 +17,7 @@ import {
 } from '../lib/onboarding';
 import { usePortal, type AdminUpdateMemberInput } from '../context/PortalContext';
 import type { ApprovalStatus, JoinRequest, MemberProfile, UserRole } from '../types/sagb';
-import { Avatar } from './Avatar';
+import { AvatarWithFlame } from './AvatarWithFlame';
 
 interface AdminEditMemberModalProps {
   member: MemberProfile | null;
@@ -44,6 +44,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
   const [emergencyPhoneCountryCode, setEmergencyPhoneCountryCode] = useState('+966');
   const [emergencyPhoneLocal, setEmergencyPhoneLocal] = useState('');
   const [photoURL, setPhotoURL] = useState('');
+  const [photoDirty, setPhotoDirty] = useState(false);
   const [role, setRole] = useState<UserRole>('member');
   const [approvalStatus, setApprovalStatus] = useState<ApprovalStatus>('approved');
 
@@ -84,6 +85,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
     setEmergencyPhoneCountryCode(baseEmergency.dialCode || '+966');
     setEmergencyPhoneLocal(baseEmergency.localNumber);
     setPhotoURL(member.photoURL || '');
+    setPhotoDirty(false);
     setRole(member.role);
     setApprovalStatus(member.approvalStatus);
     setErrorMsg('');
@@ -149,7 +151,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
       phoneLocal: phoneLocal.trim(),
       emergencyPhoneCountryCode: emergencyPhoneLocal.trim() ? emergencyPhoneCountryCode : '',
       emergencyPhoneLocal: emergencyPhoneLocal.trim(),
-      photoURL: photoURL.trim(),
+      photoURL: photoDirty ? photoURL.trim() : member.photoURL || '',
       role: isSelf ? 'admin' : role,
       approvalStatus: isSelf ? 'approved' : approvalStatus,
     };
@@ -201,7 +203,13 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
         {/* Header */}
         <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <Avatar name={displayName || member.displayName} src={photoURL || member.photoURL} size="md" />
+            <AvatarWithFlame
+              member={member}
+              name={displayName || member.displayName}
+              src={photoURL || member.photoURL}
+              size="md"
+              showFlameChip={false}
+            />
             <div className="min-w-0">
               <h2
                 id="admin-edit-member-title"
@@ -342,8 +350,11 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 type="url"
                 dir="ltr"
                 value={photoURL}
-                onChange={(e) => setPhotoURL(e.target.value)}
-                maxLength={500}
+                onChange={(e) => {
+                  setPhotoURL(e.target.value);
+                  setPhotoDirty(true);
+                }}
+                maxLength={1000}
                 placeholder="https://example.com/avatar.jpg"
                 className={`w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white ${
                   isEn ? 'text-left' : 'text-right'

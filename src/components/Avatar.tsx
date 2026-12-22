@@ -152,7 +152,7 @@ export const Avatar: React.FC<AvatarProps> = ({
   const storedAccessory = useAvatarAccessory(accessory === undefined ? uid : null);
   const localAvatar = useLocalAvatar(uid);
   const resolvedAccessory: AvatarAccessoryId = accessory ?? storedAccessory;
-  const resolvedSrc = localAvatar || src;
+  const resolvedSrc = src || localAvatar;
   const canPreview = Boolean(uid && !disablePreview);
 
   useEffect(() => {

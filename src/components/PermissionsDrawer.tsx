@@ -15,7 +15,8 @@ import type {
   UserPermissions,
   UserRole,
 } from '../types/sagb';
-import { Avatar } from './Avatar';
+import { AvatarWithFlame } from './AvatarWithFlame';
+import { MaroonBadgeStrip } from './MemberIdentityRow';
 
 interface PermissionsDrawerProps {
   member: MemberProfile | null;
@@ -189,10 +190,17 @@ export const PermissionsDrawer: React.FC<PermissionsDrawerProps> = ({
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
               {/* Target Member Summary */}
               <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] flex items-center gap-3">
-                <Avatar name={member.displayName} src={member.photoURL} size="md" />
+                <AvatarWithFlame
+                  member={member}
+                  name={member.displayName}
+                  src={member.photoURL}
+                  size="md"
+                  showFlameChip={false}
+                />
                 <div className="min-w-0 flex-1">
                   <div className="font-bold text-white truncate">{member.displayName}</div>
                   <div className="text-xs text-zinc-400 truncate">{member.title}</div>
+                  <MaroonBadgeStrip member={member} maxBadges={2} compact className="mt-1" />
                 </div>
                 <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-[#5A0A0E]/20 border border-[#6E0C12]/40 text-red-200">
                   {roleLabel(role, lang)}

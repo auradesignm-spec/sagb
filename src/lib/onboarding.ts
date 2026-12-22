@@ -172,7 +172,7 @@ export const onboardingSubmissionSchema = z
 export function isSafePhotoUrl(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed) return true;
-  if (trimmed.length > 500 || hasUnsafeMarkup(trimmed)) return false;
+  if (trimmed.length > 1000 || hasUnsafeMarkup(trimmed)) return false;
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
   try {
     const parsed = new URL(trimmed);
@@ -185,7 +185,7 @@ export function isSafePhotoUrl(url: string): boolean {
 export const optionalPhotoUrlSchema = z
   .string()
   .trim()
-  .max(500, 'رابط الصورة طويل جداً (الحد الأقصى 500 حرف)')
+  .max(1000, 'رابط الصورة طويل جداً (الحد الأقصى 1000 حرف)')
   .refine(isSafePhotoUrl, 'رابط الصورة يجب أن يبدأ بـ https:// أو مسار محلي آمن')
   .optional()
   .default('');

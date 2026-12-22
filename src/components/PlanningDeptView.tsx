@@ -6,6 +6,8 @@ import { usePortal } from '../context/PortalContext';
 import { pickText, priorityLabel, useLang } from '../lib/i18n';
 import { getModuleAccess } from '../lib/permissions';
 import { canAccessDepartment, isAdminUser, isDepartmentHead } from '../lib/rbac';
+import { buildMemberByUidMap } from '../lib/memberIdentity';
+import { MemberIdentityRow } from './MemberIdentityRow';
 import { createTaskSchema } from '../lib/validation';
 import type { TaskPriority, TaskStatus } from '../types/sagb';
 
@@ -37,6 +39,7 @@ export const PlanningDeptView: React.FC = () => {
 
   const lang = useLang();
   const isEn = lang === 'en';
+  const memberByUid = useMemo(() => buildMemberByUidMap(members), [members]);
   if (!canAccessDepartment(currentUser, 'planning')) {
     return <AccessLockedView variant="planning" />;
   }
@@ -256,7 +259,15 @@ export const PlanningDeptView: React.FC = () => {
                           <p className="text-xs text-[#A1A1AA] leading-relaxed">{task.description}</p>
                         )}
                         <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
-                          <span className="text-xs text-zinc-400 truncate">{task.assigneeName}</span>
+                          <MemberIdentityRow
+                            member={memberByUid.get(task.assigneeId) || null}
+                            fallbackName={task.assigneeName}
+                            fallbackUid={task.assigneeId}
+                            avatarSize="sm"
+                            maxBadges={2}
+                            compact
+                            className="flex-1"
+                          />
                           {canEditPlanning && (isPlanningManager || task.assigneeId === currentUser?.uid) && (
                             <div className="flex items-center gap-1.5 shrink-0">
                               {prev && (

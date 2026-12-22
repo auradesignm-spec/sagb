@@ -180,6 +180,91 @@ export interface ChatTypingUser {
   updatedAt: string;
 }
 
+export interface MemberEngagementStats {
+  ideasCount: number;
+  commentsCount: number;
+  ratingsCount: number;
+  tasksCompleted: number;
+  visitDaysCount: number;
+  streakDays: number;
+}
+
+export type BadgeColorToken = 'maroon' | 'amber' | 'emerald' | 'sky' | 'zinc';
+
+export type BadgeIconToken =
+  | 'sparkles'
+  | 'flame'
+  | 'trophy'
+  | 'lightbulb'
+  | 'radar'
+  | 'message'
+  | 'crown'
+  | 'zap';
+
+export type BadgeRuleType =
+  | 'manual'
+  | 'ideas_min'
+  | 'ratings_min'
+  | 'tasks_min'
+  | 'visits_min'
+  | 'points_min';
+
+export interface EngagementChallenge {
+  isActive: boolean;
+  title: string;
+  description: string;
+  targetCategory: IdeaCategoryId | 'all';
+  targetDepartment: DepartmentSlug | 'all';
+  deadline: string; // YYYY-MM-DDTHH:mm or YYYY-MM-DD (Asia/Muscat)
+  bonusPoints: number;
+}
+
+export interface EngagementBadge {
+  id: string;
+  label: string;
+  description: string;
+  icon: BadgeIconToken;
+  color: BadgeColorToken;
+  ruleType: BadgeRuleType;
+  ruleThreshold: number;
+}
+
+export interface EngagementConfig {
+  challenge: EngagementChallenge;
+  hallOfFame: {
+    minRating: number;
+    minVotes: number;
+  };
+  badges: EngagementBadge[];
+  seasonRewardLabel: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface AnalyticsRollup {
+  month: string; // YYYY-MM
+  ideasTotal: number;
+  ideasByCategory: {
+    marketing: number;
+    entertainment: number;
+    advertising: number;
+    educational: number;
+  };
+  featuredTotal: number;
+  handoffsTotal: number;
+  tasksByStatus: {
+    todo: number;
+    reviewing: number;
+    in_progress: number;
+    done: number;
+  };
+  ratingsTotal: number;
+  ratingsSum: number;
+  commentsTotal: number;
+  activeVisitsTotal: number;
+  updatedAt: string;
+}
+
 export interface MemberProfile {
   uid: string;
   displayName: string;
@@ -190,6 +275,7 @@ export interface MemberProfile {
   emergencyPhone?: string;
   emergencyPhoneCountryCode?: string;
   photoURL?: string;
+  photoUpdatedAt?: string;
   role: UserRole;
   approvalStatus: ApprovalStatus;
   onboardingCompleted: boolean;
@@ -203,6 +289,10 @@ export interface MemberProfile {
   writeDepartmentIds: DepartmentSlug[];
   permissions?: UserPermissions;
   achievements: string[];
+  badgeIds?: string[];
+  stats?: MemberEngagementStats;
+  lastActiveDay?: string;
+  lastActiveAt?: string;
   createdAt: string;
   updatedAt: string;
 }

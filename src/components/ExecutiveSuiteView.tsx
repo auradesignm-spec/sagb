@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   Crown,
   EyeOff,
   FileBarChart2,
   Flag,
   Loader2,
   ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import {
   collection,
@@ -31,8 +33,10 @@ import { pickText, useLang } from '../lib/i18n';
 import { canAccessExecutive } from '../lib/permissions';
 import type { AdminIncident, AdminReport, MemberReport, MemberReportStatus } from '../types/sagb';
 import { AccessLockedView } from './AccessLockedView';
+import { ExecutiveAnalyticsTab } from './ExecutiveAnalyticsTab';
+import { ExecutiveGamificationTab } from './ExecutiveGamificationTab';
 
-type ExecTab = 'alerts' | 'reports' | 'audit' | 'permissions';
+type ExecTab = 'alerts' | 'reports' | 'audit' | 'permissions' | 'gamification' | 'analytics';
 
 export const ExecutiveSuiteView: React.FC = () => {
   const { currentUser, auditLogs, setActiveRoute, sessionMode, showToast } = usePortal();
@@ -50,6 +54,7 @@ export const ExecutiveSuiteView: React.FC = () => {
 
   useEffect(() => {
     if (!allowed || sessionMode !== 'firebase') return;
+    if (tab === 'gamification' || tab === 'analytics' || tab === 'permissions') return;
     if (loadedTabs[tab]) return;
 
     let cancelled = false;
@@ -215,6 +220,8 @@ export const ExecutiveSuiteView: React.FC = () => {
             { id: 'alerts', icon: AlertTriangle, ar: 'التنبيهات الحرجة', en: 'Critical Alerts' },
             { id: 'reports', icon: Flag, ar: 'البلاغات والشكاوى الواردة', en: 'Member Reports' },
             { id: 'audit', icon: FileBarChart2, ar: 'التقارير وسجل التعديلات', en: 'Reports & Audit' },
+            { id: 'gamification', icon: Sparkles, ar: 'إدارة التحفيز والتحديات', en: 'Gamification & Challenges' },
+            { id: 'analytics', icon: BarChart3, ar: 'التحليلات والتقدم', en: 'Analytics & Progress' },
             { id: 'permissions', icon: ShieldCheck, ar: 'مراجعة الصلاحيات الدقيقة', en: 'Permissions Review' },
           ] as const
         ).map((item) => {
@@ -337,6 +344,10 @@ export const ExecutiveSuiteView: React.FC = () => {
             ))}
           </div>
         </div>
+      ) : tab === 'gamification' ? (
+        <ExecutiveGamificationTab />
+      ) : tab === 'analytics' ? (
+        <ExecutiveAnalyticsTab />
       ) : (
         <div className="p-6 rounded-2xl bg-[#111115] border border-white/[0.08] flex flex-wrap items-center justify-between gap-4">
           <div>

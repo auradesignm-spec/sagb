@@ -260,13 +260,55 @@ service cloud.firestore {
         (!('canApproveLeaves' in perms) || perms.canApproveLeaves is bool);
     }
 
+    function isValidMemberStats(stats) {
+      return stats is map &&
+        stats.keys().hasOnly(['ideasCount', 'commentsCount', 'ratingsCount', 'tasksCompleted', 'visitDaysCount', 'streakDays']) &&
+        (!('ideasCount' in stats) || (stats.ideasCount is int && stats.ideasCount >= 0 && stats.ideasCount <= 100000)) &&
+        (!('commentsCount' in stats) || (stats.commentsCount is int && stats.commentsCount >= 0 && stats.commentsCount <= 100000)) &&
+        (!('ratingsCount' in stats) || (stats.ratingsCount is int && stats.ratingsCount >= 0 && stats.ratingsCount <= 100000)) &&
+        (!('tasksCompleted' in stats) || (stats.tasksCompleted is int && stats.tasksCompleted >= 0 && stats.tasksCompleted <= 100000)) &&
+        (!('visitDaysCount' in stats) || (stats.visitDaysCount is int && stats.visitDaysCount >= 0 && stats.visitDaysCount <= 10000)) &&
+        (!('streakDays' in stats) || (stats.streakDays is int && stats.streakDays >= 0 && stats.streakDays <= 10000));
+    }
+
+    function isValidDailyVisitTouch() {
+      let affected = incoming().diff(existing()).affectedKeys();
+      let oldStats = ('stats' in existing() && existing().stats is map) ? existing().stats : {};
+      let newStats = ('stats' in incoming() && incoming().stats is map) ? incoming().stats : {};
+      let oldVisits = ('visitDaysCount' in oldStats && oldStats.visitDaysCount is int) ? oldStats.visitDaysCount : 0;
+      let oldStreak = ('streakDays' in oldStats && oldStats.streakDays is int) ? oldStats.streakDays : 0;
+      let oldIdeas = ('ideasCount' in oldStats && oldStats.ideasCount is int) ? oldStats.ideasCount : 0;
+      let oldComments = ('commentsCount' in oldStats && oldStats.commentsCount is int) ? oldStats.commentsCount : 0;
+      let oldRatings = ('ratingsCount' in oldStats && oldStats.ratingsCount is int) ? oldStats.ratingsCount : 0;
+      let oldTasks = ('tasksCompleted' in oldStats && oldStats.tasksCompleted is int) ? oldStats.tasksCompleted : 0;
+      return affected.hasOnly(['lastActiveDay', 'lastActiveAt', 'stats', 'updatedAt']) &&
+        affected.hasAll(['lastActiveDay', 'lastActiveAt']) &&
+        ('lastActiveDay' in incoming()) &&
+        incoming().lastActiveDay is string &&
+        incoming().lastActiveDay.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        (!('lastActiveDay' in existing()) || incoming().lastActiveDay > existing().lastActiveDay) &&
+        incoming().lastActiveAt == request.time &&
+        (
+          !affected.hasAny(['stats']) || (
+            isValidMemberStats(newStats) &&
+            ('visitDaysCount' in newStats ? newStats.visitDaysCount == oldVisits + 1 : true) &&
+            ('streakDays' in newStats ? (newStats.streakDays >= 1 && newStats.streakDays <= oldStreak + 1) : true) &&
+            ('ideasCount' in newStats ? newStats.ideasCount == oldIdeas : !('ideasCount' in oldStats)) &&
+            ('commentsCount' in newStats ? newStats.commentsCount == oldComments : !('commentsCount' in oldStats)) &&
+            ('ratingsCount' in newStats ? newStats.ratingsCount == oldRatings : !('ratingsCount' in oldStats)) &&
+            ('tasksCompleted' in newStats ? newStats.tasksCompleted == oldTasks : !('tasksCompleted' in oldStats))
+          )
+        );
+    }
+
     function isValidMember(data) {
       return data.keys().hasAll(['uid', 'displayName', 'title', 'role', 'approvalStatus', 'points', 'departmentIds', 'headDepartmentIds', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'points', 'departmentIds', 'assignedDepartments', 'headDepartmentIds', 'writeDepartmentIds', 'permissions', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'photoUpdatedAt', 'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'points', 'departmentIds', 'assignedDepartments', 'headDepartmentIds', 'writeDepartmentIds', 'permissions', 'badgeIds', 'stats', 'lastActiveDay', 'lastActiveAt', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         isStringBounded(data.displayName, 2, 80) &&
         isStringBounded(data.title, 2, 80) &&
-        (!('photoURL' in data) || isStringBounded(data.photoURL, 0, 500)) &&
+        (!('photoURL' in data) || (isStringBounded(data.photoURL, 0, 1000) && (data.photoURL == '' || data.photoURL.matches('^(https://|http://|/(api/avatars/file/|assets/)).*')))) &&
+        (!('photoUpdatedAt' in data) || data.photoUpdatedAt is timestamp) &&
         data.role in ['executive', 'admin', 'head', 'department_head', 'deputy_head', 'member'] &&
         data.approvalStatus in ['pending', 'approved', 'rejected'] &&
         (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
@@ -280,6 +322,10 @@ service cloud.firestore {
         isBoundedStringArray(data.headDepartmentIds, 10) &&
         (!('writeDepartmentIds' in data) || isBoundedStringArray(data.writeDepartmentIds, 10)) &&
         (!('permissions' in data) || isValidPermissions(data.permissions)) &&
+        (!('badgeIds' in data) || isBoundedStringArray(data.badgeIds, 20)) &&
+        (!('stats' in data) || isValidMemberStats(data.stats)) &&
+        (!('lastActiveDay' in data) || (data.lastActiveDay is string && data.lastActiveDay.matches('^\\d{4}-\\d{2}-\\d{2}$'))) &&
+        (!('lastActiveAt' in data) || data.lastActiveAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -577,6 +623,96 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidEngagementConfig(data) {
+      return data.keys().hasAll(['challenge', 'hallOfFame', 'badges', 'seasonRewardLabel', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly(['challenge', 'hallOfFame', 'badges', 'seasonRewardLabel', 'updatedAt', 'updatedBy']) &&
+        data.challenge is map &&
+        data.challenge.keys().hasAll(['isActive', 'title', 'description', 'targetCategory', 'targetDepartment', 'deadline', 'bonusPoints']) &&
+        data.challenge.keys().hasOnly(['isActive', 'title', 'description', 'targetCategory', 'targetDepartment', 'deadline', 'bonusPoints']) &&
+        data.challenge.isActive is bool &&
+        isStringBounded(data.challenge.title, 0, 100) &&
+        isStringBounded(data.challenge.description, 0, 280) &&
+        data.challenge.targetCategory in ['all', 'marketing', 'entertainment', 'advertising', 'educational'] &&
+        data.challenge.targetDepartment in ['all', 'management', 'planning', 'ideas'] &&
+        isStringBounded(data.challenge.deadline, 0, 32) &&
+        data.challenge.bonusPoints is int && data.challenge.bonusPoints >= 0 && data.challenge.bonusPoints <= 1000 &&
+        data.hallOfFame is map &&
+        data.hallOfFame.keys().hasAll(['minRating', 'minVotes']) &&
+        data.hallOfFame.keys().hasOnly(['minRating', 'minVotes']) &&
+        (data.hallOfFame.minRating is int || data.hallOfFame.minRating is float) &&
+        data.hallOfFame.minRating >= 1 && data.hallOfFame.minRating <= 10 &&
+        data.hallOfFame.minVotes is int && data.hallOfFame.minVotes >= 1 && data.hallOfFame.minVotes <= 50 &&
+        data.badges is list && data.badges.size() <= 16 &&
+        isStringBounded(data.seasonRewardLabel, 0, 120) &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isNonNegCounterWithin(data, key, maxVal) {
+      return !(key in data) || (data[key] is int && data[key] >= 0 && data[key] <= maxVal);
+    }
+
+    function isCounterStepValid(oldData, newData, key, maxStep) {
+      let oldVal = (key in oldData && oldData[key] is int) ? oldData[key] : 0;
+      return !(key in newData) || (
+        newData[key] is int &&
+        newData[key] >= oldVal &&
+        newData[key] <= oldVal + maxStep
+      );
+    }
+
+    function isValidRollupCreate(data, monthKey) {
+      return data.keys().hasAll(['month', 'updatedAt']) &&
+        data.keys().hasOnly(['month', 'ideasTotal', 'ideasByCategory', 'featuredTotal', 'handoffsTotal', 'tasksByStatus', 'ratingsTotal', 'ratingsSum', 'commentsTotal', 'activeVisitsTotal', 'updatedAt']) &&
+        data.month == monthKey &&
+        data.updatedAt == request.time &&
+        isNonNegCounterWithin(data, 'ideasTotal', 1) &&
+        isNonNegCounterWithin(data, 'featuredTotal', 1) &&
+        isNonNegCounterWithin(data, 'handoffsTotal', 1) &&
+        isNonNegCounterWithin(data, 'ratingsTotal', 1) &&
+        isNonNegCounterWithin(data, 'ratingsSum', 10) &&
+        isNonNegCounterWithin(data, 'commentsTotal', 1) &&
+        isNonNegCounterWithin(data, 'activeVisitsTotal', 1) &&
+        (!('ideasByCategory' in data) || (data.ideasByCategory is map && data.ideasByCategory.keys().hasOnly(['marketing', 'entertainment', 'advertising', 'educational']))) &&
+        (!('tasksByStatus' in data) || (data.tasksByStatus is map && data.tasksByStatus.keys().hasOnly(['todo', 'reviewing', 'in_progress', 'done'])));
+    }
+
+    function isValidRollupMemberIncrement(oldData, newData) {
+      let affected = newData.diff(oldData).affectedKeys();
+      let oldCats = ('ideasByCategory' in oldData && oldData.ideasByCategory is map) ? oldData.ideasByCategory : {};
+      let newCats = ('ideasByCategory' in newData && newData.ideasByCategory is map) ? newData.ideasByCategory : {};
+      let oldTasks = ('tasksByStatus' in oldData && oldData.tasksByStatus is map) ? oldData.tasksByStatus : {};
+      let newTasks = ('tasksByStatus' in newData && newData.tasksByStatus is map) ? newData.tasksByStatus : {};
+      return newData.month == oldData.month &&
+        newData.updatedAt == request.time &&
+        affected.hasOnly(['ideasTotal', 'ideasByCategory', 'featuredTotal', 'handoffsTotal', 'tasksByStatus', 'ratingsTotal', 'ratingsSum', 'commentsTotal', 'activeVisitsTotal', 'updatedAt']) &&
+        isCounterStepValid(oldData, newData, 'ideasTotal', 1) &&
+        isCounterStepValid(oldData, newData, 'featuredTotal', 1) &&
+        isCounterStepValid(oldData, newData, 'handoffsTotal', 1) &&
+        isCounterStepValid(oldData, newData, 'ratingsTotal', 1) &&
+        isCounterStepValid(oldData, newData, 'ratingsSum', 10) &&
+        isCounterStepValid(oldData, newData, 'commentsTotal', 1) &&
+        isCounterStepValid(oldData, newData, 'activeVisitsTotal', 1) &&
+        (
+          !affected.hasAny(['ideasByCategory']) || (
+            newCats.keys().hasOnly(['marketing', 'entertainment', 'advertising', 'educational']) &&
+            isCounterStepValid(oldCats, newCats, 'marketing', 1) &&
+            isCounterStepValid(oldCats, newCats, 'entertainment', 1) &&
+            isCounterStepValid(oldCats, newCats, 'advertising', 1) &&
+            isCounterStepValid(oldCats, newCats, 'educational', 1)
+          )
+        ) &&
+        (
+          !affected.hasAny(['tasksByStatus']) || (
+            newTasks.keys().hasOnly(['todo', 'reviewing', 'in_progress', 'done']) &&
+            isCounterStepValid(oldTasks, newTasks, 'todo', 1) &&
+            isCounterStepValid(oldTasks, newTasks, 'reviewing', 1) &&
+            isCounterStepValid(oldTasks, newTasks, 'in_progress', 1) &&
+            isCounterStepValid(oldTasks, newTasks, 'done', 1)
+          )
+        );
+    }
+
     // ---- Collections ----
 
     // 1. Admins marker collection
@@ -634,18 +770,27 @@ service cloud.firestore {
               (!('permissions' in incoming()) && !('permissions' in existing())) ||
               (incoming().permissions == existing().permissions)
             ) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'photoURL', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt']) &&
             (
-              !incoming().diff(existing()).affectedKeys().hasAny(['title']) ||
-              existing().approvalStatus != 'approved'
+              (!('badgeIds' in incoming()) && !('badgeIds' in existing())) ||
+              (incoming().badgeIds == existing().badgeIds)
             ) &&
             (
-              !incoming().diff(existing()).affectedKeys().hasAny(['onboardingStatus']) ||
-              (existing().approvalStatus != 'approved' && incoming().onboardingStatus == 'pending_approval')
-            ) &&
-            (
-              !incoming().diff(existing()).affectedKeys().hasAny(['onboardingCompleted']) ||
-              (incoming().onboardingCompleted == true && (!('onboardingCompleted' in existing()) || existing().onboardingCompleted == false))
+              isValidDailyVisitTouch() ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'photoURL', 'photoUpdatedAt', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt']) &&
+                (
+                  !incoming().diff(existing()).affectedKeys().hasAny(['title']) ||
+                  existing().approvalStatus != 'approved'
+                ) &&
+                (
+                  !incoming().diff(existing()).affectedKeys().hasAny(['onboardingStatus']) ||
+                  (existing().approvalStatus != 'approved' && incoming().onboardingStatus == 'pending_approval')
+                ) &&
+                (
+                  !incoming().diff(existing()).affectedKeys().hasAny(['onboardingCompleted']) ||
+                  (incoming().onboardingCompleted == true && (!('onboardingCompleted' in existing()) || existing().onboardingCompleted == false))
+                )
+              )
             )
           )
         );
@@ -1115,6 +1260,31 @@ service cloud.firestore {
           incoming().createdAt == request.time;
         allow update, delete: if false;
       }
+    }
+
+    // 21. Portal Gamification & Engagement Config (single doc readable by approved members; Primary Admins ONLY write)
+    match /portal_config/{configId} {
+      allow get: if configId == 'engagement' && (isAdmin() || isApprovedMember());
+      allow list: if false;
+      allow create, update: if isAdmin() &&
+        configId == 'engagement' &&
+        isValidEngagementConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().updatedBy == request.auth.uid;
+      allow delete: if false;
+    }
+
+    // 22. Pre-Aggregated Monthly Analytics Rollups (Primary Admins ONLY read; strictly bounded +1 increments on write)
+    match /analytics_rollups/{monthKey} {
+      allow get: if isAdmin() && monthKey.matches('^\\d{4}-\\d{2}$');
+      allow list: if isAdmin();
+      allow create: if isVerified() && monthKey.matches('^\\d{4}-\\d{2}$') && (
+        isAdmin() || (isApprovedMember() && isValidRollupCreate(incoming(), monthKey))
+      );
+      allow update: if isVerified() && monthKey.matches('^\\d{4}-\\d{2}$') && (
+        isAdmin() || (isApprovedMember() && isValidRollupMemberIncrement(existing(), incoming()))
+      );
+      allow delete: if false;
     }
   }
 }

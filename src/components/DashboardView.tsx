@@ -26,7 +26,9 @@ import {
   isDepartmentHead,
 } from '../lib/rbac';
 import type { AppRoute, DepartmentSlug } from '../types/sagb';
-import { Avatar } from './Avatar';
+import { ActiveChallengeBanner } from './ActiveChallengeBanner';
+import { AvatarWithFlame } from './AvatarWithFlame';
+import { MaroonBadgeStrip } from './MemberIdentityRow';
 import { DailyQuestsCard } from './DailyQuestsCard';
 import { DepartmentCard } from './DepartmentCard';
 
@@ -175,6 +177,9 @@ export const DashboardView: React.FC = () => {
           </motion.button>
         </motion.section>
       )}
+
+      {/* Active Challenge Banner (only shown when enabled in Executive Suite) */}
+      <ActiveChallengeBanner context="dashboard" />
 
       {/* 4-Column KPI Strip */}
       <section aria-label="المؤشرات الرئيسية" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -355,20 +360,19 @@ export const DashboardView: React.FC = () => {
                   >
                     {index + 1}
                   </span>
-                  <Avatar
+                  <AvatarWithFlame
+                    member={member}
                     name={member.displayName}
                     src={member.photoURL}
                     uid={member.uid}
                     previewMeta={{ role: member.role, title: member.title }}
                     size="sm"
                   />
-                  <div className="min-w-0">
+                  <div className="min-w-0 space-y-0.5">
                     <div className="text-sm font-bold text-[var(--text)] truncate">
                       {member.displayName}
                     </div>
-                    <div className="text-xs text-[var(--text)] opacity-65 truncate">
-                      {member.title}
-                    </div>
+                    <MaroonBadgeStrip member={member} maxBadges={2} compact />
                   </div>
                 </div>
                 <span className="font-mono text-sm font-extrabold text-[#630404] tabular-nums shrink-0">

@@ -38,7 +38,8 @@ import { isAdminUser } from '../lib/rbac';
 import type { Department, DepartmentSlug, JoinRequest, MemberProfile } from '../types/sagb';
 import { AccessLockedView } from './AccessLockedView';
 import { AdminEditMemberModal } from './AdminEditMemberModal';
-import { Avatar } from './Avatar';
+import { AvatarWithFlame } from './AvatarWithFlame';
+import { MaroonBadgeStrip } from './MemberIdentityRow';
 import { PermissionsDrawer } from './PermissionsDrawer';
 
 const DraggablePoolMember: React.FC<{
@@ -84,15 +85,17 @@ const DraggablePoolMember: React.FC<{
           >
             <GripVertical className="w-4 h-4" />
           </button>
-          <Avatar
+          <AvatarWithFlame
+            member={member}
             name={member.displayName}
             src={member.photoURL}
             uid={member.uid}
             previewMeta={{ role: member.role, title: member.title }}
             size="sm"
           />
-          <div className="min-w-0 space-y-0.5">
+          <div className="min-w-0 space-y-1">
             <div className="text-sm font-bold text-white truncate">{member.displayName}</div>
+            <MaroonBadgeStrip member={member} maxBadges={2} compact />
             {isPending ? (
               <div className="space-y-1 text-[11px] text-zinc-300 pt-0.5">
                 {joinReq?.email && (
@@ -261,14 +264,15 @@ const DepartmentColumn: React.FC<{
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <Avatar
+                    <AvatarWithFlame
+                      member={member}
                       name={member.displayName}
                       src={member.photoURL}
                       uid={member.uid}
                       previewMeta={{ role: member.role, title: member.title }}
                       size="sm"
                     />
-                    <div className="min-w-0">
+                    <div className="min-w-0 space-y-1">
                       <div className="text-sm font-bold text-white truncate flex items-center gap-1.5">
                         <span className="truncate">{member.displayName}</span>
                         {isHead && (
@@ -278,6 +282,7 @@ const DepartmentColumn: React.FC<{
                           />
                         )}
                       </div>
+                      <MaroonBadgeStrip member={member} maxBadges={2} compact />
                       <div className="text-[11px] font-semibold text-zinc-300 truncate">
                         {member.title}
                       </div>
@@ -562,15 +567,16 @@ export const AdminRolesView: React.FC = () => {
         <DragOverlay>
           {activeMember ? (
             <div className="p-3 rounded-lg bg-[#14141A] border border-[#630404] shadow-[0_0_24px_rgba(99, 4, 4,0.35)] flex items-center gap-2.5 w-56">
-              <Avatar
+              <AvatarWithFlame
+                member={activeMember}
                 name={activeMember.displayName}
                 src={activeMember.photoURL}
                 disablePreview
                 size="sm"
               />
-              <div className="min-w-0">
+              <div className="min-w-0 space-y-0.5">
                 <div className="text-sm font-bold text-white truncate">{activeMember.displayName}</div>
-                <div className="text-xs text-[#A1A1AA] truncate">{activeMember.title}</div>
+                <MaroonBadgeStrip member={activeMember} maxBadges={1} compact />
               </div>
             </div>
           ) : null}

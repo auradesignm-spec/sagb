@@ -308,3 +308,285 @@ export async function compactAvatarDataUrlForLocal(dataUrl: string): Promise<str
   }
 }
 
+export const AVATAR_TARGET_MAX_BYTES = 350 * 1024; // 350 KB target for fast global sync
+export const AVATAR_STORAGE_MAX_BYTES = 2 * 1024 * 1024; // 2 MB hard cap matching storage.rules
+export const MAX_PHOTO_URL_LENGTH = 1000;
+
+export type AvatarFileExt = 'jpg' | 'webp' | 'png' | 'gif';
+
+export interface PreparedAvatarUpload {
+  blob: Blob;
+  dataUrl: string;
+  extension: AvatarFileExt;
+  contentType: string;
+  sizeBytes: number;
+}
+
+/**
+ * Generates a deterministic owner-scoped, versioned Firebase Storage path
+ * (`avatars/{uid}/avatar_{timestamp}.{ext}`) to bypass stale CDN/browser cache cleanly.
+ */
+export function buildAvatarStoragePath(
+  uid: string,
+  extension: AvatarFileExt,
+  timestampMs: number = Date.now()
+): string {
+  const safeUid = uid.trim();
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(safeUid)) {
+    throw new Error('معرّف المستخدم غير صالح لرفع الصورة.');
+  }
+  const safeTs = Number.isFinite(timestampMs) ? Math.max(1, Math.floor(timestampMs)) : Date.now();
+  return `avatars/${safeUid}/avatar_${safeTs}.${extension}`;
+}
+
+/**
+ * Safely extracts an owner-scoped Firebase Storage path from a stored download URL
+ * so old avatar files can be cleaned up without ever touching another user's object.
+ */
+export function extractOwnStorageAvatarPath(url: string | null | undefined, uid: string): string | null {
+  if (!url || !uid || !/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) return null;
+  try {
+    const parsed = new URL(url);
+    if (
+      parsed.hostname !== 'firebasestorage.googleapis.com' &&
+      !parsed.hostname.endsWith('.firebasestorage.app')
+    ) {
+      return null;
+    }
+    const match = parsed.pathname.match(/\/o\/([^?]+)/);
+    if (!match?.[1]) return null;
+    const decoded = decodeURIComponent(match[1]);
+    const prefix = `avatars/${uid}/`;
+    if (!decoded.startsWith(prefix) || decoded.includes('..')) return null;
+    if (!/^avatars\/[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9_.-]+\.(jpg|jpeg|png|webp|gif)$/i.test(decoded)) {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+function toVersionToken(updatedAt?: string | number | null): string | null {
+  if (updatedAt === null || updatedAt === undefined || updatedAt === '') return null;
+  if (typeof updatedAt === 'number' && Number.isFinite(updatedAt) && updatedAt > 0) {
+    return String(Math.floor(updatedAt));
+  }
+  if (typeof updatedAt === 'string') {
+    const trimmed = updatedAt.trim();
+    if (!trimmed) return null;
+    const ms = Date.parse(trimmed);
+    if (Number.isFinite(ms) && ms > 0) return String(ms);
+    if (/^[a-zA-Z0-9_-]{1,32}$/.test(trimmed)) return trimmed;
+  }
+  return null;
+}
+
+/**
+ * Appends or updates `?v={photoUpdatedAt}` (or `&v=...` for URLs with existing query strings)
+ * so browsers never serve a stale cached profile photo after an update.
+ * Leaves `data:` / `blob:` URIs untouched.
+ */
+export function withAvatarVersion(
+  url?: string | null,
+  updatedAt?: string | number | null
+): string | undefined {
+  if (!url) return undefined;
+  const trimmed = url.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return trimmed;
+  const token = toVersionToken(updatedAt);
+  if (!token) return trimmed;
+
+  const hashIdx = trimmed.indexOf('#');
+  const hash = hashIdx >= 0 ? trimmed.slice(hashIdx) : '';
+  const withoutHash = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+
+  const qIdx = withoutHash.indexOf('?');
+  if (qIdx < 0) {
+    return `${withoutHash}?v=${encodeURIComponent(token)}${hash}`;
+  }
+  const base = withoutHash.slice(0, qIdx);
+  const params = new URLSearchParams(withoutHash.slice(qIdx + 1));
+  params.set('v', token);
+  return `${base}?${params.toString()}${hash}`;
+}
+
+/**
+ * Critical sync guard: never overwrite an existing non-empty `photoURL` with
+ * `null`, empty string, or a placeholder unless the user explicitly removed it.
+ */
+export function resolveSafePreservedPhotoUrl(
+  incoming?: string | null,
+  existing?: string | null,
+  explicitRemove = false
+): string {
+  const cleanIncoming = typeof incoming === 'string' ? incoming.trim() : '';
+  const cleanExisting = typeof existing === 'string' ? existing.trim() : '';
+  if (explicitRemove) return cleanIncoming;
+  return cleanIncoming || cleanExisting;
+}
+
+function canvasHasTransparency(ctx: CanvasRenderingContext2D, width: number, height: number): boolean {
+  try {
+    const sampleStepX = Math.max(1, Math.floor(width / 32));
+    const sampleStepY = Math.max(1, Math.floor(height / 32));
+    const data = ctx.getImageData(0, 0, width, height).data;
+    for (let y = 0; y < height; y += sampleStepY) {
+      for (let x = 0; x < width; x += sampleStepX) {
+        const alpha = data[(y * width + x) * 4 + 3];
+        if (alpha < 250) return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), mime, quality);
+  });
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('تعذّر قراءة الصورة المضغوطة.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * Client-side compression pipeline for Firebase Storage profile photos:
+ * - Resizes keeping aspect ratio to max 512x512.
+ * - Keeps PNG/WebP transparency only when actually present; otherwise encodes JPEG/WebP.
+ * - Targets <= 350 KB (hard cap 2 MB matching storage.rules).
+ */
+export async function prepareAvatarUpload(file: File): Promise<PreparedAvatarUpload> {
+  const inferredType = inferImageType(file);
+  if (inferredType === 'image/heic' || inferredType === 'image/heif') {
+    throw new Error('صيغة HEIC غير مدعومة مباشرة؛ اختر صورة PNG أو JPG أو WebP.');
+  }
+  if (!ALLOWED_CLIENT_TYPES.has(inferredType)) {
+    throw new Error('الصيغ المدعومة للصورة الشخصية: PNG أو JPG أو WebP أو GIF.');
+  }
+  if (file.size > AVATAR_MAX_BYTES) {
+    throw new Error('حجم الصورة كبير جداً. الحد الأقصى 5 MB.');
+  }
+
+  // Keep animated GIFs intact if within storage rules cap (2 MB)
+  if (inferredType === 'image/gif') {
+    if (file.size <= AVATAR_STORAGE_MAX_BYTES) {
+      const dataUrl = await readFileAsDataUrl(file);
+      return {
+        blob: file,
+        dataUrl,
+        extension: 'gif',
+        contentType: 'image/gif',
+        sizeBytes: file.size,
+      };
+    }
+    throw new Error('حجم صورة GIF المتحركة يجب أن لا يتجاوز 2 MB.');
+  }
+
+  const rawDataUrl = await readFileAsDataUrl(file);
+  const img = await loadImage(rawDataUrl);
+
+  const maxDim = 512;
+  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+  const width = Math.max(1, Math.round((img.naturalWidth || maxDim) * scale));
+  const height = Math.max(1, Math.round((img.naturalHeight || maxDim) * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    const ext: AvatarFileExt =
+      inferredType === 'image/png' ? 'png' : inferredType === 'image/webp' ? 'webp' : 'jpg';
+    const contentType = inferredType === 'image/jpg' ? 'image/jpeg' : inferredType;
+    return { blob: file, dataUrl: rawDataUrl, extension: ext, contentType, sizeBytes: file.size };
+  }
+
+  ctx.drawImage(img, 0, 0, width, height);
+  const needsAlpha =
+    (inferredType === 'image/png' || inferredType === 'image/webp') &&
+    canvasHasTransparency(ctx, width, height);
+
+  let chosenBlob: Blob | null = null;
+  let chosenType = 'image/jpeg';
+  let chosenExt: AvatarFileExt = 'jpg';
+
+  if (needsAlpha) {
+    // Try WebP with transparency first (smaller), then PNG
+    for (const q of [0.88, 0.78, 0.66, 0.54]) {
+      const candidate = await canvasToBlob(canvas, 'image/webp', q);
+      if (candidate && candidate.type === 'image/webp') {
+        chosenBlob = candidate;
+        chosenType = 'image/webp';
+        chosenExt = 'webp';
+        if (candidate.size <= AVATAR_TARGET_MAX_BYTES) break;
+      }
+    }
+    if (!chosenBlob || chosenBlob.size > AVATAR_TARGET_MAX_BYTES) {
+      const pngBlob = await canvasToBlob(canvas, 'image/png');
+      if (pngBlob && (!chosenBlob || pngBlob.size < chosenBlob.size)) {
+        chosenBlob = pngBlob;
+        chosenType = 'image/png';
+        chosenExt = 'png';
+      }
+    }
+  } else {
+    // Solid photo: flatten onto white canvas for JPEG so transparent edges never turn black
+    const flatCanvas = document.createElement('canvas');
+    flatCanvas.width = width;
+    flatCanvas.height = height;
+    const flatCtx = flatCanvas.getContext('2d');
+    if (flatCtx) {
+      flatCtx.fillStyle = '#FFFFFF';
+      flatCtx.fillRect(0, 0, width, height);
+      flatCtx.drawImage(img, 0, 0, width, height);
+    }
+    const targetCanvas = flatCtx ? flatCanvas : canvas;
+    for (const q of [0.88, 0.8, 0.72, 0.62, 0.52]) {
+      const candidate = await canvasToBlob(targetCanvas, 'image/jpeg', q);
+      if (candidate) {
+        chosenBlob = candidate;
+        chosenType = 'image/jpeg';
+        chosenExt = 'jpg';
+        if (candidate.size <= AVATAR_TARGET_MAX_BYTES) break;
+      }
+    }
+    // If JPEG still exceeds 350 KB, attempt WebP compression
+    if (chosenBlob && chosenBlob.size > AVATAR_TARGET_MAX_BYTES) {
+      for (const q of [0.76, 0.64, 0.52]) {
+        const candidate = await canvasToBlob(targetCanvas, 'image/webp', q);
+        if (candidate && candidate.type === 'image/webp' && candidate.size < chosenBlob.size) {
+          chosenBlob = candidate;
+          chosenType = 'image/webp';
+          chosenExt = 'webp';
+          if (candidate.size <= AVATAR_TARGET_MAX_BYTES) break;
+        }
+      }
+    }
+  }
+
+  if (!chosenBlob) {
+    throw new Error('تعذّر ضغط الصورة الشخصية.');
+  }
+  if (chosenBlob.size > AVATAR_STORAGE_MAX_BYTES) {
+    throw new Error('تعذّر تقليل حجم الصورة لأقل من 2 MB. جرّب صورة أصغر.');
+  }
+
+  const dataUrl = await blobToDataUrl(chosenBlob);
+  return {
+    blob: chosenBlob,
+    dataUrl,
+    extension: chosenExt,
+    contentType: chosenType,
+    sizeBytes: chosenBlob.size,
+  };
+}

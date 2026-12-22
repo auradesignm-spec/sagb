@@ -27,7 +27,8 @@ import { canUseDm } from '../lib/permissions';
 import { generateSafeId } from '../lib/rbac';
 import type { DmMessage } from '../types/sagb';
 import { AccessLockedView } from './AccessLockedView';
-import { Avatar } from './Avatar';
+import { AvatarWithFlame } from './AvatarWithFlame';
+import { MaroonBadgeStrip } from './MemberIdentityRow';
 
 const PAGE_SIZE = 30;
 
@@ -253,9 +254,10 @@ export const DirectMessagesView: React.FC = () => {
                   active ? 'bg-[#5A0A0E]/25 border-r-2 border-[#6E0C12]' : 'hover:bg-white/[0.03]'
                 }`}
               >
-                <Avatar name={peer.displayName} src={peer.photoURL} size="sm" />
-                <div className="min-w-0 flex-1">
+                <AvatarWithFlame member={peer} name={peer.displayName} src={peer.photoURL} size="sm" />
+                <div className="min-w-0 flex-1 space-y-0.5 text-start">
                   <div className="text-sm font-bold text-white truncate">{peer.displayName}</div>
+                  <MaroonBadgeStrip member={peer} maxBadges={1} compact />
                   <div className="text-[11px] text-zinc-400 truncate">{peer.title}</div>
                 </div>
               </button>
@@ -281,9 +283,12 @@ export const DirectMessagesView: React.FC = () => {
         ) : (
           <>
             <div className="p-4 border-b border-white/[0.08] flex items-center gap-3">
-              <Avatar name={activePeer.displayName} src={activePeer.photoURL} size="sm" />
-              <div>
-                <div className="text-sm font-extrabold text-white">{activePeer.displayName}</div>
+              <AvatarWithFlame member={activePeer} name={activePeer.displayName} src={activePeer.photoURL} size="sm" />
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="text-sm font-extrabold text-white truncate">{activePeer.displayName}</div>
+                  <MaroonBadgeStrip member={activePeer} maxBadges={2} compact />
+                </div>
                 <div className="text-[11px] text-zinc-400">
                   {pickText(lang, 'محادثة خاصة 1-on-1 · مرئية للطرفين فقط', 'Private 1-on-1 · Visible to participants only')}
                 </div>
@@ -313,10 +318,17 @@ export const DirectMessagesView: React.FC = () => {
 
               {combined.map((m) => {
                 const mine = m.senderId === currentUser?.uid;
+                const senderMember = mine ? currentUser : activePeer;
                 return (
-                  <div key={m.id} className={`flex ${mine ? 'justify-start' : 'justify-end'}`}>
+                  <div
+                    key={m.id}
+                    className={`flex items-end gap-2 ${mine ? 'justify-start' : 'justify-end'}`}
+                  >
+                    {mine && (
+                      <AvatarWithFlame member={senderMember} name={m.senderName} size="sm" showFlameChip={false} />
+                    )}
                     <div
-                      className={`max-w-[80%] px-3.5 py-2.5 rounded-2xl text-sm ${
+                      className={`max-w-[78%] px-3.5 py-2.5 rounded-2xl text-sm ${
                         mine
                           ? 'bg-[#5A0A0E] text-white'
                           : 'bg-[#0A0A0D] border border-white/[0.10] text-zinc-100'
@@ -327,6 +339,9 @@ export const DirectMessagesView: React.FC = () => {
                         {formatMuscatDateTime(m.createdAt, lang)}
                       </div>
                     </div>
+                    {!mine && (
+                      <AvatarWithFlame member={senderMember} name={m.senderName} size="sm" showFlameChip={false} />
+                    )}
                   </div>
                 );
               })}

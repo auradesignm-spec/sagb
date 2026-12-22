@@ -24,7 +24,8 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
         "title": { "type": "string", "minLength": 2, "maxLength": 80 },
-        "photoURL": { "type": "string", "maxLength": 500 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "photoUpdatedAt": { "type": "string", "format": "date-time" },
         "role": { "type": "string", "enum": ["executive", "admin", "head", "department_head", "deputy_head", "member"] },
         "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "points": { "type": "integer" },
@@ -33,6 +34,10 @@
         "headDepartmentIds": { "type": "array" },
         "writeDepartmentIds": { "type": "array" },
         "permissions": { "type": "object" },
+        "badgeIds": { "type": "array" },
+        "stats": { "type": "object" },
+        "lastActiveDay": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -381,6 +386,39 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "uid", "memberName", "memberPhotoURL", "departmentNames", "startDate", "endDate", "daysCount", "type", "reason", "handoverNote", "status", "adminNote", "reviewedBy", "reviewedAt", "createdAt", "updatedAt"]
+    },
+    "EngagementConfig": {
+      "title": "Engagement Config",
+      "description": "Single global gamification configuration document at portal_config/engagement managed strictly by primary admins.",
+      "type": "object",
+      "properties": {
+        "challenge": { "type": "object" },
+        "hallOfFame": { "type": "object" },
+        "badges": { "type": "array" },
+        "seasonRewardLabel": { "type": "string", "maxLength": 120 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["challenge", "hallOfFame", "badges", "seasonRewardLabel", "updatedBy", "updatedAt"]
+    },
+    "AnalyticsRollup": {
+      "title": "Analytics Rollup",
+      "description": "Monthly pre-aggregated analytics counters at analytics_rollups/{YYYY-MM} for zero-waste Executive reporting.",
+      "type": "object",
+      "properties": {
+        "month": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "ideasTotal": { "type": "integer" },
+        "ideasByCategory": { "type": "object" },
+        "featuredTotal": { "type": "integer" },
+        "handoffsTotal": { "type": "integer" },
+        "tasksByStatus": { "type": "object" },
+        "ratingsTotal": { "type": "integer" },
+        "ratingsSum": { "type": "integer" },
+        "commentsTotal": { "type": "integer" },
+        "activeVisitsTotal": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["month", "updatedAt"]
     }
   },
   "firestore": {
@@ -410,6 +448,8 @@
     "/events/{eventId}": { "description": "Agency events, shoots, launches, and deadlines (Asia/Muscat)" },
     "/events/{eventId}/rsvps/{uid}": { "description": "Per-user RSVP responses (going / declined)" },
     "/dm_threads/{threadId}": { "description": "Private 1-on-1 direct message threads (participants only)" },
-    "/dm_threads/{threadId}/messages/{messageId}": { "description": "Paginated private 1-on-1 messages" }
+    "/dm_threads/{threadId}/messages/{messageId}": { "description": "Paginated private 1-on-1 messages" },
+    "/portal_config/{configId}": { "schema": { "$ref": "#/entities/EngagementConfig" }, "description": "Single global engagement/gamification config doc (engagement) editable by primary Admins only" },
+    "/analytics_rollups/{monthKey}": { "schema": { "$ref": "#/entities/AnalyticsRollup" }, "description": "Monthly pre-aggregated zero-waste analytics rollups readable by primary Admins only" }
   }
 }

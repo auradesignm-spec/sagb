@@ -103,8 +103,10 @@ import type {
   StickerPackId,
   StickerUploadPermission,
 } from '../types/sagb';
+import { buildMemberByUidMap } from '../lib/memberIdentity';
 import { AccessLockedView } from './AccessLockedView';
-import { Avatar } from './Avatar';
+import { AvatarWithFlame } from './AvatarWithFlame';
+import { MaroonBadgeStrip } from './MemberIdentityRow';
 import { StickerPicker } from './StickerPicker';
 
 function tsToIso(val: unknown): string {
@@ -332,6 +334,7 @@ export const ChatView: React.FC = () => {
   const lang = useLang();
   const isEn = lang === 'en';
   const pageVisible = usePageVisible();
+  const memberByUid = useMemo(() => buildMemberByUidMap(members), [members]);
   const [seenModalMsgId, setSeenModalMsgId] = useState<string | null>(null);
 
   const [channelsMap, setChannelsMap] = useState<Record<ChatChannelId, ChatChannel>>(() => {
@@ -1637,6 +1640,7 @@ export const ChatView: React.FC = () => {
               const visibleInline = inlineReaders.slice(0, 5);
               const extraInline = Math.max(0, inlineReaders.length - visibleInline.length);
 
+              const authorMember = memberByUid.get(msg.authorId) || null;
               return (
                 <div
                   key={msg.id}
@@ -1645,21 +1649,26 @@ export const ChatView: React.FC = () => {
                     msg.pending ? 'opacity-65' : ''
                   }`}
                 >
-                  <Avatar
+                  <AvatarWithFlame
+                    member={authorMember}
                     name={msg.authorName}
                     src={msg.authorPhotoURL}
                     uid={msg.authorId}
                     previewMeta={{ role: msg.authorRole }}
                     size="sm"
-                    className="mt-0.5 shrink-0"
+                    wrapperClassName="mt-0.5 shrink-0"
                   />
 
                   <div className="flex-1 min-w-[calc(100%-3rem)] sm:min-w-0 max-w-full">
-                    <div className="flex items-baseline flex-wrap gap-x-2 gap-y-0.5 min-w-0">
+                    <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 min-w-0">
                       <span className="text-sm font-bold text-white break-words [overflow-wrap:anywhere] max-w-full">{msg.authorName}</span>
-                      <span className="text-[11px] font-semibold text-zinc-400 break-words [overflow-wrap:anywhere]">
-                        {roleLabel(msg.authorRole, lang)}
-                      </span>
+                      {authorMember ? (
+                        <MaroonBadgeStrip member={authorMember} maxBadges={1} compact />
+                      ) : (
+                        <span className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold leading-tight whitespace-nowrap sagb-maroon-role-badge">
+                          {roleLabel(msg.authorRole, lang)}
+                        </span>
+                      )}
                       <span className="text-[11px] text-zinc-500 font-mono tabular-nums break-words [overflow-wrap:anywhere] min-w-0">
                         {msg.pending
                           ? pickText(lang, 'جارٍ الإرسال...', 'Sending...')
@@ -2580,29 +2589,38 @@ export const ChatView: React.FC = () => {
                     )}
                   </div>
                 ) : (
-                  activeSeenReaders.map((reader) => (
-                    <div
-                      key={reader.uid}
-                      className="px-4 py-3 flex items-center gap-3"
-                    >
-                      <Avatar
-                        name={reader.displayName}
-                        src={reader.photoURL}
-                        uid={reader.uid}
-                        previewMeta={{ role: reader.role }}
-                        size="sm"
-                        className="rounded-full"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-bold text-white truncate">
-                          {reader.displayName}
-                        </div>
-                        <div className="text-xs text-[#A1A1AA]">
-                          {roleLabel(reader.role, lang)}
+                  activeSeenReaders.map((reader) => {
+                    const readerMember = memberByUid.get(reader.uid) || null;
+                    return (
+                      <div
+                        key={reader.uid}
+                        className="px-4 py-3 flex items-center gap-3"
+                      >
+                        <AvatarWithFlame
+                          member={readerMember}
+                          name={reader.displayName}
+                          src={reader.photoURL}
+                          uid={reader.uid}
+                          previewMeta={{ role: reader.role }}
+                          size="sm"
+                          showFlameChip={false}
+                          className="rounded-full"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-bold text-white truncate">
+                            {reader.displayName}
+                          </div>
+                          {readerMember ? (
+                            <MaroonBadgeStrip member={readerMember} maxBadges={1} compact className="mt-1" />
+                          ) : (
+                            <div className="text-xs text-[#A1A1AA]">
+                              {roleLabel(reader.role, lang)}
+                            </div>
+                          )}
                         </div>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </motion.div>

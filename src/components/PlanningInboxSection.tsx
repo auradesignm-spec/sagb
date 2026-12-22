@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, Inbox, MessageSquareText, Star, Users } from 'lucide-react';
+import { usePortal } from '../context/PortalContext';
 import {
   HANDOFF_UPDATED_EVENT,
   loadIdeaHandoffSnapshots,
@@ -7,6 +8,9 @@ import {
   type IdeaHandoffSnapshot,
 } from '../lib/ideaHandoffs';
 import { formatPortalDate, ideaCategoryLabel, pickText, useLang } from '../lib/i18n';
+import type { MemberProfile } from '../types/sagb';
+import { AvatarWithFlame } from './AvatarWithFlame';
+import { MaroonBadgeStrip } from './MemberIdentityRow';
 
 const ScoreDistributionStrip: React.FC<{
   distribution: Record<string, number>;
@@ -50,22 +54,36 @@ const ScoreDistributionStrip: React.FC<{
   );
 };
 
-const HandoffIdeaCard: React.FC<{ item: IdeaHandoffItem }> = ({ item }) => {
+const HandoffIdeaCard: React.FC<{
+  item: IdeaHandoffItem;
+  memberByName: Map<string, MemberProfile>;
+}> = ({ item, memberByName }) => {
   const lang = useLang();
   const [commentsOpen, setCommentsOpen] = useState(false);
   const commentCount = item.comments.length;
+  const authorMember = memberByName.get(item.authorName.trim().toLowerCase()) || null;
 
   return (
     <article className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] p-4 space-y-3 min-w-0">
       <div className="flex flex-wrap items-start justify-between gap-2.5">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-2 text-[11px]">
-            <span className="px-2 py-0.5 rounded-md border border-[#5A0A0E]/35 bg-[#5A0A0E]/10 text-[#5A0A0E] font-bold">
-              {ideaCategoryLabel(item.category, lang, item.category)}
-            </span>
-            <span className="text-[#A1A1AA] truncate">
-              {pickText(lang, `الناشر: ${item.authorName}`, `By: ${item.authorName}`)}
-            </span>
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AvatarWithFlame
+              member={authorMember}
+              name={item.authorName}
+              size="sm"
+            />
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="font-bold text-[var(--text)] truncate">
+                  {item.authorName}
+                </span>
+                <span className="px-2 py-0.5 rounded-md border border-[#5A0A0E]/35 bg-[#5A0A0E]/10 text-[#5A0A0E] font-bold">
+                  {ideaCategoryLabel(item.category, lang, item.category)}
+                </span>
+              </div>
+              <MaroonBadgeStrip member={authorMember} maxBadges={2} compact />
+            </div>
           </div>
           <h4 className="text-sm font-extrabold text-[var(--text)] break-words">
             {item.title}
@@ -134,22 +152,33 @@ const HandoffIdeaCard: React.FC<{ item: IdeaHandoffItem }> = ({ item }) => {
                 )}
               </p>
             ) : (
-              item.comments.map((comment, idx) => (
-                <div
-                  key={`${item.id}_c_${idx}`}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--hover-bg)] px-3 py-2.5 space-y-1"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="font-bold text-[var(--text)]">{comment.authorName}</span>
-                    <span className="text-[#A1A1AA] font-mono tabular-nums">
-                      {formatPortalDate(comment.createdAt, lang)}
-                    </span>
+              item.comments.map((comment, idx) => {
+                const cMember = memberByName.get(comment.authorName.trim().toLowerCase()) || null;
+                return (
+                  <div
+                    key={`${item.id}_c_${idx}`}
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--hover-bg)] px-3 py-2.5 space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <AvatarWithFlame member={cMember} name={comment.authorName} size="sm" />
+                        <div className="min-w-0">
+                          <span className="font-bold text-[var(--text)] block truncate">
+                            {comment.authorName}
+                          </span>
+                          <MaroonBadgeStrip member={cMember} maxBadges={2} compact className="mt-0.5" />
+                        </div>
+                      </div>
+                      <span className="text-[#A1A1AA] font-mono tabular-nums">
+                        {formatPortalDate(comment.createdAt, lang)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--text)]/85 leading-relaxed break-words">
+                      {comment.text}
+                    </p>
                   </div>
-                  <p className="text-xs text-[var(--text)]/85 leading-relaxed break-words">
-                    {comment.text}
-                  </p>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         )}
@@ -159,11 +188,20 @@ const HandoffIdeaCard: React.FC<{ item: IdeaHandoffItem }> = ({ item }) => {
 };
 
 export const PlanningInboxSection: React.FC = () => {
+  const { members } = usePortal();
   const lang = useLang();
   const [snapshots, setSnapshots] = useState<IdeaHandoffSnapshot[]>(() =>
     loadIdeaHandoffSnapshots()
   );
   const [expanded, setExpanded] = useState(true);
+
+  const memberByName = useMemo(() => {
+    const map = new Map<string, MemberProfile>();
+    for (const m of members) {
+      if (m.displayName) map.set(m.displayName.trim().toLowerCase(), m);
+    }
+    return map;
+  }, [members]);
 
   useEffect(() => {
     const refresh = () => setSnapshots(loadIdeaHandoffSnapshots());
@@ -219,7 +257,7 @@ export const PlanningInboxSection: React.FC = () => {
       {expanded && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[var(--border-subtle)]">
           {latest.items.map((item) => (
-            <HandoffIdeaCard key={item.id} item={item} />
+            <HandoffIdeaCard key={item.id} item={item} memberByName={memberByName} />
           ))}
         </div>
       )}

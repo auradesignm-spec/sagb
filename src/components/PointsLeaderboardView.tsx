@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Award, CalendarDays, Minus, Plus, Sparkles, Trophy } from 'lucide-react';
+import { Award, CalendarDays, Gift, Minus, Plus, Sparkles, Trophy } from 'lucide-react';
 import { POINTS_CATEGORIES } from '../config/ideaFormFields';
 import { usePortal } from '../context/PortalContext';
 import {
@@ -21,10 +21,13 @@ import {
   formatMembersCount,
 } from '../lib/rbac';
 import { awardPointsSchema } from '../lib/validation';
-import { Avatar } from './Avatar';
+import { getBadgeColorClass, getMemberBadges } from '../lib/gamification';
+import { AvatarWithFlame } from './AvatarWithFlame';
+import { MaroonBadgeStrip } from './MemberIdentityRow';
+import { renderBadgeIcon } from './ExecutiveGamificationTab';
 
 export const PointsLeaderboardView: React.FC = () => {
-  const { currentUser, members, pointsLedger, ideas, featuredIdeas, awardPoints } = usePortal();
+  const { currentUser, members, pointsLedger, ideas, featuredIdeas, awardPoints, engagementConfig } = usePortal();
   const isAdmin = canAwardPoints(currentUser);
   const lang = useLang();
   const isEn = lang === 'en';
@@ -124,6 +127,15 @@ export const PointsLeaderboardView: React.FC = () => {
                   </>
                 )}
               </div>
+              {engagementConfig.seasonRewardLabel && (
+                <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/12 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold">
+                  <Gift className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {pickText(lang, 'مكافأة الموسم:', 'Season Reward:')}{' '}
+                    {engagementConfig.seasonRewardLabel}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div
@@ -188,15 +200,16 @@ export const PointsLeaderboardView: React.FC = () => {
                         {idx + 1}
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-3">
-                          <Avatar
+                        <div className="flex items-start gap-3">
+                          <AvatarWithFlame
+                            member={member}
                             name={member.displayName}
                             src={member.photoURL}
                             uid={member.uid}
                             previewMeta={{ role: member.role, title: member.title }}
                             size="sm"
                           />
-                          <div className="min-w-0">
+                          <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-bold text-white truncate">{member.displayName}</span>
                               {featuredCount > 0 && (
@@ -212,7 +225,20 @@ export const PointsLeaderboardView: React.FC = () => {
                                   <span>{pickText(lang, 'مُدرج في PDF', 'Featured PDF')}</span>
                                 </span>
                               )}
+                              {getMemberBadges(member, engagementConfig.badges)
+                                .slice(0, 2)
+                                .map((badge) => (
+                                  <span
+                                    key={badge.id}
+                                    title={badge.description}
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold shrink-0 ${getBadgeColorClass(badge.color)}`}
+                                  >
+                                    {renderBadgeIcon(badge.icon, 'w-2.5 h-2.5 shrink-0')}
+                                    <span>{badge.label}</span>
+                                  </span>
+                                ))}
                             </div>
+                            <MaroonBadgeStrip member={member} maxBadges={2} compact />
                             <div className="text-xs text-[#A1A1AA] truncate">
                               {member.title} · {roleLabel(member.role, lang)}
                             </div>
