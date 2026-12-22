@@ -11,6 +11,7 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -109,7 +110,12 @@ import {
   type AvatarAccessoryId,
   type PreparedAvatarUpload,
 } from '../lib/avatarAccessories';
-import { IDEA_CATEGORIES } from '../config/ideaFormFields';
+import { getIdeaDecisionMeta, IDEA_CATEGORIES } from '../config/ideaFormFields';
+import {
+  EVAL_MARKER,
+  parseAdminEvaluationFromFeedback,
+  parseQuickIdeaDetails,
+} from '../lib/ideaForms';
 import { ideaRatingSchema, sanitizePlainText, suggestIdeaSchema } from '../lib/validation';
 import {
   canModerateMember,
@@ -138,6 +144,7 @@ import type {
   DepartmentSlug,
   DepartmentTask,
   EngagementConfig,
+  IdeaCategoryId,
   IdeaStatus,
   IdeaSubmission,
   JoinRequest,
@@ -324,6 +331,18 @@ interface PortalContextValue {
     status: IdeaStatus,
     feedback: string
   ) => Promise<boolean>;
+  updateIdea: (
+    ideaId: string,
+    input: {
+      title: string;
+      category: IdeaCategoryId;
+      description: string;
+      goal: string;
+      status?: IdeaStatus;
+      feedback?: string;
+    }
+  ) => Promise<boolean>;
+  deleteIdea: (ideaId: string) => Promise<boolean>;
   createTask: (input: {
     title: string;
     description: string;
@@ -363,6 +382,19 @@ function mapIdeaDoc(id: string, data: DocumentData): IdeaSubmission {
       : rawCount > 0
       ? Math.round((rawSum / rawCount) * 10) / 10
       : 0;
+  const createdAt = normalizeTimestamp(data.createdAt);
+  const updatedAt = normalizeTimestamp(data.updatedAt);
+  const rawDescription = typeof data.description === 'string' ? data.description : '';
+  const rawGoal = typeof data.goal === 'string' ? data.goal : '';
+  const rawFeedback = typeof data.feedback === 'string' ? data.feedback : '';
+  const rawAuthorName = typeof data.authorName === 'string' ? data.authorName : '';
+  const parsedQuick = parseQuickIdeaDetails({
+    description: rawDescription,
+    goal: rawGoal,
+    authorName: rawAuthorName,
+    createdAt,
+  });
+  const parsedEval = parseAdminEvaluationFromFeedback(rawFeedback, id);
   return {
     ...(data as IdeaSubmission),
     id,
@@ -373,8 +405,10 @@ function mapIdeaDoc(id: string, data: DocumentData): IdeaSubmission {
     isFeatured: Boolean(data.isFeatured),
     featuredAt: data.featuredAt ? normalizeTimestamp(data.featuredAt) : null,
     featuredBy: typeof data.featuredBy === 'string' ? data.featuredBy : null,
-    createdAt: normalizeTimestamp(data.createdAt),
-    updatedAt: normalizeTimestamp(data.updatedAt),
+    quickMeta: parsedQuick.meta || undefined,
+    adminEvaluation: parsedEval || undefined,
+    createdAt,
+    updatedAt,
   };
 }
 
@@ -4622,7 +4656,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updatedAt: serverTimestamp(),
       };
 
-      setIdeas((prev) => [newIdea, ...prev]);
+      const parsedQuick = parseQuickIdeaDetails(newIdea);
+      const optimisticIdea: IdeaSubmission = parsedQuick.meta
+        ? { ...newIdea, quickMeta: parsedQuick.meta }
+        : newIdea;
+
+      setIdeas((prev) => [optimisticIdea, ...prev]);
 
       try {
         try {
@@ -4959,11 +4998,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!targetIdea) return false;
 
       const cleanFeedback = sanitizePlainText(feedback);
+      const isStructuredAdminEval = cleanFeedback.startsWith(EVAL_MARKER);
+      if (
+        isStructuredAdminEval &&
+        !isAdminPermission(currentUser) &&
+        !canManageDepartment(currentUser, 'ideas')
+      ) {
+        showToast('التقييم والمراجعة الإدارية مخصصان لقادة قسم الأفكار أو الإدارة.', 'error');
+        return false;
+      }
       // No-op guard: skip write & notification when status and feedback did not change
       if (targetIdea.status === status && targetIdea.feedback === cleanFeedback) {
         trackSkippedNoOp();
         return true;
       }
+      const parsedEval = parseAdminEvaluationFromFeedback(cleanFeedback, ideaId);
       const nowIso = new Date().toISOString();
       const applyReview = (i: IdeaSubmission): IdeaSubmission =>
         i.id === ideaId
@@ -4972,6 +5021,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               status,
               feedback: cleanFeedback,
               reviewedBy: currentUser.displayName,
+              adminEvaluation: parsedEval || undefined,
               updatedAt: nowIso,
             }
           : i;
@@ -5010,22 +5060,30 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return false;
       }
 
+      const decisionMeta = parsedEval ? getIdeaDecisionMeta(parsedEval.decision) : null;
       const statusText =
-        status === 'approved'
+        decisionMeta?.label ||
+        (status === 'approved'
           ? 'معتمدة'
           : status === 'reviewing'
           ? 'قيد المراجعة'
           : status === 'rejected'
           ? 'مرفوضة'
-          : 'جديدة';
+          : 'جديدة');
       await pushNotificationEvent(
         'ON_IDEA_STATUS_UPDATED',
         [targetIdea.authorId],
         `تحديث حالة الفكرة: ${statusText}`,
-        `قام ${currentUser.displayName} بتحديث "${targetIdea.title}" إلى (${statusText}).`,
+        parsedEval
+          ? `تم تقييم "${targetIdea.title}" (${parsedEval.totalScore}/25) — القرار: ${statusText}.`
+          : `قام ${currentUser.displayName} بتحديث "${targetIdea.title}" إلى (${statusText}).`,
         'dept-ideas'
       );
-      showToast(`تم تحديث حالة الفكرة إلى "${statusText}"`);
+      showToast(
+        parsedEval
+          ? `تم حفظ التقييم الإداري (${parsedEval.totalScore}/25) — "${statusText}"`
+          : `تم تحديث حالة الفكرة إلى "${statusText}"`
+      );
       if (status === 'approved' && targetIdea.status !== 'approved') {
         triggerCelebration({
           kind: 'task-completed',
@@ -5040,6 +5098,212 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return true;
     },
     [currentUser, featuredIdeas, ideas, pushNotificationEvent, showToast]
+  );
+
+  const updateIdea = useCallback(
+    async (
+      ideaId: string,
+      input: {
+        title: string;
+        category: IdeaCategoryId;
+        description: string;
+        goal: string;
+        status?: IdeaStatus;
+        feedback?: string;
+      }
+    ): Promise<boolean> => {
+      if (!currentUser) return false;
+      const targetIdea =
+        ideas.find((i) => i.id === ideaId) || featuredIdeas.find((i) => i.id === ideaId);
+      if (!targetIdea) return false;
+
+      const isAdminRole = isAdminPermission(currentUser);
+      const isManager = isAdminRole || canManageDepartment(currentUser, 'ideas');
+      const isAuthor = targetIdea.authorId === currentUser.uid && canCreateIdea(currentUser);
+      if (!isManager && !isAuthor) {
+        showToast('ليس لديك صلاحية تعديل هذه الفكرة.', 'error');
+        return false;
+      }
+
+      const parsed = suggestIdeaSchema.safeParse({
+        title: sanitizePlainText(input.title || ''),
+        description: sanitizePlainText(input.description || ''),
+        category: input.category,
+      });
+      if (!parsed.success) {
+        showToast(parsed.error.issues[0]?.message || 'تحقق من بيانات الفكرة.', 'error');
+        return false;
+      }
+
+      const cleanGoal = sanitizePlainText(input.goal || '').slice(0, 600);
+      const updatePayload: Record<string, unknown> = {};
+      const optimisticPatch: Partial<IdeaSubmission> = {};
+
+      if (parsed.data.title !== targetIdea.title) {
+        updatePayload.title = parsed.data.title;
+        optimisticPatch.title = parsed.data.title;
+      }
+      if (parsed.data.category !== targetIdea.category) {
+        updatePayload.category = parsed.data.category;
+        optimisticPatch.category = parsed.data.category;
+      }
+      if (parsed.data.description !== targetIdea.description) {
+        updatePayload.description = parsed.data.description;
+        optimisticPatch.description = parsed.data.description;
+      }
+      if (cleanGoal !== (targetIdea.goal || '')) {
+        updatePayload.goal = cleanGoal;
+        optimisticPatch.goal = cleanGoal;
+      }
+
+      // Strictly include review fields only for Admin / Ideas Dept Manager so
+      // author updates satisfy `affectedKeys().hasOnly(['title','description','goal','category','updatedAt'])`
+      if (isManager) {
+        if (input.status && input.status !== targetIdea.status) {
+          updatePayload.status = input.status;
+          optimisticPatch.status = input.status;
+        }
+        if (typeof input.feedback === 'string') {
+          const cleanFeedback = sanitizePlainText(input.feedback).slice(0, 1200);
+          if (cleanFeedback !== (targetIdea.feedback || '')) {
+            updatePayload.feedback = cleanFeedback;
+            optimisticPatch.feedback = cleanFeedback;
+            optimisticPatch.adminEvaluation =
+              parseAdminEvaluationFromFeedback(cleanFeedback, ideaId) || undefined;
+          }
+        }
+        if ('status' in updatePayload || 'feedback' in updatePayload) {
+          updatePayload.reviewedBy = currentUser.displayName;
+          optimisticPatch.reviewedBy = currentUser.displayName;
+        }
+      }
+
+      if (Object.keys(updatePayload).length === 0) {
+        trackSkippedNoOp();
+        showToast('لم يتم إجراء أي تغييرات جديدة.');
+        return true;
+      }
+
+      const lockKey = `idea-edit:${ideaId}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return false;
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
+      const nowIso = new Date().toISOString();
+      const nextQuick = parseQuickIdeaDetails({
+        description: (optimisticPatch.description ?? targetIdea.description) || '',
+        goal: (optimisticPatch.goal ?? targetIdea.goal) || '',
+        authorName: targetIdea.authorName,
+        createdAt: targetIdea.createdAt,
+      });
+      const applyUpdate = (item: IdeaSubmission): IdeaSubmission =>
+        item.id === ideaId
+          ? {
+              ...item,
+              ...optimisticPatch,
+              quickMeta: nextQuick.meta || undefined,
+              updatedAt: nowIso,
+            }
+          : item;
+
+      setIdeas((prev) => prev.map(applyUpdate));
+      setFeaturedIdeas((prev) => prev.map(applyUpdate));
+
+      try {
+        await updateDoc(doc(db, 'ideas', ideaId), {
+          ...updatePayload,
+          updatedAt: serverTimestamp(),
+        });
+        trackWrite(1);
+        if (isAdminRole) {
+          const changedKeys = Object.keys(updatePayload).join(', ');
+          void appendAuditLog({
+            actorId: currentUser.uid,
+            actorName: currentUser.displayName,
+            targetId: ideaId,
+            targetName: parsed.data.title.slice(0, 80),
+            action: 'IDEA_UPDATED',
+            summary: `تعديل إداري للفكرة (${changedKeys})`,
+          });
+        }
+        showToast('تم حفظ تعديلات الفكرة بنجاح.');
+        return true;
+      } catch (err) {
+        setIdeas((prev) => prev.map((i) => (i.id === ideaId ? targetIdea : i)));
+        setFeaturedIdeas((prev) => prev.map((i) => (i.id === ideaId ? targetIdea : i)));
+        showToast(
+          formatFirestoreOperationError(err, {
+            actionAr: 'تعديل الفكرة',
+            actionEn: 'update idea',
+            moduleLabelAr: 'قسم الأفكار',
+            moduleLabelEn: 'Ideas',
+          }),
+          'error'
+        );
+        return false;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
+      }
+    },
+    [appendAuditLog, currentUser, featuredIdeas, ideas, showToast]
+  );
+
+  const deleteIdea = useCallback(
+    async (ideaId: string): Promise<boolean> => {
+      if (!currentUser) return false;
+      if (!isAdminPermission(currentUser)) {
+        showToast('حذف الأفكار مخصص للأدمن فقط.', 'error');
+        return false;
+      }
+      const targetIdea =
+        ideas.find((i) => i.id === ideaId) || featuredIdeas.find((i) => i.id === ideaId);
+      if (!targetIdea) return false;
+
+      const lockKey = `idea-delete:${ideaId}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return false;
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
+      const prevIdeas = ideas;
+      const prevFeatured = featuredIdeas;
+      setIdeas((prev) => prev.filter((i) => i.id !== ideaId));
+      setFeaturedIdeas((prev) => prev.filter((i) => i.id !== ideaId));
+
+      try {
+        await deleteDoc(doc(db, 'ideas', ideaId));
+        trackWrite(1);
+        void appendAuditLog({
+          actorId: currentUser.uid,
+          actorName: currentUser.displayName,
+          targetId: ideaId,
+          targetName: targetIdea.title.slice(0, 80),
+          action: 'IDEA_DELETED',
+          summary: `حذف الفكرة "${targetIdea.title.slice(0, 60)}"`,
+        });
+        showToast('تم حذف الفكرة بنجاح.');
+        return true;
+      } catch (err) {
+        setIdeas(prevIdeas);
+        setFeaturedIdeas(prevFeatured);
+        showToast(
+          formatFirestoreOperationError(err, {
+            actionAr: 'حذف الفكرة',
+            actionEn: 'delete idea',
+            moduleLabelAr: 'قسم الأفكار',
+            moduleLabelEn: 'Ideas',
+          }),
+          'error'
+        );
+        return false;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
+      }
+    },
+    [appendAuditLog, currentUser, featuredIdeas, ideas, showToast]
   );
 
   const createTask = useCallback(
@@ -5436,6 +5700,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     rateIdea,
     toggleFeatureIdea,
     reviewIdea,
+    updateIdea,
+    deleteIdea,
     createTask,
     updateTaskStatus,
     createAnnouncement,

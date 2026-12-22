@@ -1,25 +1,44 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Award,
   BookmarkCheck,
   BookmarkPlus,
   Calendar,
-  ChevronDown,
-  ChevronUp,
+  Check,
+  ClipboardCheck,
+  Clock,
   FileDown,
   Lightbulb,
+  Link2,
   Loader2,
+  MessageCircle,
+  Pencil,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   Send,
   ShieldCheck,
+  Sparkles,
+  Square,
+  CheckSquare,
   Star,
+  Target,
+  Trash2,
   Trophy,
   Users,
+  Wrench,
+  X,
 } from 'lucide-react';
 import {
   getIdeaCategoryMeta,
+  getIdeaContactChannelLabel,
+  getIdeaDecisionMeta,
+  getIdeaDomainMeta,
+  getIdeaRequirementLabel,
   IDEA_CATEGORIES,
+  IDEA_MAX_EVAL_SCORE,
   IDEA_STATUS_META,
 } from '../config/ideaFormFields';
 import { usePortal } from '../context/PortalContext';
@@ -32,6 +51,13 @@ import {
   pickText,
   useLang,
 } from '../lib/i18n';
+import {
+  formatIdeaShortCode,
+  getEvaluationGradeLabel,
+  packQuickIdeaFields,
+  parseAdminEvaluationFromFeedback,
+  parseQuickIdeaDetails,
+} from '../lib/ideaForms';
 import { canCreateIdea } from '../lib/permissions';
 import {
   canAccessDepartment,
@@ -39,7 +65,7 @@ import {
   isAdminUser,
   isDepartmentHead,
 } from '../lib/rbac';
-import type { IdeaCategoryId, IdeaStatus, IdeaSubmission } from '../types/sagb';
+import type { IdeaCategoryId, IdeaSubmission } from '../types/sagb';
 import { isIdeaHallOfFame } from '../lib/gamification';
 import {
   createIdeaHandoffSnapshot,
@@ -50,81 +76,20 @@ import { buildMemberByUidMap } from '../lib/memberIdentity';
 import { ActiveChallengeBanner } from './ActiveChallengeBanner';
 import { AccessLockedView } from './AccessLockedView';
 import { AvatarWithFlame } from './AvatarWithFlame';
+import { EditIdeaModal } from './EditIdeaModal';
+import { IdeaEvaluationModal } from './IdeaEvaluationModal';
 import { MaroonBadgeStrip } from './MemberIdentityRow';
 import { IdeasPdfModal, MAX_PDF_EXPORT_ITEMS } from './IdeasPdfModal';
-import { SuggestIdeaModal } from './SuggestIdeaModal';
+import { SelectedIdeasPrintModal } from './SelectedIdeasPrintReport';
+import {
+  SuggestIdeaModal,
+  type QuickIdeaFormSubmitPayload,
+} from './SuggestIdeaModal';
 
 type ViewTab = 'feed' | 'featured';
 type CategoryFilter = 'all' | IdeaCategoryId;
 
 const RATING_SCALE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
-
-const IdeaReviewInline: React.FC<{
-  idea: IdeaSubmission;
-  onSave: (status: IdeaStatus, feedback: string) => Promise<boolean>;
-}> = ({ idea, onSave }) => {
-  const lang = useLang();
-  const [status, setStatus] = useState<IdeaStatus>(idea.status);
-  const [feedback, setFeedback] = useState(idea.feedback);
-  const [saving, setSaving] = useState(false);
-
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      await onSave(status, feedback);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div className="pt-3 mt-3 border-t border-white/[0.08] space-y-3">
-      <div className="grid sm:grid-cols-3 gap-3">
-        <div>
-          <label className="block text-xs text-zinc-400 mb-1">
-            {pickText(lang, 'تحديث الحالة', 'Update Status')}
-          </label>
-          <select
-            value={status}
-            onChange={(e) => setStatus(e.target.value as IdeaStatus)}
-            className="w-full px-3 py-2 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white focus:border-[#630404]"
-          >
-            <option value="new">{ideaStatusLabel('new', lang)}</option>
-            <option value="reviewing">{ideaStatusLabel('reviewing', lang)}</option>
-            <option value="approved">{ideaStatusLabel('approved', lang)}</option>
-            <option value="rejected">{ideaStatusLabel('rejected', lang)}</option>
-          </select>
-        </div>
-        <div className="sm:col-span-2">
-          <label className="block text-xs text-zinc-400 mb-1">
-            {pickText(lang, 'ملاحظات المراجعة للعضو', 'Reviewer Feedback')}
-          </label>
-          <input
-            type="text"
-            value={feedback}
-            onChange={(e) => setFeedback(e.target.value)}
-            placeholder={pickText(
-              lang,
-              'أضف توجيهات أو سبب الاعتماد / الرفض...',
-              'Add notes or approval/rejection reason...'
-            )}
-            className="w-full px-3 py-2 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404]"
-          />
-        </div>
-      </div>
-      <button
-        type="button"
-        disabled={saving}
-        onClick={() => void handleSave()}
-        className="px-4 py-1.5 rounded-lg bg-white/[0.08] hover:bg-[#630404] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-      >
-        {saving
-          ? pickText(lang, 'جارٍ الحفظ...', 'Saving...')
-          : pickText(lang, 'حفظ المراجعة', 'Save Review')}
-      </button>
-    </div>
-  );
-};
 
 const IdeaRatingBar: React.FC<{
   idea: IdeaSubmission;
@@ -143,7 +108,7 @@ const IdeaRatingBar: React.FC<{
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2">
           <span className="font-bold text-zinc-200">
-            {pickText(lang, 'تقييم الفكرة (من 10):', 'Rate this idea (out of 10):')}
+            {pickText(lang, 'تقييم الفريق (من 10):', 'Team rating (out of 10):')}
           </span>
           {myScore ? (
             <span className="font-bold text-[#B52A2A] tabular-nums">
@@ -194,7 +159,7 @@ const IdeaRatingBar: React.FC<{
               onClick={() => void onRate(score)}
               className={`sagb-act-pop h-9 rounded-lg text-xs font-extrabold tabular-nums border cursor-pointer disabled:opacity-50 disabled:cursor-wait ${
                 isSelected
-                  ? 'sagb-impact-pulse bg-[#630404] border-[#8A0B0B] text-white shadow-[0_0_14px_rgba(99, 4, 4,0.4)]'
+                  ? 'sagb-impact-pulse bg-[#630404] border-[#8A0B0B] text-white shadow-[0_0_14px_rgba(99,4,4,0.4)]'
                   : isFilled
                   ? 'bg-[#630404]/25 border-[#630404]/55 text-white'
                   : 'bg-[#070709] border-white/[0.1] text-zinc-400 hover:border-white/[0.28] hover:text-white'
@@ -234,6 +199,8 @@ export const IdeasDeptView: React.FC = () => {
     rateIdea,
     toggleFeatureIdea,
     reviewIdea,
+    updateIdea,
+    deleteIdea,
     showToast,
     engagementConfig,
     trackIdeaHandoffRollup,
@@ -250,9 +217,14 @@ export const IdeasDeptView: React.FC = () => {
 
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [pdfOpen, setPdfOpen] = useState(false);
+  const [evalTargetIdea, setEvalTargetIdea] = useState<IdeaSubmission | null>(null);
+  const [editTargetIdea, setEditTargetIdea] = useState<IdeaSubmission | null>(null);
+  const [deleteTargetIdea, setDeleteTargetIdea] = useState<IdeaSubmission | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [printTargetIdeas, setPrintTargetIdeas] = useState<IdeaSubmission[] | null>(null);
   const [ratingBusyId, setRatingBusyId] = useState<string | null>(null);
   const [featureBusyId, setFeatureBusyId] = useState<string | null>(null);
-  const [expandedReviewId, setExpandedReviewId] = useState<string | null>(null);
 
   const lang = useLang();
   const isEn = lang === 'en';
@@ -264,14 +236,12 @@ export const IdeasDeptView: React.FC = () => {
     }
   }, [activeTab, hasAccess, loadFeaturedIdeas]);
 
-  if (!hasAccess) {
-    return <AccessLockedView variant="ideas" />;
-  }
-
   const isAdmin = isAdminUser(currentUser);
   const isHead = isDepartmentHead(currentUser, 'ideas');
   const canExport = canExportIdeasPdf(currentUser);
   const canEditIdeas = canCreateIdea(currentUser);
+  const canReviewIdeas = isAdmin || isHead;
+  const canViewSensitiveDetails = isAdmin || isHead || canExport;
 
   const sourceList = activeTab === 'featured' ? featuredIdeas : ideas;
 
@@ -296,12 +266,20 @@ export const IdeasDeptView: React.FC = () => {
         }
       }
       if (!trimmed) return true;
+      const parsedQuick = parseQuickIdeaDetails(idea);
       const catLabel = getIdeaCategoryMeta(idea.category).label.toLowerCase();
+      const domainLabel = parsedQuick.meta
+        ? getIdeaDomainMeta(parsedQuick.meta.domain).label.toLowerCase()
+        : '';
+      const shortCode = formatIdeaShortCode(idea.id).toLowerCase();
       return (
         idea.title.toLowerCase().includes(trimmed) ||
         catLabel.includes(trimmed) ||
+        domainLabel.includes(trimmed) ||
+        shortCode.includes(trimmed) ||
         idea.authorName.toLowerCase().includes(trimmed) ||
-        idea.description.toLowerCase().includes(trimmed)
+        (parsedQuick.meta?.submitterName || '').toLowerCase().includes(trimmed) ||
+        parsedQuick.cleanDescription.toLowerCase().includes(trimmed)
       );
     });
   }, [activeTab, categoryFilter, debouncedSearch, fromDate, sourceList, toDate]);
@@ -310,6 +288,65 @@ export const IdeasDeptView: React.FC = () => {
     () => visibleIdeas.slice(0, MAX_PDF_EXPORT_ITEMS),
     [visibleIdeas]
   );
+
+  const selectedVisibleCount = useMemo(
+    () => visibleIdeas.filter((i) => selectedIds.has(i.id)).length,
+    [visibleIdeas, selectedIds]
+  );
+
+  const allVisibleSelected =
+    visibleIdeas.length > 0 && selectedVisibleCount === visibleIdeas.length;
+
+  if (!hasAccess) {
+    return <AccessLockedView variant="ideas" />;
+  }
+
+  const toggleSelectIdea = (ideaId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(ideaId)) {
+        next.delete(ideaId);
+      } else {
+        next.add(ideaId);
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const idea of visibleIdeas) {
+        next.add(idea.id);
+      }
+      return next;
+    });
+  };
+
+  const handleClearSelection = () => {
+    setSelectedIds(new Set());
+  };
+
+  const handlePrintSelected = () => {
+    if (selectedIds.size === 0) return;
+    const poolMap = new Map<string, IdeaSubmission>();
+    for (const idea of [...ideas, ...featuredIdeas]) {
+      poolMap.set(idea.id, idea);
+    }
+    const chosen: IdeaSubmission[] = [];
+    for (const idea of visibleIdeas) {
+      if (selectedIds.has(idea.id)) {
+        chosen.push(idea);
+        poolMap.delete(idea.id);
+      }
+    }
+    for (const id of selectedIds) {
+      const extra = poolMap.get(id);
+      if (extra) chosen.push(extra);
+    }
+    if (chosen.length === 0) return;
+    setPrintTargetIdeas(chosen);
+  };
 
   const handleOpenPdf = () => {
     if (visibleIdeas.length === 0) return;
@@ -326,16 +363,28 @@ export const IdeasDeptView: React.FC = () => {
     setPdfOpen(true);
   };
 
-  const handleSuggestSubmit = async (payload: {
-    title: string;
-    description: string;
-    category: IdeaCategoryId;
-  }): Promise<boolean> => {
+  const handleSuggestSubmit = async (
+    payload: QuickIdeaFormSubmitPayload
+  ): Promise<boolean> => {
+    const packed = packQuickIdeaFields({
+      submitterName: payload.submitterName,
+      contactChannel: payload.contactChannel,
+      contactHandle: payload.contactHandle,
+      submittedDate: payload.submittedDate,
+      domain: payload.domain,
+      description: payload.description,
+      goalAndAudience: payload.goalAndAudience,
+      executionSummary: payload.executionSummary,
+      requirements: payload.requirements,
+      estimatedDuration: payload.estimatedDuration,
+      uniqueValue: payload.uniqueValue,
+      attachmentsOrNotes: payload.attachmentsOrNotes,
+    });
     return submitIdea({
       title: payload.title,
-      description: payload.description,
-      category: payload.category,
-      goal: '',
+      category: packed.category,
+      description: packed.description,
+      goal: packed.goal,
     });
   };
 
@@ -363,38 +412,40 @@ export const IdeasDeptView: React.FC = () => {
     ? featuredIdeas.length
     : ideas.filter((i) => i.isFeatured).length;
 
+  const isPrintingAny = Boolean(pdfOpen || printTargetIdeas);
+
   return (
     <>
-      <div className={pdfOpen ? 'no-print space-y-6' : 'space-y-6'}>
+      <div className={isPrintingAny ? 'no-print space-y-6 pb-20' : 'space-y-6 pb-20'}>
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2.5 mb-1">
               <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
-                {pickText(lang, 'قسم الأفكار', 'Ideas Department')}
+                {pickText(lang, 'قسم الأفكار – ساجب | فريق TNT', 'Ideas Department – SAGB | TNT')}
               </h2>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold border border-[#630404]/40 bg-[#630404]/12 text-[#630404]">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold border border-[#630404]/40 bg-[#630404]/12 text-[#B52A2A]">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>
                   {isAdmin
                     ? pickText(lang, 'أدمن — تحكم كامل', 'Admin — Full Control')
                     : isHead
-                    ? pickText(lang, 'مدير القسم — صلاحية كاملة هنا فقط', 'Dept Head — Full Access Here')
-                    : pickText(lang, 'عضو — نشر وتقييم', 'Member — Post & Rate')}
+                    ? pickText(lang, 'قائد القسم — صلاحية كاملة هنا', 'Dept Head — Full Access Here')
+                    : pickText(lang, 'عضو — تقديم وتقييم', 'Member — Submit & Rate')}
                 </span>
               </span>
             </div>
             <p className="text-sm text-[#A1A1AA]">
-              {isHead
+              {canReviewIdeas
                 ? pickText(
                     lang,
-                    'يمكنك نشر أفكارك والتفاعل والتقييم ومراجعة أفكار فريقك وتصدير تقرير PDF ضمن قسم الأفكار فقط.',
-                    'You can post your own ideas, rate, review, feature, and export PDF reports strictly inside Ideas.'
+                    'قدّم الأفكار السريعة، وقيّمها عبر نموذج التقييم الإداري المنفصل (من 25)، أو حدّد أفكاراً لطباعتها PDF.',
+                    'Submit quick ideas, evaluate them via the separate admin review form (/25), or select ideas to export PDF.'
                   )
                 : pickText(
                     lang,
-                    'اقترح أفكارك الإبداعية، تفاعل مع أفكار زملائك، وقيّم كل فكرة من 10.',
-                    'Submit creative ideas, collaborate with teammates, and rate every idea out of 10.'
+                    'قدّم فكرتك عبر النموذج السريع، صوّت لأفكار الفريق من 10، وحدّد الأفكار التي ترغب في طباعتها.',
+                    'Submit quick ideas, vote on team ideas out of 10, and select ideas to print.'
                   )}
             </p>
           </div>
@@ -408,10 +459,10 @@ export const IdeasDeptView: React.FC = () => {
                 className="sagb-btn-white sagb-btn-sheen sagb-act-download inline-flex items-center gap-2 px-4 py-2.5 rounded-xl disabled:opacity-45 text-sm font-extrabold cursor-pointer whitespace-nowrap"
               >
                 <FileDown className="w-4 h-4 text-[#630404]" />
-                <span>{pickText(lang, 'طباعة / تصدير PDF', 'Print / Export PDF')}</span>
+                <span>{pickText(lang, 'تقرير أبرز الأفكار PDF', 'Featured PDF')}</span>
               </button>
             )}
-            {(isAdmin || isHead) && (
+            {canReviewIdeas && (
               <button
                 type="button"
                 disabled={visibleIdeas.length === 0}
@@ -443,7 +494,7 @@ export const IdeasDeptView: React.FC = () => {
                 className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-add inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
-                <span>{pickText(lang, 'اقترح فكرة', 'Suggest Idea')}</span>
+                <span>{pickText(lang, 'تقديم فكرة سريعة', 'Submit Quick Idea')}</span>
               </button>
             )}
           </div>
@@ -505,7 +556,7 @@ export const IdeasDeptView: React.FC = () => {
           )}
         </div>
 
-        {/* Filters Toolbar */}
+        {/* Filters + Selection Toolbar */}
         <div className="space-y-3">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             {/* Category Filter */}
@@ -551,7 +602,11 @@ export const IdeasDeptView: React.FC = () => {
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={pickText(lang, 'ابحث بالعنوان أو الكاتب...', 'Search title or author...')}
+                placeholder={pickText(
+                  lang,
+                  'ابحث بالاسم أو الرقم أو المجال...',
+                  'Search title, code, or domain...'
+                )}
                 aria-label={pickText(lang, 'ابحث في الأفكار', 'Search ideas')}
                 className={`w-full ${
                   isEn ? 'pl-9 pr-3' : 'pr-9 pl-3'
@@ -559,6 +614,64 @@ export const IdeasDeptView: React.FC = () => {
               />
             </div>
           </div>
+
+          {/* Selection Controls Bar */}
+          {visibleIdeas.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={allVisibleSelected ? handleClearSelection : handleSelectAllVisible}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--border)] hover:border-[#630404] text-xs font-extrabold text-[var(--text)] transition-colors cursor-pointer"
+                >
+                  {allVisibleSelected ? (
+                    <CheckSquare className="w-4 h-4 text-[#630404] dark:text-red-300" />
+                  ) : (
+                    <Square className="w-4 h-4 opacity-70" />
+                  )}
+                  <span>
+                    {allVisibleSelected
+                      ? pickText(lang, 'إلغاء تحديد الكل', 'Deselect All')
+                      : pickText(lang, 'تحديد الكل', 'Select All')}
+                  </span>
+                </button>
+                {selectedIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearSelection}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#8A0B0B] dark:text-red-300 hover:underline cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>{pickText(lang, 'إلغاء التحديد', 'Clear Selection')}</span>
+                  </button>
+                )}
+                <span className="text-xs font-semibold text-[var(--text)] opacity-70 tabular-nums">
+                  {pickText(
+                    lang,
+                    `المحدد: ${selectedIds.size} من ${visibleIdeas.length}`,
+                    `Selected: ${selectedIds.size} of ${visibleIdeas.length}`
+                  )}
+                </span>
+              </div>
+
+              {selectedIds.size > 0 && (
+                <button
+                  type="button"
+                  onClick={handlePrintSelected}
+                  className="sagb-btn-red sagb-btn-sheen inline-flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>
+                    {pickText(
+                      lang,
+                      `طباعة المحدد (PDF) · ${selectedIds.size}`,
+                      `Print Selected (PDF) · ${selectedIds.size}`
+                    )}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Date-Range Filter for Featured Ideas */}
           {activeTab === 'featured' && (
@@ -632,13 +745,13 @@ export const IdeasDeptView: React.FC = () => {
               {activeTab === 'featured'
                 ? pickText(
                     lang,
-                    'يمكن لمدير قسم الأفكار أو الأدمن حفظ الأفكار المميزة من تبويب «جميع الأفكار».',
+                    'يمكن لقائد قسم الأفكار أو الأدمن حفظ الأفكار المميزة من تبويب «جميع الأفكار».',
                     'The Ideas head or an admin can bookmark standout ideas from the All Ideas tab.'
                   )
                 : pickText(
                     lang,
-                    'كن أول من يشارك فكرة جديدة أو عدّل معايير البحث والتصفية.',
-                    'Be the first to share a new idea or adjust your filters.'
+                    'كن أول من يقدم فكرة جديدة أو عدّل معايير البحث والتصفية.',
+                    'Be the first to submit a quick idea or adjust your filters.'
                   )}
             </p>
             {activeTab === 'feed' && canEditIdeas && (
@@ -648,7 +761,7 @@ export const IdeasDeptView: React.FC = () => {
                 className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-add inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>{pickText(lang, 'اقترح فكرة', 'Suggest Idea')}</span>
+                <span>{pickText(lang, 'تقديم فكرة سريعة', 'Submit Quick Idea')}</span>
               </button>
             )}
           </div>
@@ -658,18 +771,53 @@ export const IdeasDeptView: React.FC = () => {
               const catMeta = getIdeaCategoryMeta(idea.category);
               const statusMeta = IDEA_STATUS_META[idea.status];
               const isFeatured = Boolean(idea.isFeatured);
-              const reviewExpanded = expandedReviewId === idea.id;
+              const isSelected = selectedIds.has(idea.id);
+              const ideaCode = formatIdeaShortCode(idea.id);
+              const parsedQuick = parseQuickIdeaDetails(idea);
+              const meta = parsedQuick.meta;
+              const domainMeta = meta ? getIdeaDomainMeta(meta.domain) : null;
+              const evalData =
+                idea.adminEvaluation || parseAdminEvaluationFromFeedback(idea.feedback, idea.id);
+              const decisionMeta = evalData ? getIdeaDecisionMeta(evalData.decision) : null;
+              const gradeMeta = evalData ? getEvaluationGradeLabel(evalData.totalScore) : null;
+              const showContact = Boolean(
+                meta?.contactHandle &&
+                  (canViewSensitiveDetails || currentUser?.uid === idea.authorId)
+              );
 
               return (
                 <article
                   key={idea.id}
-                  className={`sagb-panel rounded-xl p-5 sm:p-6 transition-colors ${
-                    isFeatured ? 'border-amber-500/40' : ''
+                  className={`sagb-panel rounded-xl p-5 sm:p-6 transition-all ${
+                    isSelected
+                      ? 'ring-2 ring-[#630404] border-[#630404]'
+                      : isFeatured
+                      ? 'border-amber-500/40'
+                      : ''
                   }`}
                 >
-                  {/* Card Header: Author, Category Badge, Publish Date */}
+                  {/* Card Header: Selection Checkbox, Author, Domain/Category, Ref Code, Status */}
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4 pb-3 border-b border-white/[0.06]">
                     <div className="flex items-start gap-3 min-w-0">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isSelected}
+                        aria-label={pickText(
+                          lang,
+                          `تحديد فكرة ${idea.title} للطباعة`,
+                          `Select idea ${idea.title} for print`
+                        )}
+                        onClick={() => toggleSelectIdea(idea.id)}
+                        className={`mt-1 w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#630404] border-[#630404] text-white'
+                            : 'border-[var(--border)] bg-transparent hover:border-[#630404]'
+                        }`}
+                      >
+                        {isSelected && <Check className="w-3.5 h-3.5 text-white stroke-[3]" />}
+                      </button>
+
                       {(() => {
                         const authorMember = memberByUid.get(idea.authorId) || null;
                         return (
@@ -683,30 +831,53 @@ export const IdeasDeptView: React.FC = () => {
                             />
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-sm font-extrabold text-white truncate">
-                                  {idea.authorName}
+                                <span className="text-sm font-extrabold text-white whitespace-normal break-words">
+                                  {meta?.submitterName || idea.authorName}
                                 </span>
-                          <span
-                            className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${catMeta.bgClass} ${catMeta.borderClass} ${catMeta.textClass}`}
-                          >
-                            {ideaCategoryLabel(idea.category, lang, catMeta.label)}
-                          </span>
-                          {isFeatured && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-bold whitespace-nowrap">
-                              <Star className="w-3 h-3 fill-amber-300" />
-                              <span>{pickText(lang, 'فكرة بارزة', 'Featured')}</span>
-                            </span>
-                          )}
-                          {isIdeaHallOfFame(idea, engagementConfig.hallOfFame) && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#5A0A0E] border border-[#6E0C12] text-white text-[11px] font-extrabold whitespace-nowrap">
-                              <Trophy className="w-3 h-3 text-amber-300" />
-                              <span>{pickText(lang, 'صالة الشرف', 'Hall of Fame')}</span>
-                            </span>
-                          )}
+                                <span className="font-mono text-[10px] font-extrabold px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--hover-bg)] text-[var(--text)]">
+                                  {ideaCode}
+                                </span>
+                                {domainMeta ? (
+                                  <span
+                                    className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${domainMeta.badgeClass}`}
+                                  >
+                                    {domainMeta.label}
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${catMeta.bgClass} ${catMeta.borderClass} ${catMeta.textClass}`}
+                                  >
+                                    {ideaCategoryLabel(idea.category, lang, catMeta.label)}
+                                  </span>
+                                )}
+                                {isFeatured && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-bold whitespace-nowrap">
+                                    <Star className="w-3 h-3 fill-amber-300" />
+                                    <span>{pickText(lang, 'فكرة بارزة', 'Featured')}</span>
+                                  </span>
+                                )}
+                                {isIdeaHallOfFame(idea, engagementConfig.hallOfFame) && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#5A0A0E] border border-[#6E0C12] text-white text-[11px] font-extrabold whitespace-nowrap">
+                                    <Trophy className="w-3 h-3 text-amber-300" />
+                                    <span>{pickText(lang, 'صالة الشرف', 'Hall of Fame')}</span>
+                                  </span>
+                                )}
                               </div>
                               <MaroonBadgeStrip member={authorMember} maxBadges={2} compact className="mt-1" />
                               <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#A1A1AA] mt-0.5 tabular-nums">
-                                <span>{formatPortalDateTime(idea.createdAt, lang)}</span>
+                                <span>{meta?.submittedDate || formatPortalDateTime(idea.createdAt, lang)}</span>
+                                {showContact && meta && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="inline-flex items-center gap-1 font-bold text-[var(--text)]">
+                                      <MessageCircle className="w-3 h-3 text-[#630404] dark:text-red-300" />
+                                      <span>
+                                        {getIdeaContactChannelLabel(meta.contactChannel)}:{' '}
+                                        {meta.contactHandle}
+                                      </span>
+                                    </span>
+                                  </>
+                                )}
                                 {isFeatured && idea.featuredAt && (
                                   <>
                                     <span aria-hidden="true">·</span>
@@ -724,11 +895,46 @@ export const IdeasDeptView: React.FC = () => {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <span
-                        className={`px-2.5 py-1 rounded-md border text-[11px] font-bold whitespace-nowrap ${statusMeta.borderClass} ${statusMeta.textClass}`}
-                      >
-                        {ideaStatusLabel(idea.status, lang)}
-                      </span>
+                      {decisionMeta ? (
+                        <span
+                          className={`px-2.5 py-1 rounded-md border text-[11px] font-extrabold whitespace-nowrap ${decisionMeta.badgeClass}`}
+                        >
+                          {decisionMeta.label}
+                        </span>
+                      ) : (
+                        <span
+                          className={`px-2.5 py-1 rounded-md border text-[11px] font-bold whitespace-nowrap ${statusMeta.borderClass} ${statusMeta.textClass}`}
+                        >
+                          {ideaStatusLabel(idea.status, lang)}
+                        </span>
+                      )}
+
+                      {canViewSensitiveDetails && evalData && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-extrabold tabular-nums whitespace-nowrap ${
+                            gradeMeta?.badgeClass || 'border-[#630404]/40 text-[#8A0B0B]'
+                          }`}
+                        >
+                          <Award className="w-3.5 h-3.5" />
+                          <span>
+                            {evalData.totalScore}/{IDEA_MAX_EVAL_SCORE}
+                          </span>
+                        </span>
+                      )}
+
+                      {/* Exact RTL Order: تعديل → حفظ ضمن أبرز الأفكار → حذف */}
+                      {(canReviewIdeas ||
+                        (idea.authorId === currentUser?.uid && canEditIdeas)) && (
+                        <button
+                          type="button"
+                          title={pickText(lang, 'تعديل الفكرة', 'Edit idea')}
+                          aria-label={pickText(lang, `تعديل فكرة ${idea.title}`, `Edit idea ${idea.title}`)}
+                          onClick={() => setEditTargetIdea(idea)}
+                          className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[#630404] hover:text-[#630404] dark:hover:text-red-300 transition-colors cursor-pointer shrink-0"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
 
                       {isHead && (
                         <button
@@ -754,25 +960,115 @@ export const IdeasDeptView: React.FC = () => {
                           )}
                         </button>
                       )}
+
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          title={pickText(lang, 'حذف الفكرة', 'Delete idea')}
+                          aria-label={pickText(lang, `حذف فكرة ${idea.title}`, `Delete idea ${idea.title}`)}
+                          onClick={() => setDeleteTargetIdea(idea)}
+                          className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-[#630404]/40 bg-[#630404]/10 text-[#8A0B0B] dark:text-red-300 hover:bg-[#630404] hover:text-white transition-colors cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  {/* Body: Title + Full Description */}
-                  <div className="space-y-2">
+                  {/* Body: Title + Clean Structured Details */}
+                  <div className="space-y-3">
                     <h3 className="text-lg font-extrabold text-white leading-snug">{idea.title}</h3>
                     <p className="text-sm text-zinc-300 leading-relaxed whitespace-pre-line">
-                      {idea.description}
+                      {parsedQuick.cleanDescription}
                     </p>
-                    {idea.goal && (
-                      <p className="text-xs text-[#A1A1AA] pt-1">
-                        <span className="font-bold text-zinc-300">
-                          {pickText(lang, 'ملاحظات إضافية: ', 'Extra notes: ')}
+
+                    {parsedQuick.goalAndAudience && (
+                      <div className="flex items-start gap-2 text-xs text-zinc-300">
+                        <Target className="w-3.5 h-3.5 text-[#630404] dark:text-red-300 shrink-0 mt-0.5" />
+                        <span>
+                          <span className="font-extrabold text-white">الهدف والفئة المستهدفة: </span>
+                          {parsedQuick.goalAndAudience}
                         </span>
-                        {idea.goal}
-                      </p>
+                      </div>
                     )}
-                    {idea.feedback && (
-                      <div className="mt-2 p-3 rounded-lg bg-[#0F0F13] border border-white/[0.08] text-xs text-zinc-300">
+
+                    {meta && (
+                      <div className="grid sm:grid-cols-2 gap-2.5 pt-1 text-xs">
+                        {meta.executionSummary && (
+                          <div className="p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--hover-bg)]">
+                            <div className="inline-flex items-center gap-1.5 font-extrabold text-[var(--text)] mb-1">
+                              <Wrench className="w-3.5 h-3.5 text-[#630404] dark:text-red-300" />
+                              <span>طريقة التنفيذ</span>
+                            </div>
+                            <p className="text-[var(--text)] opacity-85 leading-relaxed">
+                              {meta.executionSummary}
+                            </p>
+                          </div>
+                        )}
+                        {meta.uniqueValue && (
+                          <div className="p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--hover-bg)]">
+                            <div className="inline-flex items-center gap-1.5 font-extrabold text-[var(--text)] mb-1">
+                              <Sparkles className="w-3.5 h-3.5 text-[#630404] dark:text-red-300" />
+                              <span>القيمة المضافة</span>
+                            </div>
+                            <p className="text-[var(--text)] opacity-85 leading-relaxed">
+                              {meta.uniqueValue}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {meta && (meta.requirements.length > 0 || meta.estimatedDuration || meta.attachmentsOrNotes) && (
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        {meta.estimatedDuration && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--surface)] font-bold text-[var(--text)]">
+                            <Clock className="w-3 h-3 text-[#630404] dark:text-red-300" />
+                            <span>المدة: {meta.estimatedDuration}</span>
+                          </span>
+                        )}
+                        {meta.requirements.map((reqId) => (
+                          <span
+                            key={reqId}
+                            className="px-2 py-1 rounded-md border border-[#630404]/35 bg-[#630404]/10 font-bold text-[var(--text)]"
+                          >
+                            {getIdeaRequirementLabel(reqId)}
+                          </span>
+                        ))}
+                        {meta.attachmentsOrNotes && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--surface)] font-semibold text-[var(--text)] break-all">
+                            <Link2 className="w-3 h-3 text-[#630404] dark:text-red-300 shrink-0" />
+                            <span>{meta.attachmentsOrNotes}</span>
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Administrative Evaluation Summary — Permission-Gated */}
+                    {canViewSensitiveDetails && evalData && (
+                      <div className="p-3 rounded-xl border border-[#C9A962]/45 bg-[#FBF8F1]/8 space-y-1.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-extrabold text-[var(--text)]">
+                            التقييم الإداري: {evalData.totalScore}/{IDEA_MAX_EVAL_SCORE}
+                            {decisionMeta ? ` — ${decisionMeta.label}` : ''}
+                          </span>
+                          {evalData.reviewerName && (
+                            <span className="text-[11px] font-semibold text-[var(--text)] opacity-70">
+                              المراجع: {evalData.reviewerName} · {evalData.reviewDate || '—'}
+                            </span>
+                          )}
+                        </div>
+                        {evalData.decisionRationale && (
+                          <p className="text-[var(--text)] opacity-85 leading-relaxed">
+                            <span className="font-bold">مبررات القرار: </span>
+                            {evalData.decisionRationale}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {canViewSensitiveDetails && idea.feedback && !evalData && (
+                      <div className="p-3 rounded-lg bg-[#0F0F13] border border-white/[0.08] text-xs text-zinc-300">
                         <span className="font-bold text-white">
                           {pickText(lang, 'ملاحظات الإدارة', 'Review notes')}
                           {idea.reviewedBy ? ` (${idea.reviewedBy})` : ''}:{' '}
@@ -782,7 +1078,7 @@ export const IdeasDeptView: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Interactive 1–10 Rating Bar */}
+                  {/* Interactive 1–10 Community Rating Bar */}
                   <IdeaRatingBar
                     idea={idea}
                     myScore={myIdeaVotes[idea.id]}
@@ -790,35 +1086,33 @@ export const IdeasDeptView: React.FC = () => {
                     onRate={(score) => handleRate(idea.id, score)}
                   />
 
-                  {/* Head/Admin Collapsible Review Panel */}
-                  {isHead && (
-                    <div className="mt-3 pt-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedReviewId((prev) => (prev === idea.id ? null : idea.id))
-                        }
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-400 hover:text-white transition-colors cursor-pointer"
-                      >
-                        {reviewExpanded ? (
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        )}
-                        <span>
-                          {reviewExpanded
-                            ? pickText(lang, 'إخفاء مراجعة الحالة', 'Hide status review')
-                            : pickText(lang, 'مراجعة حالة الفكرة', 'Review idea status')}
-                        </span>
-                      </button>
-                      {reviewExpanded && (
-                        <IdeaReviewInline
-                          idea={idea}
-                          onSave={(status, feedback) => reviewIdea(idea.id, status, feedback)}
-                        />
+                  {/* Separate Admin Evaluation & Single-Idea Print Actions */}
+                  <div className="mt-3 pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {canReviewIdeas && (
+                        <button
+                          type="button"
+                          onClick={() => setEvalTargetIdea(idea)}
+                          className="sagb-btn-red sagb-btn-sheen inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer"
+                        >
+                          <ClipboardCheck className="w-3.5 h-3.5" />
+                          <span>
+                            {evalData
+                              ? pickText(lang, 'تعديل التقييم الإداري', 'Edit Admin Evaluation')
+                              : pickText(lang, 'التقييم والمراجعة الإدارية', 'Admin Evaluation Form')}
+                          </span>
+                        </button>
                       )}
                     </div>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => setPrintTargetIdeas([idea])}
+                      className="sagb-btn-white inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-[#630404]" />
+                      <span>{pickText(lang, 'طباعة PDF', 'Print PDF')}</span>
+                    </button>
+                  </div>
                 </article>
               );
             })}
@@ -845,12 +1139,177 @@ export const IdeasDeptView: React.FC = () => {
         )}
       </div>
 
+      {/* Floating Batch Print Action Bar */}
+      <AnimatePresence>
+        {selectedIds.size > 0 && !isPrintingAny && (
+          <motion.div
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 24 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            dir={isEn ? 'ltr' : 'rtl'}
+            className="no-print fixed bottom-5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-xl"
+          >
+            <div
+              data-theme-static="dark"
+              className="px-4 py-3 rounded-2xl border-2 border-[#630404] bg-[#0F0F13]/95 text-white backdrop-blur-md shadow-2xl flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-xl bg-[#630404] text-white font-extrabold text-sm flex items-center justify-center tabular-nums">
+                  {selectedIds.size}
+                </span>
+                <span className="text-sm font-extrabold">
+                  {pickText(
+                    lang,
+                    `تم تحديد ${selectedIds.size} فكرة للطباعة`,
+                    `${selectedIds.size} idea(s) selected`
+                  )}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleClearSelection}
+                  className="px-3 py-2 rounded-xl border border-white/[0.14] text-xs font-bold text-white hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  {pickText(lang, 'إلغاء', 'Clear')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintSelected}
+                  className="sagb-btn-red sagb-btn-sheen sagb-cta-glow inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>{pickText(lang, 'طباعة المحدد (PDF)', 'Print Selected (PDF)')}</span>
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Form 1: Standalone Quick Idea Submission Form */}
       <SuggestIdeaModal
         open={suggestOpen}
+        defaultSubmitterName={currentUser?.displayName || ''}
         onClose={() => setSuggestOpen(false)}
         onSubmit={handleSuggestSubmit}
       />
 
+      {/* Form 2: Standalone Administrative Evaluation & Review Form */}
+      {canReviewIdeas && (
+        <IdeaEvaluationModal
+          idea={evalTargetIdea}
+          defaultReviewerName={currentUser?.displayName || ''}
+          onClose={() => setEvalTargetIdea(null)}
+          onSave={(ideaId, status, feedback) => reviewIdea(ideaId, status, feedback)}
+          onPrintIdea={(idea) => {
+            setEvalTargetIdea(null);
+            setPrintTargetIdeas([idea]);
+          }}
+        />
+      )}
+
+      {/* Edit Idea Modal (Admin / Manager / Author on own idea) */}
+      <EditIdeaModal
+        idea={editTargetIdea}
+        canManageReview={canReviewIdeas}
+        onClose={() => setEditTargetIdea(null)}
+        onSave={(ideaId, payload) => updateIdea(ideaId, payload)}
+      />
+
+      {/* Admin Delete Confirmation Dialog */}
+      <AnimatePresence>
+        {deleteTargetIdea && isAdmin && (
+          <div
+            dir={isEn ? 'ltr' : 'rtl'}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-idea-title"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print"
+          >
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => {
+                if (!deleteBusy) setDeleteTargetIdea(null);
+              }}
+              className="fixed inset-0 bg-black/75 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 8 }}
+              className="relative z-10 w-full max-w-md rounded-2xl sagb-modal-surface shadow-2xl p-6 space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#630404] text-white flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 id="delete-idea-title" className="text-base font-extrabold text-[var(--text)]">
+                    {pickText(lang, 'تأكيد حذف الفكرة', 'Confirm Idea Deletion')}
+                  </h3>
+                  <p className="text-xs text-[var(--text)] opacity-75 mt-1 leading-relaxed">
+                    {pickText(
+                      lang,
+                      `هل أنت متأكد من حذف "${deleteTargetIdea.title}" نهائياً؟ لا يمكن التراجع عن هذا الإجراء.`,
+                      `Are you sure you want to permanently delete "${deleteTargetIdea.title}"? This action cannot be undone.`
+                    )}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
+                <button
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={() => setDeleteTargetIdea(null)}
+                  className="sagb-btn-white px-4 py-2 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-40"
+                >
+                  {pickText(lang, 'إلغاء', 'Cancel')}
+                </button>
+                <button
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={() => {
+                    if (deleteBusy) return;
+                    setDeleteBusy(true);
+                    void deleteIdea(deleteTargetIdea.id).then((ok) => {
+                      setDeleteBusy(false);
+                      if (ok) {
+                        setSelectedIds((prev) => {
+                          if (!prev.has(deleteTargetIdea.id)) return prev;
+                          const next = new Set(prev);
+                          next.delete(deleteTargetIdea.id);
+                          return next;
+                        });
+                        setDeleteTargetIdea(null);
+                      }
+                    });
+                  }}
+                  className="sagb-btn-red px-5 py-2 rounded-xl text-sm font-extrabold cursor-pointer disabled:opacity-60 inline-flex items-center gap-2"
+                >
+                  {deleteBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{pickText(lang, 'حذف نهائي', 'Delete')}</span>
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Selected Ideas RTL Print/PDF Modal */}
+      {printTargetIdeas && printTargetIdeas.length > 0 && (
+        <SelectedIdeasPrintModal
+          ideas={printTargetIdeas}
+          canViewSensitiveDetails={canViewSensitiveDetails}
+          exportedBy={currentUser?.displayName || pickText(lang, 'الإدارة', 'Management')}
+          onClose={() => setPrintTargetIdeas(null)}
+        />
+      )}
+
+      {/* Existing Featured Ideas Summary PDF Modal */}
       {pdfOpen && (
         <IdeasPdfModal
           mode={activeTab === 'featured' ? 'featured' : 'all'}

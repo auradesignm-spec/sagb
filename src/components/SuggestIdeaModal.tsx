@@ -1,47 +1,125 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Lightbulb, Send, X } from 'lucide-react';
-import { IDEA_CATEGORIES } from '../config/ideaFormFields';
-import { ideaCategoryLabel, pickText, useLang } from '../lib/i18n';
-import { suggestIdeaSchema } from '../lib/validation';
-import type { IdeaCategoryId } from '../types/sagb';
+import {
+  Calendar,
+  Check,
+  Info,
+  Lightbulb,
+  Link2,
+  MessageCircle,
+  Send,
+  Sparkles,
+  User,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  IDEA_CONTACT_CHANNELS,
+  IDEA_DOMAINS,
+  IDEA_REQUIREMENTS,
+} from '../config/ideaFormFields';
+import { getTodayIsoDate } from '../lib/ideaForms';
+import { quickIdeaSubmissionSchema } from '../lib/validation';
+import type {
+  IdeaContactChannel,
+  IdeaDomainId,
+  IdeaRequirementId,
+} from '../types/sagb';
+
+export interface QuickIdeaFormSubmitPayload {
+  submitterName: string;
+  contactChannel: IdeaContactChannel;
+  contactHandle: string;
+  submittedDate: string;
+  title: string;
+  domain: IdeaDomainId;
+  description: string;
+  goalAndAudience: string;
+  executionSummary: string;
+  requirements: IdeaRequirementId[];
+  estimatedDuration: string;
+  uniqueValue: string;
+  attachmentsOrNotes: string;
+}
 
 interface SuggestIdeaModalProps {
   open: boolean;
+  defaultSubmitterName?: string;
   onClose: () => void;
-  onSubmit: (payload: {
-    title: string;
-    description: string;
-    category: IdeaCategoryId;
-  }) => Promise<boolean>;
+  onSubmit: (payload: QuickIdeaFormSubmitPayload) => Promise<boolean>;
 }
 
-const IDEA_DRAFT_KEY = 'sagb_idea_draft_v1';
+const IDEA_DRAFT_KEY = 'sagb_idea_draft_v2';
 
-interface StoredIdeaDraft {
+interface StoredQuickDraft {
+  submitterName: string;
+  contactChannel: IdeaContactChannel;
+  contactHandle: string;
   title: string;
+  domain: IdeaDomainId | '';
   description: string;
-  category: IdeaCategoryId | '';
+  goalAndAudience: string;
+  executionSummary: string;
+  requirements: IdeaRequirementId[];
+  estimatedDuration: string;
+  uniqueValue: string;
+  attachmentsOrNotes: string;
 }
 
-function readIdeaDraft(): StoredIdeaDraft {
-  if (typeof window === 'undefined') {
-    return { title: '', description: '', category: '' };
-  }
+function emptyDraft(defaultName = ''): StoredQuickDraft {
+  return {
+    submitterName: defaultName,
+    contactChannel: 'whatsapp',
+    contactHandle: '',
+    title: '',
+    domain: '',
+    description: '',
+    goalAndAudience: '',
+    executionSummary: '',
+    requirements: [],
+    estimatedDuration: '',
+    uniqueValue: '',
+    attachmentsOrNotes: '',
+  };
+}
+
+function readIdeaDraft(defaultName = ''): StoredQuickDraft {
+  if (typeof window === 'undefined') return emptyDraft(defaultName);
   try {
     const raw = window.localStorage.getItem(IDEA_DRAFT_KEY);
-    if (!raw) return { title: '', description: '', category: '' };
-    const parsed = JSON.parse(raw) as Partial<StoredIdeaDraft>;
-    const validCat = IDEA_CATEGORIES.some((c) => c.id === parsed.category)
-      ? (parsed.category as IdeaCategoryId)
+    if (!raw) return emptyDraft(defaultName);
+    const parsed = JSON.parse(raw) as Partial<StoredQuickDraft>;
+    const validChannel: IdeaContactChannel =
+      parsed.contactChannel === 'discord' ? 'discord' : 'whatsapp';
+    const validDomain = IDEA_DOMAINS.some((d) => d.id === parsed.domain)
+      ? (parsed.domain as IdeaDomainId)
       : '';
+    const validReqs = Array.isArray(parsed.requirements)
+      ? parsed.requirements.filter((r): r is IdeaRequirementId =>
+          IDEA_REQUIREMENTS.some((item) => item.id === r)
+        )
+      : [];
     return {
+      submitterName:
+        typeof parsed.submitterName === 'string' && parsed.submitterName.trim()
+          ? parsed.submitterName
+          : defaultName,
+      contactChannel: validChannel,
+      contactHandle: typeof parsed.contactHandle === 'string' ? parsed.contactHandle : '',
       title: typeof parsed.title === 'string' ? parsed.title : '',
+      domain: validDomain,
       description: typeof parsed.description === 'string' ? parsed.description : '',
-      category: validCat,
+      goalAndAudience: typeof parsed.goalAndAudience === 'string' ? parsed.goalAndAudience : '',
+      executionSummary: typeof parsed.executionSummary === 'string' ? parsed.executionSummary : '',
+      requirements: validReqs,
+      estimatedDuration:
+        typeof parsed.estimatedDuration === 'string' ? parsed.estimatedDuration : '',
+      uniqueValue: typeof parsed.uniqueValue === 'string' ? parsed.uniqueValue : '',
+      attachmentsOrNotes:
+        typeof parsed.attachmentsOrNotes === 'string' ? parsed.attachmentsOrNotes : '',
     };
   } catch {
-    return { title: '', description: '', category: '' };
+    return emptyDraft(defaultName);
   }
 }
 
@@ -56,34 +134,51 @@ function clearIdeaDraft(): void {
 
 export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
   open,
+  defaultSubmitterName = '',
   onClose,
   onSubmit,
 }) => {
-  const [title, setTitle] = useState(() => readIdeaDraft().title);
-  const [description, setDescription] = useState(() => readIdeaDraft().description);
-  const [category, setCategory] = useState<IdeaCategoryId | ''>(() => readIdeaDraft().category);
+  const [form, setForm] = useState<StoredQuickDraft>(() => readIdeaDraft(defaultSubmitterName));
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitFailed, setSubmitFailed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const lang = useLang();
-  const isEn = lang === 'en';
   const submittingRef = useRef(false);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Persist draft locally so long ideas are never lost on failure, close, or reload
+  const submittedDate = useMemo(() => getTodayIsoDate(), [open]);
+
+  // Pre-fill submitter name if still empty when opening
+  useEffect(() => {
+    if (!open || !defaultSubmitterName) return;
+    setForm((prev) =>
+      prev.submitterName.trim() ? prev : { ...prev, submitterName: defaultSubmitterName }
+    );
+  }, [open, defaultSubmitterName]);
+
+  // Persist draft locally so users never lose long entries
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const hasContent = Boolean(
+      form.title.trim() ||
+        form.description.trim() ||
+        form.contactHandle.trim() ||
+        form.goalAndAudience.trim() ||
+        form.executionSummary.trim() ||
+        form.requirements.length > 0 ||
+        form.uniqueValue.trim() ||
+        form.attachmentsOrNotes.trim() ||
+        form.domain
+    );
     try {
-      if (!title && !description && !category) {
+      if (!hasContent) {
         window.localStorage.removeItem(IDEA_DRAFT_KEY);
       } else {
-        const draft: StoredIdeaDraft = { title, description, category };
-        window.localStorage.setItem(IDEA_DRAFT_KEY, JSON.stringify(draft));
+        window.localStorage.setItem(IDEA_DRAFT_KEY, JSON.stringify(form));
       }
     } catch {
       // Ignore storage quota errors
     }
-  }, [title, description, category]);
+  }, [form]);
 
   useEffect(() => {
     if (!open) return;
@@ -102,6 +197,26 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
     };
   }, [open, onClose]);
 
+  const setField = <K extends keyof StoredQuickDraft>(key: K, value: StoredQuickDraft[K]) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    if (fieldErrors[key]) {
+      setFieldErrors((prev) => ({ ...prev, [key]: '' }));
+    }
+  };
+
+  const toggleRequirement = (reqId: IdeaRequirementId) => {
+    setForm((prev) => {
+      const exists = prev.requirements.includes(reqId);
+      const next = exists
+        ? prev.requirements.filter((r) => r !== reqId)
+        : [...prev.requirements, reqId];
+      return { ...prev, requirements: next };
+    });
+    if (fieldErrors.requirements) {
+      setFieldErrors((prev) => ({ ...prev, requirements: '' }));
+    }
+  };
+
   const closeKeepingDraft = () => {
     if (submittingRef.current) return;
     setFieldErrors({});
@@ -111,9 +226,7 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
 
   const handleClearDraft = () => {
     if (submittingRef.current) return;
-    setTitle('');
-    setDescription('');
-    setCategory('');
+    setForm(emptyDraft(defaultSubmitterName));
     setFieldErrors({});
     setSubmitFailed(false);
     clearIdeaDraft();
@@ -123,10 +236,19 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
     e.preventDefault();
     if (submittingRef.current) return;
 
-    const parsed = suggestIdeaSchema.safeParse({
-      title: title.trim(),
-      description: description.trim(),
-      category,
+    const parsed = quickIdeaSubmissionSchema.safeParse({
+      submitterName: form.submitterName,
+      contactChannel: form.contactChannel,
+      contactHandle: form.contactHandle,
+      title: form.title,
+      domain: form.domain,
+      description: form.description,
+      goalAndAudience: form.goalAndAudience,
+      executionSummary: form.executionSummary,
+      requirements: form.requirements,
+      estimatedDuration: form.estimatedDuration,
+      uniqueValue: form.uniqueValue,
+      attachmentsOrNotes: form.attachmentsOrNotes,
     });
 
     if (!parsed.success) {
@@ -145,11 +267,12 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      const ok = await onSubmit(parsed.data);
+      const ok = await onSubmit({
+        ...parsed.data,
+        submittedDate,
+      });
       if (ok) {
-        setTitle('');
-        setDescription('');
-        setCategory('');
+        setForm(emptyDraft(defaultSubmitterName));
         setFieldErrors({});
         setSubmitFailed(false);
         clearIdeaDraft();
@@ -163,17 +286,40 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
     }
   };
 
-  const hasDraft = Boolean(title.trim() || description.trim() || category);
+  const hasDraft = Boolean(
+    form.title.trim() ||
+      form.description.trim() ||
+      form.contactHandle.trim() ||
+      form.goalAndAudience.trim() ||
+      form.executionSummary.trim() ||
+      form.requirements.length > 0 ||
+      form.uniqueValue.trim() ||
+      form.attachmentsOrNotes.trim() ||
+      form.domain
+  );
+
+  const selectedChannelMeta =
+    IDEA_CONTACT_CHANNELS.find((c) => c.id === form.contactChannel) || IDEA_CONTACT_CHANNELS[0];
+
+  const inputClass =
+    'w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] text-sm font-medium focus:border-[#630404] focus:outline-none transition-colors';
+
+  const errorText = (key: string) =>
+    fieldErrors[key] ? (
+      <p role="alert" className="mt-1 text-xs font-bold text-[#8A0B0B] dark:text-red-400">
+        {fieldErrors[key]}
+      </p>
+    ) : null;
 
   return (
     <AnimatePresence>
       {open && (
         <div
-          dir={isEn ? 'ltr' : 'rtl'}
+          dir="rtl"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="suggest-idea-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
+          aria-labelledby="quick-idea-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
         >
           <motion.div
             initial={{ opacity: 0 }}
@@ -185,39 +331,37 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
           />
 
           <motion.div
-            initial={{ opacity: 0, scale: 0.94, y: 18 }}
+            initial={{ opacity: 0, scale: 0.95, y: 18 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 10 }}
+            exit={{ opacity: 0, scale: 0.96, y: 10 }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
             onClick={(e) => e.stopPropagation()}
-            className="relative z-10 w-full max-w-xl rounded-2xl sagb-modal-surface shadow-2xl overflow-hidden my-auto"
+            className="relative z-10 w-full max-w-2xl max-h-[92vh] flex flex-col rounded-2xl sagb-modal-surface shadow-2xl overflow-hidden my-auto"
           >
-            <div className="h-1.5 bg-gradient-to-l from-[#8A0B0B] via-[#630404] to-[#3F0202]" />
+            {/* Top Maroon Identity Bar */}
+            <div className="h-1.5 shrink-0 bg-gradient-to-l from-[#8A0B0B] via-[#630404] to-[#3F0202]" />
 
-            <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#630404] text-white flex items-center justify-center shrink-0 shadow-lg shadow-[#630404]/35 sagb-float">
+            {/* Sticky Header */}
+            <div className="shrink-0 px-5 sm:px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-[#630404] text-white flex items-center justify-center shrink-0 shadow-lg shadow-[#630404]/30">
                   <Lightbulb className="w-5 h-5 text-white" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2
-                    id="suggest-idea-modal-title"
-                    className="text-lg font-extrabold text-[var(--text)] leading-tight"
+                    id="quick-idea-modal-title"
+                    className="text-base sm:text-lg font-extrabold text-[var(--text)] leading-tight"
                   >
-                    {pickText(lang, 'اقترح فكرة', 'Suggest an Idea')}
+                    نموذج تقديم فكرة سريعة
                   </h2>
-                  <p className="text-xs text-[var(--text)] opacity-70">
-                    {pickText(
-                      lang,
-                      'شارك فكرتك الإبداعية ليطّلع عليها ويقيّمها فريق قسم الأفكار.',
-                      'Share your creative idea for the Ideas department team to review and rate.'
-                    )}
+                  <p className="text-xs font-semibold text-[var(--text)] opacity-70 truncate">
+                    قسم الأفكار – ساجب | فريق TNT
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                aria-label="إغلاق نافذة اقتراح فكرة"
+                aria-label="إغلاق نموذج تقديم الفكرة"
                 disabled={submitting}
                 onClick={closeKeepingDraft}
                 className="p-2 rounded-xl text-[var(--text)] opacity-70 hover:opacity-100 hover:bg-[var(--hover-bg)] transition-colors cursor-pointer disabled:opacity-40"
@@ -226,184 +370,370 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
               </button>
             </div>
 
-            <form onSubmit={(e) => void handleSubmit(e)} noValidate className="p-6 space-y-5">
-              {/* Idea Title */}
-              <div>
-                <label
-                  htmlFor="suggest-idea-title"
-                  className="block text-sm font-extrabold text-[var(--text)] mb-1.5"
-                >
-                  {pickText(lang, 'عنوان الفكرة', 'Idea Title')}{' '}
-                  <span className="text-[#630404]">*</span>
-                </label>
-                <input
-                  ref={titleInputRef}
-                  id="suggest-idea-title"
-                  type="text"
-                  value={title}
-                  onChange={(e) => {
-                    setTitle(e.target.value);
-                    if (fieldErrors.title) {
-                      setFieldErrors((prev) => ({ ...prev, title: '' }));
-                    }
-                  }}
-                  maxLength={140}
-                  placeholder={pickText(
-                    lang,
-                    'مثال: حملة تفاعلية قصيرة لإطلاق الموسم الجديد',
-                    'e.g. Short interactive campaign for the new season launch'
-                  )}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] text-sm font-semibold focus:border-[#630404] focus:outline-none transition-colors"
-                />
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  {fieldErrors.title ? (
-                    <p role="alert" className="text-xs font-bold text-[#630404]">
-                      {fieldErrors.title}
-                    </p>
-                  ) : (
-                    <span className="text-[11px] text-[var(--text)] opacity-65">
-                      {pickText(
-                        lang,
-                        'عنوان واضح ومباشر يعبّر عن جوهر الفكرة.',
-                        'A clear, concise title that captures the core idea.'
-                      )}
+            {/* Single-page Scrollable Form */}
+            <form
+              onSubmit={(e) => void handleSubmit(e)}
+              noValidate
+              className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-6"
+            >
+              {/* 1. البيانات الأساسية */}
+              <section className="space-y-3.5">
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--border-subtle)]">
+                  <h3 className="inline-flex items-center gap-2 text-sm font-extrabold text-[var(--text)]">
+                    <span className="w-6 h-6 rounded-lg bg-[#630404]/12 border border-[#630404]/35 text-[#630404] dark:text-red-300 flex items-center justify-center">
+                      <User className="w-3.5 h-3.5" />
                     </span>
-                  )}
-                  <span className="text-[11px] text-[var(--text)] opacity-65 tabular-nums">
-                    {title.length}/140
+                    <span>البيانات الأساسية</span>
+                  </h3>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--hover-bg)] text-[11px] font-bold text-[var(--text)] tabular-nums">
+                    <Calendar className="w-3.5 h-3.5 text-[#630404] dark:text-red-300" />
+                    <span>التاريخ: {submittedDate}</span>
                   </span>
                 </div>
-              </div>
 
-              {/* Idea Description */}
-              <div>
-                <label
-                  htmlFor="suggest-idea-description"
-                  className="block text-sm font-extrabold text-[var(--text)] mb-1.5"
-                >
-                  {pickText(lang, 'شرح الفكرة', 'Idea Description')}{' '}
-                  <span className="text-[#630404]">*</span>
-                </label>
-                <textarea
-                  id="suggest-idea-description"
-                  rows={4}
-                  value={description}
-                  onChange={(e) => {
-                    setDescription(e.target.value);
-                    if (fieldErrors.description) {
-                      setFieldErrors((prev) => ({ ...prev, description: '' }));
-                    }
-                  }}
-                  maxLength={2500}
-                  placeholder={pickText(
-                    lang,
-                    'اشرح تفاصيل الفكرة، طريقة تنفيذها، والقيمة المتوقعة للجمهور أو العميل...',
-                    'Describe the idea details, execution plan, and expected value for the audience or client...'
-                  )}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] text-sm focus:border-[#630404] focus:outline-none resize-y transition-colors leading-relaxed"
-                />
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  {fieldErrors.description ? (
-                    <p role="alert" className="text-xs font-bold text-[#630404]">
-                      {fieldErrors.description}
-                    </p>
-                  ) : (
-                    <span className="text-[11px] text-[var(--text)] opacity-65">
-                      {pickText(
-                        lang,
-                        '10 أحرف على الأقل لضمان وضوح الفكرة عند التقييم.',
-                        'At least 10 characters so reviewers can evaluate it clearly.'
-                      )}
+                <div className="grid sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label
+                      htmlFor="qi-submitter-name"
+                      className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
+                    >
+                      الاسم <span className="text-[#630404]">*</span>
+                    </label>
+                    <input
+                      id="qi-submitter-name"
+                      type="text"
+                      value={form.submitterName}
+                      onChange={(e) => setField('submitterName', e.target.value)}
+                      maxLength={80}
+                      placeholder="اسم مقدم الفكرة"
+                      className={inputClass}
+                    />
+                    {errorText('submitterName')}
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-extrabold text-[var(--text)] mb-1.5">
+                      وسيلة التواصل <span className="text-[#630404]">*</span>
                     </span>
-                  )}
-                  <span className="text-[11px] text-[var(--text)] opacity-65 tabular-nums">
-                    {description.length}/2500
-                  </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      {IDEA_CONTACT_CHANNELS.map((ch) => {
+                        const active = form.contactChannel === ch.id;
+                        return (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            onClick={() => setField('contactChannel', ch.id)}
+                            className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border-2 text-xs font-extrabold transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#630404] border-[#630404] text-white'
+                                : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[#630404]/60'
+                            }`}
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>{ch.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-              </div>
 
-              {/* Idea Category — 4 Exact Radio Options */}
-              <fieldset>
-                <legend className="block text-sm font-extrabold text-[var(--text)] mb-2">
-                  {pickText(lang, 'نوع الفكرة', 'Idea Category')}{' '}
-                  <span className="text-[#630404]">*</span>
-                </legend>
-                <div className="grid sm:grid-cols-2 gap-2.5">
-                  {IDEA_CATEGORIES.map((cat) => {
-                    const selected = category === cat.id;
-                    return (
-                      <motion.label
-                        key={cat.id}
-                        whileHover={{ y: -1 }}
-                        whileTap={{ scale: 0.985 }}
-                        className={`flex items-center gap-3 px-3.5 py-3 rounded-xl border-2 transition-colors cursor-pointer select-none ${
-                          selected
-                            ? 'bg-[#630404]/12 border-[#630404] text-[var(--text)] shadow-sm shadow-[#630404]/20'
-                            : 'border-[var(--border)] text-[var(--text)] hover:border-[#630404]/60'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="idea-category"
-                          value={cat.id}
-                          checked={selected}
-                          onChange={() => {
-                            setCategory(cat.id);
-                            if (fieldErrors.category) {
-                              setFieldErrors((prev) => ({ ...prev, category: '' }));
-                            }
-                          }}
-                          className="sr-only"
-                        />
-                        <span
-                          aria-hidden="true"
-                          className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
-                            selected ? 'border-[#630404]' : 'border-[var(--border)]'
+                <div>
+                  <label
+                    htmlFor="qi-contact-handle"
+                    className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
+                  >
+                    بيانات التواصل ({selectedChannelMeta.label}){' '}
+                    <span className="text-[#630404]">*</span>
+                  </label>
+                  <input
+                    id="qi-contact-handle"
+                    type="text"
+                    value={form.contactHandle}
+                    onChange={(e) => setField('contactHandle', e.target.value)}
+                    maxLength={80}
+                    dir="ltr"
+                    placeholder={selectedChannelMeta.placeholder}
+                    className={`${inputClass} text-right`}
+                  />
+                  {errorText('contactHandle')}
+                </div>
+              </section>
+
+              {/* 2. التعريف بالفكرة */}
+              <section className="space-y-3.5">
+                <h3 className="inline-flex items-center gap-2 text-sm font-extrabold text-[var(--text)] pb-1.5 border-b border-[var(--border-subtle)] w-full">
+                  <span className="w-6 h-6 rounded-lg bg-[#630404]/12 border border-[#630404]/35 text-[#630404] dark:text-red-300 flex items-center justify-center">
+                    <Lightbulb className="w-3.5 h-3.5" />
+                  </span>
+                  <span>التعريف بالفكرة</span>
+                </h3>
+
+                <div>
+                  <label
+                    htmlFor="qi-title"
+                    className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
+                  >
+                    اسم الفكرة <span className="text-[#630404]">*</span>
+                  </label>
+                  <input
+                    ref={titleInputRef}
+                    id="qi-title"
+                    type="text"
+                    value={form.title}
+                    onChange={(e) => setField('title', e.target.value)}
+                    maxLength={140}
+                    placeholder="اكتب عنواناً واضحاً ومختصراً للفكرة"
+                    className={inputClass}
+                  />
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <div className="min-w-0">{errorText('title')}</div>
+                    <span className="text-[11px] text-[var(--text)] opacity-60 tabular-nums shrink-0">
+                      {form.title.length}/140
+                    </span>
+                  </div>
+                </div>
+
+                <fieldset>
+                  <legend className="block text-xs font-extrabold text-[var(--text)] mb-2">
+                    المجال <span className="text-[#630404]">*</span>
+                  </legend>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {IDEA_DOMAINS.map((domain) => {
+                      const selected = form.domain === domain.id;
+                      return (
+                        <label
+                          key={domain.id}
+                          className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border-2 text-xs font-bold transition-colors cursor-pointer select-none ${
+                            selected
+                              ? 'bg-[#630404]/12 border-[#630404] text-[var(--text)]'
+                              : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[#630404]/60'
                           }`}
                         >
-                          {selected && (
-                            <motion.span
-                              initial={{ scale: 0 }}
-                              animate={{ scale: 1 }}
-                              transition={{ type: 'spring', stiffness: 500, damping: 25 }}
-                              className="w-2 h-2 rounded-full bg-[#630404]"
-                            />
-                          )}
-                        </span>
-                        <span className="text-sm font-bold leading-none text-[var(--text)]">
-                          {ideaCategoryLabel(cat.id, lang, cat.label)}
-                        </span>
-                      </motion.label>
-                    );
-                  })}
+                          <input
+                            type="radio"
+                            name="idea-domain"
+                            value={domain.id}
+                            checked={selected}
+                            onChange={() => setField('domain', domain.id)}
+                            className="sr-only"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className={`w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                              selected ? 'border-[#630404]' : 'border-[var(--border)]'
+                            }`}
+                          >
+                            {selected && <span className="w-1.5 h-1.5 rounded-full bg-[#630404]" />}
+                          </span>
+                          <span className="leading-snug">{domain.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {errorText('domain')}
+                </fieldset>
+
+                <div>
+                  <label
+                    htmlFor="qi-description"
+                    className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
+                  >
+                    وصف الفكرة والمشكلة التي تعالجها <span className="text-[#630404]">*</span>
+                  </label>
+                  <textarea
+                    id="qi-description"
+                    rows={4}
+                    value={form.description}
+                    onChange={(e) => setField('description', e.target.value)}
+                    maxLength={1200}
+                    placeholder="اشرح الفكرة بوضوح مع توضيح المشكلة أو الحاجة التي تعالجها..."
+                    className={`${inputClass} resize-y leading-relaxed`}
+                  />
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <div className="min-w-0">{errorText('description')}</div>
+                    <span className="text-[11px] text-[var(--text)] opacity-60 tabular-nums shrink-0">
+                      {form.description.length}/1200
+                    </span>
+                  </div>
                 </div>
-                {fieldErrors.category && (
-                  <p role="alert" className="text-xs font-bold text-[#630404] mt-1.5">
-                    {fieldErrors.category}
-                  </p>
-                )}
-              </fieldset>
+
+                <div>
+                  <label
+                    htmlFor="qi-goal-audience"
+                    className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
+                  >
+                    الهدف والفئة المستهدفة <span className="text-[#630404]">*</span>
+                  </label>
+                  <input
+                    id="qi-goal-audience"
+                    type="text"
+                    value={form.goalAndAudience}
+                    onChange={(e) => setField('goalAndAudience', e.target.value)}
+                    maxLength={400}
+                    placeholder="سطر مختصر يوضح الهدف الرئيسي ومن يستفيد من الفكرة"
+                    className={inputClass}
+                  />
+                  {errorText('goalAndAudience')}
+                </div>
+              </section>
+
+              {/* 3. التنفيذ */}
+              <section className="space-y-3.5">
+                <h3 className="inline-flex items-center gap-2 text-sm font-extrabold text-[var(--text)] pb-1.5 border-b border-[var(--border-subtle)] w-full">
+                  <span className="w-6 h-6 rounded-lg bg-[#630404]/12 border border-[#630404]/35 text-[#630404] dark:text-red-300 flex items-center justify-center">
+                    <Wrench className="w-3.5 h-3.5" />
+                  </span>
+                  <span>التنفيذ</span>
+                </h3>
+
+                <div>
+                  <label
+                    htmlFor="qi-execution"
+                    className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
+                  >
+                    طريقة التنفيذ بإيجاز <span className="text-[#630404]">*</span>
+                  </label>
+                  <textarea
+                    id="qi-execution"
+                    rows={2}
+                    value={form.executionSummary}
+                    onChange={(e) => setField('executionSummary', e.target.value)}
+                    maxLength={500}
+                    placeholder="الخطوات الأساسية المقترحة لتنفيذ الفكرة..."
+                    className={`${inputClass} resize-y leading-relaxed`}
+                  />
+                  {errorText('executionSummary')}
+                </div>
+
+                <fieldset>
+                  <legend className="block text-xs font-extrabold text-[var(--text)] mb-2">
+                    المتطلبات الأساسية <span className="text-[#630404]">*</span>{' '}
+                    <span className="font-medium opacity-65">(اختيار متعدد)</span>
+                  </legend>
+                  <div className="flex flex-wrap gap-2">
+                    {IDEA_REQUIREMENTS.map((req) => {
+                      const checked = form.requirements.includes(req.id);
+                      return (
+                        <button
+                          key={req.id}
+                          type="button"
+                          aria-pressed={checked}
+                          onClick={() => toggleRequirement(req.id)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border-2 text-xs font-bold transition-colors cursor-pointer ${
+                            checked
+                              ? 'bg-[#630404] border-[#630404] text-white'
+                              : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[#630404]/60'
+                          }`}
+                        >
+                          {checked && <Check className="w-3.5 h-3.5 text-white" />}
+                          <span>{req.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {errorText('requirements')}
+                </fieldset>
+
+                <div>
+                  <label
+                    htmlFor="qi-duration"
+                    className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
+                  >
+                    المدة المتوقعة <span className="text-[#630404]">*</span>
+                  </label>
+                  <input
+                    id="qi-duration"
+                    type="text"
+                    value={form.estimatedDuration}
+                    onChange={(e) => setField('estimatedDuration', e.target.value)}
+                    maxLength={100}
+                    placeholder="مثال: أسبوعان / شهر / ربع سنة"
+                    className={inputClass}
+                  />
+                  {errorText('estimatedDuration')}
+                </div>
+              </section>
+
+              {/* 4. القيمة المضافة */}
+              <section className="space-y-3">
+                <h3 className="inline-flex items-center gap-2 text-sm font-extrabold text-[var(--text)] pb-1.5 border-b border-[var(--border-subtle)] w-full">
+                  <span className="w-6 h-6 rounded-lg bg-[#630404]/12 border border-[#630404]/35 text-[#630404] dark:text-red-300 flex items-center justify-center">
+                    <Sparkles className="w-3.5 h-3.5" />
+                  </span>
+                  <span>القيمة المضافة</span>
+                </h3>
+                <div>
+                  <label
+                    htmlFor="qi-unique-value"
+                    className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
+                  >
+                    ما الذي يميز هذه الفكرة عن غيرها؟ <span className="text-[#630404]">*</span>
+                  </label>
+                  <textarea
+                    id="qi-unique-value"
+                    rows={2}
+                    value={form.uniqueValue}
+                    onChange={(e) => setField('uniqueValue', e.target.value)}
+                    maxLength={300}
+                    placeholder="أبرز عنصر التميز أو الأثر المباشر الذي تقدمه الفكرة..."
+                    className={`${inputClass} resize-y leading-relaxed`}
+                  />
+                  {errorText('uniqueValue')}
+                </div>
+              </section>
+
+              {/* 5. المرفقات */}
+              <section className="space-y-3">
+                <h3 className="inline-flex items-center gap-2 text-sm font-extrabold text-[var(--text)] pb-1.5 border-b border-[var(--border-subtle)] w-full">
+                  <span className="w-6 h-6 rounded-lg bg-[#630404]/12 border border-[#630404]/35 text-[#630404] dark:text-red-300 flex items-center justify-center">
+                    <Link2 className="w-3.5 h-3.5" />
+                  </span>
+                  <span>المرفقات</span>
+                </h3>
+                <div>
+                  <label
+                    htmlFor="qi-attachments"
+                    className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
+                  >
+                    روابط أو ملاحظات إضافية{' '}
+                    <span className="font-medium opacity-60">(اختياري)</span>
+                  </label>
+                  <input
+                    id="qi-attachments"
+                    type="text"
+                    value={form.attachmentsOrNotes}
+                    onChange={(e) => setField('attachmentsOrNotes', e.target.value)}
+                    maxLength={300}
+                    placeholder="رابط عرض / ملف مرجعي أو أي ملاحظة مختصرة"
+                    className={inputClass}
+                  />
+                  {errorText('attachmentsOrNotes')}
+                </div>
+              </section>
+
+              {/* Footer Notice */}
+              <div className="flex items-start gap-2.5 p-3 rounded-xl border border-[var(--border)] bg-[var(--hover-bg)] text-xs font-semibold text-[var(--text)]">
+                <Info className="w-4 h-4 text-[#630404] dark:text-red-300 shrink-0 mt-0.5" />
+                <p className="leading-relaxed opacity-85">
+                  تنويه: تقديم الفكرة يخضع للدراسة والتقييم من قِبل قسم الأفكار، ولا يعني الاعتماد أو
+                  التنفيذ المباشر.
+                </p>
+              </div>
 
               {submitFailed && (
                 <div
                   role="alert"
-                  className="p-3 rounded-xl border border-[#630404]/45 bg-[#630404]/10 text-xs font-bold text-[#630404]"
+                  className="p-3 rounded-xl border border-[#630404]/45 bg-[#630404]/10 text-xs font-bold text-[#8A0B0B] dark:text-red-300"
                 >
-                  {pickText(
-                    lang,
-                    'لم يتم نشر الفكرة بعد، لكن مسودتك محفوظة بالكامل ولن تضيع. يمكنك تعديل البيانات أو إعادة المحاولة.',
-                    'Your idea could not be published yet, but your full draft is safely saved. Please retry.'
-                  )}
+                  لم يتم إرسال الفكرة بعد، ولكن مسودتك محفوظة بالكامل ولن تضيع. يمكنك إعادة
+                  المحاولة.
                 </div>
               )}
 
-              {fieldErrors.form && (
-                <p role="alert" className="text-xs font-bold text-[#630404]">
-                  {fieldErrors.form}
-                </p>
-              )}
+              {errorText('form')}
 
-              {/* Actions */}
+              {/* Sticky-feel Actions */}
               <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
                 <div>
                   {hasDraft && (
@@ -411,35 +741,31 @@ export const SuggestIdeaModal: React.FC<SuggestIdeaModalProps> = ({
                       type="button"
                       disabled={submitting}
                       onClick={handleClearDraft}
-                      className="text-xs font-semibold text-[var(--text)] opacity-60 hover:opacity-100 hover:underline cursor-pointer disabled:opacity-30"
+                      className="text-xs font-bold text-[var(--text)] opacity-65 hover:opacity-100 hover:underline cursor-pointer disabled:opacity-30"
                     >
-                      {pickText(lang, 'مسح المسودة', 'Clear draft')}
+                      مسح المسودة
                     </button>
                   )}
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2.5">
                   <button
                     type="button"
                     disabled={submitting}
                     onClick={closeKeepingDraft}
                     className="sagb-btn-white px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-40"
                   >
-                    {pickText(lang, 'إغلاق', 'Close')}
+                    إغلاق
                   </button>
-                <motion.button
-                  type="submit"
-                  disabled={submitting}
-                  whileHover={{ y: -1, scale: 1.02 }}
-                  whileTap={{ scale: 0.96 }}
-                  className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-send inline-flex items-center gap-2 px-6 py-2.5 rounded-xl disabled:opacity-60 disabled:cursor-not-allowed text-sm font-extrabold cursor-pointer min-w-[116px] justify-center"
-                >
-                  <Send className="w-4 h-4" />
-                  <span>
-                    {submitting
-                      ? pickText(lang, 'جارٍ النشر...', 'Publishing...')
-                      : pickText(lang, 'نشر', 'Publish')}
-                  </span>
-                </motion.button>
+                  <motion.button
+                    type="submit"
+                    disabled={submitting}
+                    whileHover={{ y: -1, scale: 1.02 }}
+                    whileTap={{ scale: 0.97 }}
+                    className="sagb-btn-red sagb-btn-sheen sagb-cta-glow sagb-act-send inline-flex items-center gap-2 px-6 py-2.5 rounded-xl disabled:opacity-60 disabled:cursor-not-allowed text-sm font-extrabold cursor-pointer min-w-[132px] justify-center"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>{submitting ? 'جارٍ الإرسال...' : 'إرسال الفكرة'}</span>
+                  </motion.button>
                 </div>
               </div>
             </form>

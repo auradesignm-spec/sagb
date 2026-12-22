@@ -36,6 +36,77 @@ export type IdeaStatus = 'new' | 'reviewing' | 'approved' | 'rejected';
 
 export type IdeaCategoryId = 'marketing' | 'entertainment' | 'advertising' | 'educational';
 
+export type IdeaDomainId =
+  | 'tech_innovation'
+  | 'education_dev'
+  | 'community_initiatives'
+  | 'events_activities'
+  | 'admin_org_dev'
+  | 'other';
+
+export type IdeaContactChannel = 'whatsapp' | 'discord';
+
+export type IdeaRequirementId =
+  | 'budget'
+  | 'team'
+  | 'tools'
+  | 'tech_support'
+  | 'external_collab'
+  | 'venue'
+  | 'other';
+
+export type IdeaEvalCriterionId =
+  | 'clarity'
+  | 'creativity'
+  | 'importance'
+  | 'impact'
+  | 'feasibility';
+
+export type IdeaDecisionId =
+  | 'approved_initial'
+  | 'approved_with_edits'
+  | 'return_for_dev'
+  | 'deferred'
+  | 'rejected';
+
+export interface IdeaEvalScores {
+  clarity: number;
+  creativity: number;
+  importance: number;
+  impact: number;
+  feasibility: number;
+}
+
+export interface IdeaQuickMeta {
+  submitterName: string;
+  contactChannel: IdeaContactChannel;
+  contactHandle: string;
+  submittedDate: string;
+  domain: IdeaDomainId;
+  goalAndAudience: string;
+  executionSummary: string;
+  requirements: IdeaRequirementId[];
+  estimatedDuration: string;
+  uniqueValue: string;
+  attachmentsOrNotes: string;
+}
+
+export interface IdeaAdminEvaluation {
+  ideaRef: string;
+  reviewerName: string;
+  reviewDate: string;
+  scores: IdeaEvalScores;
+  totalScore: number;
+  strengths: string;
+  improvements: string;
+  recommendations: string;
+  decision: IdeaDecisionId;
+  decisionRationale: string;
+  headName: string;
+  deputyName: string;
+  approvalDate: string;
+}
+
 export type TaskStatus = 'todo' | 'in_progress' | 'done';
 
 export type TaskPriority = 'high' | 'medium' | 'low';
@@ -352,6 +423,8 @@ export interface IdeaSubmission {
   isFeatured?: boolean;
   featuredAt?: string | null;
   featuredBy?: string | null;
+  quickMeta?: IdeaQuickMeta;
+  adminEvaluation?: IdeaAdminEvaluation;
   createdAt: string;
   updatedAt: string;
 }

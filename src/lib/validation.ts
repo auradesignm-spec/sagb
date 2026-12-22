@@ -58,6 +58,163 @@ export const ideaReviewSchema = z.object({
   feedback: z.string().trim().max(1200, 'يجب ألا تتجاوز الملاحظات 1200 حرف'),
 });
 
+const evalScoreField = z
+  .number({ error: 'اختر درجة من 1 إلى 5' })
+  .int('الدرجة يجب أن تكون رقماً صحيحاً')
+  .min(1, 'الحد الأدنى للدرجة 1')
+  .max(5, 'الحد الأقصى للدرجة 5');
+
+export const quickIdeaSubmissionSchema = z.object({
+  submitterName: z
+    .string()
+    .trim()
+    .min(2, 'اسم مقدم الفكرة مطلوب (حرفين على الأقل)')
+    .max(80, 'يجب ألا يتجاوز الاسم 80 حرفاً'),
+  contactChannel: z.enum(['whatsapp', 'discord'], {
+    error: 'اختر وسيلة التواصل (واتساب أو ديسكورد)',
+  }),
+  contactHandle: z
+    .string()
+    .trim()
+    .min(2, 'أدخل رقم واتساب أو معرف ديسكورد للتواصل')
+    .max(80, 'بيانات التواصل طويلة جداً'),
+  title: z
+    .string()
+    .trim()
+    .min(3, 'اسم الفكرة مطلوب (3 أحرف على الأقل)')
+    .max(140, 'يجب ألا يتجاوز اسم الفكرة 140 حرفاً'),
+  domain: z.enum(
+    [
+      'tech_innovation',
+      'education_dev',
+      'community_initiatives',
+      'events_activities',
+      'admin_org_dev',
+      'other',
+    ],
+    {
+      error: 'اختر مجال الفكرة',
+    }
+  ),
+  description: z
+    .string()
+    .trim()
+    .min(10, 'وصف الفكرة والمشكلة التي تعالجها مطلوب (10 أحرف على الأقل)')
+    .max(1200, 'يجب ألا يتجاوز وصف الفكرة 1200 حرف'),
+  goalAndAudience: z
+    .string()
+    .trim()
+    .min(5, 'اذكر الهدف والفئة المستهدفة في سطر مختصر')
+    .max(400, 'يجب ألا يتجاوز الهدف والفئة المستهدفة 400 حرف'),
+  executionSummary: z
+    .string()
+    .trim()
+    .min(5, 'وضّح طريقة التنفيذ بإيجاز')
+    .max(500, 'يجب ألا تتجاوز طريقة التنفيذ 500 حرف'),
+  requirements: z
+    .array(
+      z.enum([
+        'budget',
+        'team',
+        'tools',
+        'tech_support',
+        'external_collab',
+        'venue',
+        'other',
+      ])
+    )
+    .min(1, 'اختر متطلباً أساسياً واحداً على الأقل'),
+  estimatedDuration: z
+    .string()
+    .trim()
+    .min(2, 'حدد المدة المتوقعة للتنفيذ')
+    .max(100, 'المدة المتوقعة يجب ألا تتجاوز 100 حرف'),
+  uniqueValue: z
+    .string()
+    .trim()
+    .min(5, 'أجب عن سؤال: ما الذي يميز هذه الفكرة عن غيرها؟')
+    .max(300, 'يجب ألا تتجاوز القيمة المضافة 300 حرف'),
+  attachmentsOrNotes: z
+    .string()
+    .trim()
+    .max(300, 'يجب ألا تتجاوز المرفقات أو الملاحظات 300 حرف')
+    .optional()
+    .default(''),
+});
+
+export const ideaAdminEvaluationSchema = z.object({
+  reviewerName: z
+    .string()
+    .trim()
+    .min(2, 'اسم المراجع مطلوب')
+    .max(80, 'يجب ألا يتجاوز اسم المراجع 80 حرفاً'),
+  reviewDate: z
+    .string()
+    .trim()
+    .min(4, 'تاريخ المراجعة مطلوب')
+    .max(32),
+  scores: z.object({
+    clarity: evalScoreField,
+    creativity: evalScoreField,
+    importance: evalScoreField,
+    impact: evalScoreField,
+    feasibility: evalScoreField,
+  }),
+  strengths: z
+    .string()
+    .trim()
+    .max(250, 'يجب ألا تتجاوز نقاط القوة 250 حرفاً')
+    .optional()
+    .default(''),
+  improvements: z
+    .string()
+    .trim()
+    .max(250, 'يجب ألا تتجاوز جوانب التطوير 250 حرفاً')
+    .optional()
+    .default(''),
+  recommendations: z
+    .string()
+    .trim()
+    .max(250, 'يجب ألا تتجاوز التوصيات 250 حرفاً')
+    .optional()
+    .default(''),
+  decision: z.enum(
+    [
+      'approved_initial',
+      'approved_with_edits',
+      'return_for_dev',
+      'deferred',
+      'rejected',
+    ],
+    {
+      error: 'اختر القرار الإداري',
+    }
+  ),
+  decisionRationale: z
+    .string()
+    .trim()
+    .min(3, 'اذكر مبررات القرار الإداري')
+    .max(320, 'يجب ألا تتجاوز مبررات القرار 320 حرفاً'),
+  headName: z
+    .string()
+    .trim()
+    .max(80, 'يجب ألا يتجاوز اسم رئيس القسم 80 حرفاً')
+    .optional()
+    .default(''),
+  deputyName: z
+    .string()
+    .trim()
+    .max(80, 'يجب ألا يتجاوز اسم نائب رئيس القسم 80 حرفاً')
+    .optional()
+    .default(''),
+  approvalDate: z
+    .string()
+    .trim()
+    .max(32)
+    .optional()
+    .default(''),
+});
+
 export const awardPointsSchema = z.object({
   targetUserId: z.string().trim().min(1, 'اختر العضو أولاً').max(128),
   delta: z

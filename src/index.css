@@ -2093,6 +2093,18 @@ html.light .sagb-pdf-doc .sagb-pdf-index {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
+
+  .sagb-print-page {
+    padding: 0 !important;
+    margin: 0 !important;
+    break-after: page !important;
+    page-break-after: always !important;
+  }
+
+  .sagb-print-page:last-child {
+    break-after: auto !important;
+    page-break-after: auto !important;
+  }
 }
 
 /* =====================================================================
