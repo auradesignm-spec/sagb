@@ -33,7 +33,7 @@ import {
   deleteObject,
   getDownloadURL,
   ref as storageRef,
-  uploadBytes,
+  uploadBytesResumable,
 } from 'firebase/storage';
 import { INITIAL_DEPARTMENTS } from '../data/seedData';
 import {
@@ -101,6 +101,12 @@ import {
 } from '../lib/avatarAccessories';
 import { IDEA_CATEGORIES } from '../config/ideaFormFields';
 import { ideaRatingSchema, sanitizePlainText, suggestIdeaSchema } from '../lib/validation';
+import {
+  canModerateMember,
+  computeSuspendedUntilIso,
+  moderationReasonSchema,
+  type SuspendDurationKey,
+} from '../lib/memberModeration';
 import {
   computeNextStreak,
   engagementConfigSchema,
@@ -253,6 +259,17 @@ interface PortalContextValue {
   ) => Promise<{ ok: boolean; error?: string }>;
   loadMemberPrivateInfo: (uid: string) => Promise<MemberPrivateInfo | null>;
   adminUpdateMemberProfile: (input: AdminUpdateMemberInput) => Promise<{ ok: boolean; error?: string }>;
+  suspendMember: (
+    uid: string,
+    reason: string,
+    duration: SuspendDurationKey
+  ) => Promise<{ ok: boolean; error?: string }>;
+  banMember: (uid: string, reason: string) => Promise<{ ok: boolean; error?: string }>;
+  restoreMember: (uid: string) => Promise<{ ok: boolean; error?: string }>;
+  deleteMemberAccount: (
+    uid: string,
+    options?: { alsoBan?: boolean; reason?: string }
+  ) => Promise<{ ok: boolean; error?: string }>;
   branding: SiteBranding;
   resolvedLogoUrl: string;
   hasLocalLogo: boolean;
@@ -461,6 +478,21 @@ function mapMemberDoc(data: Record<string, unknown>): MemberProfile {
       ? { lastActiveDay: data.lastActiveDay }
       : {}),
     ...(data.lastActiveAt ? { lastActiveAt: normalizeTimestamp(data.lastActiveAt) } : {}),
+    ...(typeof data.moderationReason === 'string' && data.moderationReason.trim()
+      ? { moderationReason: data.moderationReason.trim() }
+      : {}),
+    ...(data.suspendedUntil !== undefined
+      ? {
+          suspendedUntil: data.suspendedUntil ? normalizeTimestamp(data.suspendedUntil) : null,
+        }
+      : {}),
+    ...(data.moderatedAt ? { moderatedAt: normalizeTimestamp(data.moderatedAt) } : {}),
+    ...(typeof data.moderatedBy === 'string' && data.moderatedBy
+      ? { moderatedBy: data.moderatedBy }
+      : {}),
+    ...(typeof data.moderatedByName === 'string' && data.moderatedByName
+      ? { moderatedByName: data.moderatedByName }
+      : {}),
     createdAt: normalizeTimestamp(data.createdAt),
     updatedAt: normalizeTimestamp(data.updatedAt),
   };
@@ -1033,6 +1065,44 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         let profile: MemberProfile;
         if (!profileSnap.exists()) {
+          // Enforce banned_users registry even if an admin deleted the member's profile doc
+          if (!isBootstrapAdmin) {
+            try {
+              const banSnap = await getDoc(doc(db, 'banned_users', user.uid));
+              if (banSnap.exists()) {
+                const banData = banSnap.data() as Record<string, unknown>;
+                const bannedProfile: MemberProfile = {
+                  uid: user.uid,
+                  displayName: String(banData.displayName || user.displayName || user.email?.split('@')[0] || 'مستخدم محظور'),
+                  title: 'حساب محظور',
+                  email: user.email || undefined,
+                  role: 'member',
+                  approvalStatus: 'banned',
+                  onboardingCompleted: true,
+                  onboardingStatus: 'rejected',
+                  points: 0,
+                  departmentIds: [],
+                  headDepartmentIds: [],
+                  writeDepartmentIds: [],
+                  achievements: [],
+                  moderationReason:
+                    typeof banData.reason === 'string' ? banData.reason : undefined,
+                  moderatedByName:
+                    typeof banData.bannedByName === 'string' ? banData.bannedByName : undefined,
+                  moderatedAt: banData.createdAt ? normalizeTimestamp(banData.createdAt) : undefined,
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                };
+                setCurrentUser(bannedProfile);
+                setSessionMode('firebase');
+                setMyJoinRequest(null);
+                return;
+              }
+            } catch {
+              // Ignore if banned_users lookup fails transiently
+            }
+          }
+
           const chosenName = pendingDisplayNameRef.current;
           pendingDisplayNameRef.current = null;
           const chosenTitle = sanitizePlainText(
@@ -1147,7 +1217,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           // Only fall back to Auth photoURL if Firestore has no photoURL yet, and clear stale local cache.
           if (profile.photoURL) {
             clearLocalAvatar(user.uid);
-          } else if (user.photoURL && user.photoURL.trim()) {
+          } else if (!profile.photoUpdatedAt && user.photoURL && user.photoURL.trim()) {
             profile = { ...profile, photoURL: user.photoURL.trim().slice(0, MAX_PHOTO_URL_LENGTH) };
           }
 
@@ -2226,20 +2296,50 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const preparedExt = typeof input === 'string' ? 'jpg' : input.extension;
       const preparedContentType = typeof input === 'string' ? 'image/jpeg' : input.contentType;
 
-      // 1) Primary persistent cloud upload: Firebase Storage (owner-scoped versioned path)
+      // 1) Primary persistent cloud upload: Firebase Storage (owner-scoped versioned path, 7s cap)
+      let storageErrorCode = '';
       if (preparedBlob) {
         try {
           const objectPath = buildAvatarStoragePath(fbUser.uid, preparedExt, Date.now());
           const fileRef = storageRef(storage, objectPath);
-          await uploadBytes(fileRef, preparedBlob, {
+          const task = uploadBytesResumable(fileRef, preparedBlob, {
             contentType: preparedContentType,
             cacheControl: 'public,max-age=31536000,immutable',
+          });
+          await new Promise<void>((resolve, reject) => {
+            const timer = window.setTimeout(() => {
+              try {
+                task.cancel();
+              } catch {
+                // Ignore cancel error
+              }
+              reject(new Error('storage/timeout'));
+            }, 7000);
+            task.on(
+              'state_changed',
+              undefined,
+              (err) => {
+                window.clearTimeout(timer);
+                reject(err);
+              },
+              () => {
+                window.clearTimeout(timer);
+                resolve();
+              }
+            );
           });
           const downloadUrl = await getDownloadURL(fileRef);
           clearLocalAvatar(fbUser.uid);
           return { ok: true, url: downloadUrl, storageProvider: 'firebase' };
         } catch (storageErr) {
-          console.warn('[SAGB Storage] Avatar upload fell back from Firebase Storage:', storageErr);
+          storageErrorCode =
+            (storageErr as { code?: string; message?: string })?.code ||
+            (storageErr as { message?: string })?.message ||
+            'unknown';
+          console.warn(
+            '[SAGB Storage] Avatar upload fell back from Firebase Storage:',
+            storageErrorCode
+          );
         }
       }
 
@@ -2518,6 +2618,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             if (data.approvalStatus === 'approved' && target.approvalStatus !== 'approved') {
               memberUpdate.onboardingStatus = 'approved';
               memberUpdate.onboardingCompleted = true;
+              memberUpdate.moderationReason = '';
+              memberUpdate.suspendedUntil = null;
             }
           }
           coreBatch.update(doc(db, 'members', data.uid), memberUpdate);
@@ -3311,6 +3413,487 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     },
     [appendAuditLog, currentUser, joinRequests, showToast]
+  );
+
+  const resolveTargetEmailForGuard = useCallback(
+    async (uid: string): Promise<string | undefined> => {
+      const m = members.find((item) => item.uid === uid);
+      if (m?.email) return m.email;
+      const jr = joinRequests.find((item) => item.uid === uid);
+      if (jr?.email) return jr.email;
+      try {
+        const priv = await getDoc(doc(db, 'users', uid, 'private', 'info'));
+        if (priv.exists()) {
+          const email = priv.data()?.email;
+          if (typeof email === 'string' && email.trim()) return email.trim();
+        }
+      } catch {
+        // Non-blocking fallback
+      }
+      return undefined;
+    },
+    [joinRequests, members]
+  );
+
+  const suspendMember = useCallback(
+    async (
+      targetUid: string,
+      rawReason: string,
+      duration: SuspendDurationKey
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!fbUser || !currentUser || currentUser.role !== 'admin') {
+        return { ok: false, error: 'هذا الإجراء مخصص لمديري النظام (الأدمن) فقط.' };
+      }
+      const parsedReason = moderationReasonSchema.safeParse(rawReason);
+      if (!parsedReason.success) {
+        return { ok: false, error: parsedReason.error.issues[0]?.message || 'سبب التوقيف غير صالح.' };
+      }
+      const targetEmail = await resolveTargetEmailForGuard(targetUid);
+      const guard = canModerateMember(currentUser, targetUid, targetEmail);
+      if (!guard.allowed) {
+        return { ok: false, error: guard.reasonAr || 'لا يمكن توقيف هذا الحساب.' };
+      }
+
+      const lockKey = `moderate:${targetUid}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return { ok: false, error: 'جارٍ تنفيذ إجراء على هذا الحساب بالفعل.' };
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
+      const targetMember = members.find((m) => m.uid === targetUid);
+      const targetJr = joinRequests.find((r) => r.uid === targetUid);
+      const targetName = targetMember?.displayName || targetJr?.displayName || targetUid;
+      const cleanReason = sanitizePlainText(parsedReason.data).slice(0, 400);
+      const suspendedUntilIso = computeSuspendedUntilIso(duration);
+      const nowIso = new Date().toISOString();
+
+      try {
+        const batch = writeBatch(db);
+        if (targetMember) {
+          batch.update(doc(db, 'members', targetUid), {
+            approvalStatus: 'suspended',
+            moderationReason: cleanReason,
+            suspendedUntil: suspendedUntilIso,
+            moderatedAt: serverTimestamp(),
+            moderatedBy: currentUser.uid,
+            moderatedByName: currentUser.displayName,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        if (targetJr) {
+          batch.update(doc(db, 'join_requests', targetUid), {
+            status: 'suspended',
+            adminNote: cleanReason,
+            reviewedBy: currentUser.displayName,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+        trackWrite((targetMember ? 1 : 0) + (targetJr ? 1 : 0));
+
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.uid === targetUid
+              ? {
+                  ...m,
+                  approvalStatus: 'suspended',
+                  moderationReason: cleanReason,
+                  suspendedUntil: suspendedUntilIso,
+                  moderatedAt: nowIso,
+                  moderatedBy: currentUser.uid,
+                  moderatedByName: currentUser.displayName,
+                  updatedAt: nowIso,
+                }
+              : m
+          )
+        );
+        setJoinRequests((prev) =>
+          prev.map((r) =>
+            r.uid === targetUid
+              ? { ...r, status: 'suspended', adminNote: cleanReason, reviewedBy: currentUser.displayName, updatedAt: nowIso }
+              : r
+          )
+        );
+
+        await appendAuditLog({
+          actorId: currentUser.uid,
+          actorName: currentUser.displayName,
+          targetId: targetUid,
+          targetName,
+          action: 'MEMBER_SUSPENDED',
+          summary: cleanReason
+            ? `توقيف مؤقت للحساب — ${cleanReason}`
+            : 'توقيف مؤقت للحساب',
+        });
+        showToast(`تم توقيف حساب ${targetName} مؤقتاً.`, 'info');
+        return { ok: true };
+      } catch (err) {
+        console.error('suspendMember failed:', err);
+        return { ok: false, error: 'تعذّر توقيف الحساب حالياً. تأكد من نشر أحدث قواعد Firestore.' };
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
+      }
+    },
+    [appendAuditLog, currentUser, fbUser, joinRequests, members, resolveTargetEmailForGuard, showToast]
+  );
+
+  const banMember = useCallback(
+    async (
+      targetUid: string,
+      rawReason: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!fbUser || !currentUser || currentUser.role !== 'admin') {
+        return { ok: false, error: 'هذا الإجراء مخصص لمديري النظام (الأدمن) فقط.' };
+      }
+      const parsedReason = moderationReasonSchema.safeParse(rawReason);
+      if (!parsedReason.success) {
+        return { ok: false, error: parsedReason.error.issues[0]?.message || 'سبب الحظر غير صالح.' };
+      }
+      const targetEmail = await resolveTargetEmailForGuard(targetUid);
+      const guard = canModerateMember(currentUser, targetUid, targetEmail);
+      if (!guard.allowed) {
+        return { ok: false, error: guard.reasonAr || 'لا يمكن حظر هذا الحساب.' };
+      }
+
+      const lockKey = `moderate:${targetUid}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return { ok: false, error: 'جارٍ تنفيذ إجراء على هذا الحساب بالفعل.' };
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
+      const targetMember = members.find((m) => m.uid === targetUid);
+      const targetJr = joinRequests.find((r) => r.uid === targetUid);
+      const targetName = targetMember?.displayName || targetJr?.displayName || targetUid;
+      const cleanReason = sanitizePlainText(parsedReason.data).slice(0, 400);
+      const nowIso = new Date().toISOString();
+
+      try {
+        const batch = writeBatch(db);
+        let writes = 0;
+
+        const banDoc: Record<string, unknown> = {
+          uid: targetUid,
+          displayName: targetName.slice(0, 80),
+          reason: cleanReason,
+          bannedBy: currentUser.uid,
+          bannedByName: currentUser.displayName.slice(0, 80),
+          createdAt: serverTimestamp(),
+        };
+        if (targetEmail) banDoc.email = targetEmail.slice(0, 160);
+        batch.set(doc(db, 'banned_users', targetUid), banDoc);
+        writes += 1;
+
+        if (targetMember) {
+          batch.update(doc(db, 'members', targetUid), {
+            role: 'member',
+            approvalStatus: 'banned',
+            departmentIds: [],
+            assignedDepartments: [],
+            headDepartmentIds: [],
+            writeDepartmentIds: [],
+            moderationReason: cleanReason,
+            suspendedUntil: null,
+            moderatedAt: serverTimestamp(),
+            moderatedBy: currentUser.uid,
+            moderatedByName: currentUser.displayName,
+            updatedAt: serverTimestamp(),
+          });
+          writes += 1;
+        }
+        if (targetJr) {
+          batch.update(doc(db, 'join_requests', targetUid), {
+            status: 'banned',
+            adminNote: cleanReason,
+            reviewedBy: currentUser.displayName,
+            updatedAt: serverTimestamp(),
+          });
+          writes += 1;
+        }
+
+        // Remove admin marker and all department memberships
+        batch.delete(doc(db, 'admins', targetUid));
+        writes += 1;
+
+        for (const dept of departments) {
+          batch.delete(doc(db, 'departments', dept.id, 'members', targetUid));
+          writes += 1;
+          if (dept.headIds.includes(targetUid)) {
+            batch.update(doc(db, 'departments', dept.id), {
+              headIds: dept.headIds.filter((id) => id !== targetUid),
+              updatedAt: serverTimestamp(),
+            });
+            writes += 1;
+          }
+        }
+
+        await batch.commit();
+        trackWrite(writes);
+
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.uid === targetUid
+              ? {
+                  ...m,
+                  role: 'member',
+                  approvalStatus: 'banned',
+                  departmentIds: [],
+                  assignedDepartments: [],
+                  headDepartmentIds: [],
+                  writeDepartmentIds: [],
+                  moderationReason: cleanReason,
+                  suspendedUntil: null,
+                  moderatedAt: nowIso,
+                  moderatedBy: currentUser.uid,
+                  moderatedByName: currentUser.displayName,
+                  updatedAt: nowIso,
+                }
+              : m
+          )
+        );
+        setJoinRequests((prev) =>
+          prev.map((r) =>
+            r.uid === targetUid
+              ? { ...r, status: 'banned', adminNote: cleanReason, reviewedBy: currentUser.displayName, updatedAt: nowIso }
+              : r
+          )
+        );
+        setDepartments((prev) =>
+          prev.map((d) =>
+            d.headIds.includes(targetUid)
+              ? { ...d, headIds: d.headIds.filter((id) => id !== targetUid), updatedAt: nowIso }
+              : d
+          )
+        );
+
+        await appendAuditLog({
+          actorId: currentUser.uid,
+          actorName: currentUser.displayName,
+          targetId: targetUid,
+          targetName,
+          action: 'MEMBER_BANNED',
+          summary: cleanReason
+            ? `حظر نهائي وإلغاء كافة الصلاحيات — ${cleanReason}`
+            : 'حظر نهائي وإلغاء كافة الصلاحيات',
+        });
+        showToast(`تم حظر حساب ${targetName} نهائياً وسحب صلاحياته.`, 'info');
+        return { ok: true };
+      } catch (err) {
+        console.error('banMember failed:', err);
+        return { ok: false, error: 'تعذّر حظر الحساب حالياً. تأكد من نشر أحدث قواعد Firestore.' };
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
+      }
+    },
+    [appendAuditLog, currentUser, departments, fbUser, joinRequests, members, resolveTargetEmailForGuard, showToast]
+  );
+
+  const restoreMember = useCallback(
+    async (targetUid: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!fbUser || !currentUser || currentUser.role !== 'admin') {
+        return { ok: false, error: 'هذا الإجراء مخصص لمديري النظام (الأدمن) فقط.' };
+      }
+      const targetEmail = await resolveTargetEmailForGuard(targetUid);
+      const guard = canModerateMember(currentUser, targetUid, targetEmail);
+      if (!guard.allowed) {
+        return { ok: false, error: guard.reasonAr || 'لا يمكن تنفيذ هذا الإجراء.' };
+      }
+
+      const lockKey = `moderate:${targetUid}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return { ok: false, error: 'جارٍ تنفيذ إجراء على هذا الحساب بالفعل.' };
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
+      const targetMember = members.find((m) => m.uid === targetUid);
+      const targetJr = joinRequests.find((r) => r.uid === targetUid);
+      const targetName = targetMember?.displayName || targetJr?.displayName || targetUid;
+      const nowIso = new Date().toISOString();
+      const wasBanned = targetMember?.approvalStatus === 'banned' || targetJr?.status === 'banned';
+
+      try {
+        const batch = writeBatch(db);
+        let writes = 0;
+
+        batch.delete(doc(db, 'banned_users', targetUid));
+        writes += 1;
+
+        if (targetMember) {
+          batch.update(doc(db, 'members', targetUid), {
+            approvalStatus: 'approved',
+            onboardingStatus: 'approved',
+            onboardingCompleted: true,
+            moderationReason: '',
+            suspendedUntil: null,
+            moderatedAt: serverTimestamp(),
+            moderatedBy: currentUser.uid,
+            moderatedByName: currentUser.displayName,
+            updatedAt: serverTimestamp(),
+          });
+          writes += 1;
+        }
+        if (targetJr) {
+          batch.update(doc(db, 'join_requests', targetUid), {
+            status: 'approved',
+            adminNote: '',
+            reviewedBy: currentUser.displayName,
+            updatedAt: serverTimestamp(),
+          });
+          writes += 1;
+        }
+
+        await batch.commit();
+        trackWrite(writes);
+
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.uid === targetUid
+              ? {
+                  ...m,
+                  approvalStatus: 'approved',
+                  onboardingStatus: 'approved',
+                  onboardingCompleted: true,
+                  moderationReason: undefined,
+                  suspendedUntil: null,
+                  moderatedAt: nowIso,
+                  moderatedBy: currentUser.uid,
+                  moderatedByName: currentUser.displayName,
+                  updatedAt: nowIso,
+                }
+              : m
+          )
+        );
+        setJoinRequests((prev) =>
+          prev.map((r) =>
+            r.uid === targetUid
+              ? { ...r, status: 'approved', adminNote: '', reviewedBy: currentUser.displayName, updatedAt: nowIso }
+              : r
+          )
+        );
+
+        await appendAuditLog({
+          actorId: currentUser.uid,
+          actorName: currentUser.displayName,
+          targetId: targetUid,
+          targetName,
+          action: wasBanned ? 'MEMBER_UNBANNED' : 'MEMBER_REACTIVATED',
+          summary: wasBanned ? 'فك الحظر وإعادة تفعيل العضو' : 'رفع التوقيف وإعادة تفعيل العضو',
+        });
+        showToast(`تمت إعادة تفعيل حساب ${targetName} بنجاح.`, 'success');
+        return { ok: true };
+      } catch (err) {
+        console.error('restoreMember failed:', err);
+        return { ok: false, error: 'تعذّر إعادة تفعيل الحساب حالياً.' };
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
+      }
+    },
+    [appendAuditLog, currentUser, fbUser, joinRequests, members, resolveTargetEmailForGuard, showToast]
+  );
+
+  const deleteMemberAccount = useCallback(
+    async (
+      targetUid: string,
+      options?: { alsoBan?: boolean; reason?: string }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!fbUser || !currentUser || currentUser.role !== 'admin') {
+        return { ok: false, error: 'هذا الإجراء مخصص لمديري النظام (الأدمن) فقط.' };
+      }
+      const targetEmail = await resolveTargetEmailForGuard(targetUid);
+      const guard = canModerateMember(currentUser, targetUid, targetEmail);
+      if (!guard.allowed) {
+        return { ok: false, error: guard.reasonAr || 'لا يمكن حذف هذا الحساب.' };
+      }
+
+      const lockKey = `moderate:${targetUid}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return { ok: false, error: 'جارٍ تنفيذ إجراء على هذا الحساب بالفعل.' };
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
+      const targetMember = members.find((m) => m.uid === targetUid);
+      const targetJr = joinRequests.find((r) => r.uid === targetUid);
+      const targetName = targetMember?.displayName || targetJr?.displayName || targetUid;
+      const cleanReason = sanitizePlainText(options?.reason || '').slice(0, 400);
+      const nowIso = new Date().toISOString();
+
+      try {
+        const batch = writeBatch(db);
+        let writes = 0;
+
+        if (options?.alsoBan) {
+          const banDoc: Record<string, unknown> = {
+            uid: targetUid,
+            displayName: targetName.slice(0, 80),
+            reason: cleanReason || 'حذف مع حظر من إدارة ساجب',
+            bannedBy: currentUser.uid,
+            bannedByName: currentUser.displayName.slice(0, 80),
+            createdAt: serverTimestamp(),
+          };
+          if (targetEmail) banDoc.email = targetEmail.slice(0, 160);
+          batch.set(doc(db, 'banned_users', targetUid), banDoc);
+          writes += 1;
+        }
+
+        batch.delete(doc(db, 'members', targetUid));
+        batch.delete(doc(db, 'join_requests', targetUid));
+        batch.delete(doc(db, 'users', targetUid, 'private', 'info'));
+        batch.delete(doc(db, 'admins', targetUid));
+        writes += 4;
+
+        for (const dept of departments) {
+          batch.delete(doc(db, 'departments', dept.id, 'members', targetUid));
+          writes += 1;
+          if (dept.headIds.includes(targetUid)) {
+            batch.update(doc(db, 'departments', dept.id), {
+              headIds: dept.headIds.filter((id) => id !== targetUid),
+              updatedAt: serverTimestamp(),
+            });
+            writes += 1;
+          }
+        }
+
+        await batch.commit();
+        trackWrite(writes);
+
+        setMembers((prev) => prev.filter((m) => m.uid !== targetUid));
+        setJoinRequests((prev) => prev.filter((r) => r.uid !== targetUid));
+        setDepartments((prev) =>
+          prev.map((d) =>
+            d.headIds.includes(targetUid)
+              ? { ...d, headIds: d.headIds.filter((id) => id !== targetUid), updatedAt: nowIso }
+              : d
+          )
+        );
+
+        await appendAuditLog({
+          actorId: currentUser.uid,
+          actorName: currentUser.displayName,
+          targetId: targetUid,
+          targetName,
+          action: options?.alsoBan ? 'MEMBER_DELETED_AND_BANNED' : 'MEMBER_DELETED',
+          summary: options?.alsoBan
+            ? `حذف نهائي وحظر إعادة التسجيل${cleanReason ? ` — ${cleanReason}` : ''}`
+            : `حذف بيانات العضو من البوابة${cleanReason ? ` — ${cleanReason}` : ''}`,
+        });
+        showToast(
+          options?.alsoBan
+            ? `تم حذف ${targetName} وإدراجه في قائمة الحظر.`
+            : `تم حذف حساب ${targetName} من البوابة بنجاح.`,
+          'info'
+        );
+        return { ok: true };
+      } catch (err) {
+        console.error('deleteMemberAccount failed:', err);
+        return { ok: false, error: 'تعذّر حذف الحساب حالياً. تأكد من نشر أحدث قواعد Firestore.' };
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
+      }
+    },
+    [appendAuditLog, currentUser, departments, fbUser, joinRequests, members, resolveTargetEmailForGuard, showToast]
   );
 
   const grantMemberToDepartment = useCallback(
@@ -4637,6 +5220,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updateMyAvatarUrl,
     loadMemberPrivateInfo,
     adminUpdateMemberProfile,
+    suspendMember,
+    banMember,
+    restoreMember,
+    deleteMemberAccount,
     branding,
     resolvedLogoUrl,
     hasLocalLogo: Boolean(localLogoBlobUrl),

@@ -200,7 +200,9 @@ const ALLOWED_CLIENT_TYPES = new Set([
 ]);
 
 function inferImageType(file: File): string {
-  const mime = (file.type || '').toLowerCase();
+  const mime = (file.type || '').toLowerCase().trim();
+  if (mime === 'image/pjpeg' || mime === 'image/jpg') return 'image/jpeg';
+  if (mime === 'image/x-png') return 'image/png';
   if (mime) return mime;
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
   if (ext === 'png') return 'image/png';

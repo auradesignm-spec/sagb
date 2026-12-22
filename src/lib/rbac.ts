@@ -149,6 +149,7 @@ export function formatArabicDate(isoString: string): string {
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return isoString;
   return new Intl.DateTimeFormat('ar-SA-u-nu-latn', {
+    numberingSystem: 'latn',
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -159,6 +160,7 @@ export function formatArabicDateTime(isoString: string): string {
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return isoString;
   return new Intl.DateTimeFormat('ar-SA-u-nu-latn', {
+    numberingSystem: 'latn',
     year: 'numeric',
     month: 'short',
     day: 'numeric',

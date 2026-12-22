@@ -523,8 +523,9 @@ export function formatMuscatChallengeDeadline(rawDeadline: string, lang: LangMod
     : `${rawDeadline}T23:59:00+04:00`;
   const parsed = new Date(isoCandidate);
   if (Number.isNaN(parsed.getTime())) return rawDeadline;
-  return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ar-OM', {
+  return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ar-OM-u-nu-latn', {
     timeZone: ASIA_MUSCAT_TZ,
+    numberingSystem: 'latn',
     weekday: 'short',
     day: 'numeric',
     month: 'short',

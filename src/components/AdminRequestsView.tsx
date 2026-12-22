@@ -1,18 +1,31 @@
 import React, { useState } from 'react';
-import { Check, Crown, UserCheck, X } from 'lucide-react';
+import { Ban, Check, Crown, RotateCcw, Trash2, UserCheck, X } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import { departmentCopy, formatPortalDateTime, pickText, useLang } from '../lib/i18n';
+import {
+  approvalStatusLabel,
+  canModerateMember,
+  type ModerationAction,
+} from '../lib/memberModeration';
 import { departmentLabelArabic } from '../lib/onboarding';
 import { isAdminUser } from '../lib/rbac';
 import { approveJoinRequestSchema } from '../lib/validation';
 import type { ApprovalStatus, DepartmentSlug, JoinRequest, UserRole } from '../types/sagb';
 import { AccessLockedView } from './AccessLockedView';
+import {
+  AdminMemberModerationModal,
+  type ModerationTarget,
+} from './AdminMemberModerationModal';
 import { Avatar } from './Avatar';
 
-const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
-  const { departments, approveJoinRequest, rejectJoinRequest } = usePortal();
+const RequestApprovalCard: React.FC<{
+  req: JoinRequest;
+  onModerate: (req: JoinRequest, action: ModerationAction) => void;
+}> = ({ req, onModerate }) => {
+  const { currentUser, departments, approveJoinRequest, rejectJoinRequest } = usePortal();
   const lang = useLang();
   const isEn = lang === 'en';
+  const allowMod = canModerateMember(currentUser, req.uid, req.email).allowed;
 
   const [title, setTitle] = useState(req.title);
   const [role, setRole] = useState<UserRole>('member');
@@ -307,20 +320,80 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
               <X className="w-4 h-4" />
               <span>{pickText(lang, 'رفض الطلب', 'Reject Request')}</span>
             </button>
+            {allowMod && (
+              <>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => onModerate(req, 'ban')}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-red-500/35 bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-bold cursor-pointer transition-colors"
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  <span>{pickText(lang, 'حظر', 'Ban')}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => onModerate(req, 'delete')}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-[var(--border)] hover:border-red-500/40 hover:bg-red-500/10 text-[var(--text-muted)] hover:text-red-400 text-xs font-bold cursor-pointer transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{pickText(lang, 'حذف', 'Delete')}</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       ) : (
-        <div className="text-sm text-[#A1A1AA]">
-          الحالة:{' '}
-          <span
-            className={`font-bold ${
-              req.status === 'approved' ? 'text-emerald-400' : 'text-red-400'
-            }`}
-          >
-            {req.status === 'approved' ? 'معتمد' : 'مرفوض'}
-          </span>
-          {req.reviewedBy && ` · بواسطة ${req.reviewedBy}`}
-          {req.adminNote && <p className="mt-1.5 text-zinc-300">{req.adminNote}</p>}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="text-sm text-[#A1A1AA]">
+            {pickText(lang, 'الحالة:', 'Status:')}{' '}
+            <span
+              className={`font-bold ${
+                req.status === 'approved'
+                  ? 'text-emerald-400'
+                  : req.status === 'suspended'
+                  ? 'text-amber-500'
+                  : 'text-red-400'
+              }`}
+            >
+              {approvalStatusLabel(req.status, lang)}
+            </span>
+            {req.reviewedBy && ` · ${pickText(lang, 'بواسطة', 'by')} ${req.reviewedBy}`}
+            {req.adminNote && <p className="mt-1.5 text-[var(--text)]">{req.adminNote}</p>}
+          </div>
+          {allowMod && (
+            <div className="flex items-center gap-2 shrink-0">
+              {(req.status === 'suspended' || req.status === 'banned') && (
+                <button
+                  type="button"
+                  onClick={() => onModerate(req, 'restore')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#5A0A0E] text-white text-xs font-bold cursor-pointer hover:bg-[#6E0C12]"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{pickText(lang, 'إعادة تفعيل', 'Restore')}</span>
+                </button>
+              )}
+              {req.status !== 'banned' && (
+                <button
+                  type="button"
+                  onClick={() => onModerate(req, 'ban')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-500/35 bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-bold cursor-pointer"
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  <span>{pickText(lang, 'حظر', 'Ban')}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onModerate(req, 'delete')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] hover:border-red-500/40 hover:bg-red-500/10 text-[var(--text-muted)] hover:text-red-400 text-xs font-bold cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{pickText(lang, 'حذف', 'Delete')}</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
     </article>
@@ -330,6 +403,10 @@ const RequestApprovalCard: React.FC<{ req: JoinRequest }> = ({ req }) => {
 export const AdminRequestsView: React.FC = () => {
   const { currentUser, joinRequests } = usePortal();
   const [tab, setTab] = useState<ApprovalStatus>('pending');
+  const [moderationState, setModerationState] = useState<{
+    target: ModerationTarget;
+    initialAction: ModerationAction;
+  } | null>(null);
   const lang = useLang();
 
   if (!isAdminUser(currentUser)) {
@@ -354,12 +431,14 @@ export const AdminRequestsView: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0F0F13] border border-white/[0.08] self-start">
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#0F0F13] border border-white/[0.08] self-start">
           {(
             [
               { id: 'pending', label: pickText(lang, 'قيد الانتظار', 'Pending') },
               { id: 'approved', label: pickText(lang, 'المعتمدة', 'Approved') },
               { id: 'rejected', label: pickText(lang, 'المرفوضة', 'Rejected') },
+              { id: 'suspended', label: pickText(lang, 'موقوفون', 'Suspended') },
+              { id: 'banned', label: pickText(lang, 'محظورون', 'Banned') },
             ] as const
           ).map((item) => {
             const count = joinRequests.filter((r) => r.status === item.id).length;
@@ -399,10 +478,33 @@ export const AdminRequestsView: React.FC = () => {
       ) : (
         <div className="space-y-4">
           {filtered.map((req) => (
-            <RequestApprovalCard key={req.uid} req={req} />
+            <RequestApprovalCard
+              key={req.uid}
+              req={req}
+              onModerate={(r, action) =>
+                setModerationState({
+                  target: {
+                    uid: r.uid,
+                    displayName: r.displayName,
+                    email: r.email,
+                    title: r.title,
+                    photoURL: r.photoURL,
+                    approvalStatus: r.status,
+                    moderationReason: r.adminNote,
+                  },
+                  initialAction: action,
+                })
+              }
+            />
           ))}
         </div>
       )}
+
+      <AdminMemberModerationModal
+        target={moderationState?.target || null}
+        initialAction={moderationState?.initialAction}
+        onClose={() => setModerationState(null)}
+      />
     </div>
   );
 };

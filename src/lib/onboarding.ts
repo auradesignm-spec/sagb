@@ -275,7 +275,7 @@ export const adminEditMemberSchema = z
     emergencyPhoneLocal: z.string().trim().max(24).optional().default(''),
     photoURL: optionalPhotoUrlSchema,
     role: z.enum(['admin', 'head', 'department_head', 'deputy_head', 'member']),
-    approvalStatus: z.enum(['pending', 'approved', 'rejected']),
+    approvalStatus: z.enum(['pending', 'approved', 'rejected', 'suspended', 'banned']),
   })
   .superRefine((val, ctx) => {
     const cleanPhone = (val.phoneLocal || '').replace(/[\s\-()]/g, '');

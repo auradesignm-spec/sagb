@@ -34,6 +34,7 @@ export function formatMuscatDateTime(iso: string, lang: 'ar' | 'en' = 'ar'): str
   if (Number.isNaN(dt.getTime())) return iso;
   return new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'ar-OM-u-nu-latn', {
     timeZone: 'Asia/Muscat',
+    numberingSystem: 'latn',
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -47,6 +48,7 @@ export function formatMuscatDateOnly(iso: string, lang: 'ar' | 'en' = 'ar'): str
   if (Number.isNaN(dt.getTime())) return iso;
   return new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'ar-OM-u-nu-latn', {
     timeZone: 'Asia/Muscat',
+    numberingSystem: 'latn',
     weekday: 'short',
     year: 'numeric',
     month: 'short',

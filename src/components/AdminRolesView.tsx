@@ -12,6 +12,7 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core';
 import {
+  Ban,
   Clock,
   Crown,
   GripVertical,
@@ -19,6 +20,7 @@ import {
   PenLine,
   Phone,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Trash2,
   UserCog,
@@ -33,11 +35,20 @@ import {
   useLang,
 } from '../lib/i18n';
 import { departmentLabelArabic } from '../lib/onboarding';
+import {
+  approvalStatusLabel,
+  canModerateMember,
+  type ModerationAction,
+} from '../lib/memberModeration';
 import { canManagePermissions } from '../lib/permissions';
 import { isAdminUser } from '../lib/rbac';
 import type { Department, DepartmentSlug, JoinRequest, MemberProfile } from '../types/sagb';
 import { AccessLockedView } from './AccessLockedView';
 import { AdminEditMemberModal } from './AdminEditMemberModal';
+import {
+  AdminMemberModerationModal,
+  type ModerationTarget,
+} from './AdminMemberModerationModal';
 import { AvatarWithFlame } from './AvatarWithFlame';
 import { MaroonBadgeStrip } from './MemberIdentityRow';
 import { PermissionsDrawer } from './PermissionsDrawer';
@@ -49,7 +60,18 @@ const DraggablePoolMember: React.FC<{
   onQuickAdd: (uid: string, deptId: DepartmentSlug) => void;
   onEdit: (member: MemberProfile) => void;
   onOpenPermissions: (member: MemberProfile) => void;
-}> = ({ member, joinReq, departments, onQuickAdd, onEdit, onOpenPermissions }) => {
+  onModerate?: (member: MemberProfile, action?: ModerationAction) => void;
+  canModerate?: boolean;
+}> = ({
+  member,
+  joinReq,
+  departments,
+  onQuickAdd,
+  onEdit,
+  onOpenPermissions,
+  onModerate,
+  canModerate,
+}) => {
   const lang = useLang();
   const isEn = lang === 'en';
   const isPending = member.approvalStatus !== 'approved';
@@ -163,6 +185,17 @@ const DraggablePoolMember: React.FC<{
           >
             <UserCog className="w-3.5 h-3.5" />
           </button>
+          {canModerate && onModerate && (
+            <button
+              type="button"
+              aria-label={pickText(lang, `إشراف وحظر ${member.displayName}`, `Moderate ${member.displayName}`)}
+              title={pickText(lang, 'توقيف / حظر / حذف الحساب', 'Suspend / Ban / Delete')}
+              onClick={() => onModerate(member, 'suspend')}
+              className="p-1.5 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-red-500/10 border border-transparent hover:border-red-500/35 transition-colors cursor-pointer shrink-0"
+            >
+              <Ban className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -210,7 +243,19 @@ const DepartmentColumn: React.FC<{
   onRemove: (uid: string, deptId: DepartmentSlug) => void;
   onEdit: (member: MemberProfile) => void;
   onOpenPermissions: (member: MemberProfile) => void;
-}> = ({ department, members, onToggleHead, onToggleWrite, onRemove, onEdit, onOpenPermissions }) => {
+  onModerate?: (member: MemberProfile, action?: ModerationAction) => void;
+  canModerateMemberFn?: (member: MemberProfile) => boolean;
+}> = ({
+  department,
+  members,
+  onToggleHead,
+  onToggleWrite,
+  onRemove,
+  onEdit,
+  onOpenPermissions,
+  onModerate,
+  canModerateMemberFn,
+}) => {
   const lang = useLang();
   const { isOver, setNodeRef } = useDroppable({
     id: department.id,
@@ -330,6 +375,17 @@ const DepartmentColumn: React.FC<{
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
+                    {onModerate && canModerateMemberFn?.(member) && (
+                      <button
+                        type="button"
+                        aria-label={pickText(lang, `إشراف وحظر ${member.displayName}`, `Moderate ${member.displayName}`)}
+                        title={pickText(lang, 'توقيف / حظر / حذف الحساب', 'Suspend / Ban / Delete')}
+                        onClick={() => onModerate(member, 'suspend')}
+                        className="p-1.5 rounded text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
+                      >
+                        <Ban className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -388,6 +444,10 @@ export const AdminRolesView: React.FC = () => {
   const [activeMember, setActiveMember] = useState<MemberProfile | null>(null);
   const [editingMember, setEditingMember] = useState<MemberProfile | null>(null);
   const [permissionsMember, setPermissionsMember] = useState<MemberProfile | null>(null);
+  const [moderationState, setModerationState] = useState<{
+    target: ModerationTarget;
+    initialAction: ModerationAction;
+  } | null>(null);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 250);
   const inFlightDropRef = useRef<Set<string>>(new Set());
@@ -420,6 +480,32 @@ export const AdminRolesView: React.FC = () => {
     (m) => m.approvalStatus === 'pending' && m.onboardingCompleted
   );
   const approvedMembers = filteredMembers.filter((m) => m.approvalStatus === 'approved');
+  const restrictedMembers = filteredMembers.filter(
+    (m) => m.approvalStatus === 'suspended' || m.approvalStatus === 'banned'
+  );
+
+  const openModeration = (member: MemberProfile, initialAction: ModerationAction = 'suspend') => {
+    const req = joinReqByUid.get(member.uid);
+    setModerationState({
+      target: {
+        uid: member.uid,
+        displayName: member.displayName,
+        email: member.email || req?.email,
+        role: member.role,
+        title: member.title,
+        photoURL: member.photoURL,
+        approvalStatus: member.approvalStatus,
+        moderationReason: member.moderationReason,
+        suspendedUntil: member.suspendedUntil,
+      },
+      initialAction,
+    });
+  };
+
+  const canMod = (member: MemberProfile) => {
+    const req = joinReqByUid.get(member.uid);
+    return canModerateMember(currentUser, member.uid, member.email || req?.email).allowed;
+  };
 
   const handleDragStart = (event: DragStartEvent) => {
     const member = event.active.data.current?.member as MemberProfile | undefined;
@@ -511,6 +597,8 @@ export const AdminRolesView: React.FC = () => {
                       onQuickAdd={safeGrantMember}
                       onEdit={setEditingMember}
                       onOpenPermissions={setPermissionsMember}
+                      onModerate={openModeration}
+                      canModerate={canMod(member)}
                     />
                   ))}
                 </div>
@@ -536,6 +624,8 @@ export const AdminRolesView: React.FC = () => {
                     onQuickAdd={safeGrantMember}
                     onEdit={setEditingMember}
                     onOpenPermissions={setPermissionsMember}
+                    onModerate={openModeration}
+                    canModerate={canMod(member)}
                   />
                 ))}
                 {approvedMembers.length === 0 && (
@@ -545,6 +635,78 @@ export const AdminRolesView: React.FC = () => {
                 )}
               </div>
             </div>
+
+            {isAdminUser(currentUser) && restrictedMembers.length > 0 && (
+              <div className="sagb-panel rounded-xl p-4 space-y-3 border border-red-500/35">
+                <div className="pb-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-extrabold text-[var(--text)] flex items-center gap-1.5">
+                    <Ban className="w-4 h-4 text-red-500 shrink-0" />
+                    <span>{pickText(lang, 'موقوفون ومحظورون', 'Suspended & Banned')}</span>
+                  </h3>
+                  <span className="font-mono text-xs font-bold text-red-500 tabular-nums">
+                    {restrictedMembers.length}
+                  </span>
+                </div>
+                <div className="space-y-2.5 max-h-80 overflow-y-auto pl-1">
+                  {restrictedMembers.map((member) => (
+                    <div
+                      key={member.uid}
+                      className="p-3 rounded-lg bg-[var(--hover-bg)] border border-[var(--border)] space-y-2"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <AvatarWithFlame
+                          member={member}
+                          name={member.displayName}
+                          src={member.photoURL}
+                          uid={member.uid}
+                          disablePreview
+                          size="sm"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-bold text-[var(--text)] truncate">
+                            {member.displayName}
+                          </div>
+                          <div className="text-[11px] font-bold text-red-500">
+                            {approvalStatusLabel(member.approvalStatus, lang)}
+                          </div>
+                        </div>
+                      </div>
+                      {member.moderationReason && (
+                        <p className="text-[11px] text-[var(--text-muted)] line-clamp-2 leading-relaxed">
+                          {member.moderationReason}
+                        </p>
+                      )}
+                      {canMod(member) && (
+                        <div className="flex items-center gap-1.5 pt-1 border-t border-[var(--border-subtle)]">
+                          <button
+                            type="button"
+                            onClick={() => openModeration(member, 'restore')}
+                            className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#5A0A0E] text-white text-[11px] font-bold cursor-pointer hover:bg-[#6E0C12]"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>
+                              {member.approvalStatus === 'banned'
+                                ? pickText(lang, 'فك الحظر', 'Unban')
+                                : pickText(lang, 'إعادة تفعيل', 'Restore')}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openModeration(member, 'delete')}
+                            aria-label={pickText(lang, `حذف ${member.displayName}`, `Delete ${member.displayName}`)}
+                            title={pickText(lang, 'حذف الحساب نهائياً', 'Delete account')}
+                            className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-500/40 bg-red-500/10 text-red-500 hover:bg-red-500/20 text-[11px] font-bold cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>{pickText(lang, 'حذف', 'Delete')}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Department Drop Columns */}
@@ -559,6 +721,8 @@ export const AdminRolesView: React.FC = () => {
                 onRemove={(uid, deptId) => void removeMemberFromDepartment(uid, deptId)}
                 onEdit={setEditingMember}
                 onOpenPermissions={setPermissionsMember}
+                onModerate={openModeration}
+                canModerateMemberFn={canMod}
               />
             ))}
           </section>
@@ -588,6 +752,13 @@ export const AdminRolesView: React.FC = () => {
         joinReq={editingMember ? joinReqByUid.get(editingMember.uid) : undefined}
         isSelf={Boolean(editingMember && currentUser && editingMember.uid === currentUser.uid)}
         onClose={() => setEditingMember(null)}
+        onOpenModeration={(member) => openModeration(member, 'suspend')}
+      />
+
+      <AdminMemberModerationModal
+        target={moderationState?.target || null}
+        initialAction={moderationState?.initialAction}
+        onClose={() => setModerationState(null)}
       />
 
       <PermissionsDrawer

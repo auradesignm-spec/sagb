@@ -26,7 +26,7 @@ export interface UserPermissions {
   canApproveLeaves?: boolean;
 }
 
-export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'suspended' | 'banned';
 
 export type OnboardingStatus = 'incomplete' | 'pending_approval' | 'approved' | 'rejected';
 
@@ -293,6 +293,11 @@ export interface MemberProfile {
   stats?: MemberEngagementStats;
   lastActiveDay?: string;
   lastActiveAt?: string;
+  moderationReason?: string;
+  suspendedUntil?: string | null;
+  moderatedAt?: string;
+  moderatedBy?: string;
+  moderatedByName?: string;
   createdAt: string;
   updatedAt: string;
 }

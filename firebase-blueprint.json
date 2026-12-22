@@ -27,7 +27,7 @@
         "photoURL": { "type": "string", "maxLength": 1000 },
         "photoUpdatedAt": { "type": "string", "format": "date-time" },
         "role": { "type": "string", "enum": ["executive", "admin", "head", "department_head", "deputy_head", "member"] },
-        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected", "suspended", "banned"] },
         "points": { "type": "integer" },
         "departmentIds": { "type": "array" },
         "assignedDepartments": { "type": "array" },
@@ -38,10 +38,30 @@
         "stats": { "type": "object" },
         "lastActiveDay": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
         "lastActiveAt": { "type": "string", "format": "date-time" },
+        "moderationReason": { "type": "string", "maxLength": 400 },
+        "suspendedUntil": { "type": "string", "maxLength": 40 },
+        "moderatedAt": { "type": "string", "format": "date-time" },
+        "moderatedBy": { "type": "string", "maxLength": 128 },
+        "moderatedByName": { "type": "string", "maxLength": 80 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "title", "role", "approvalStatus", "points", "departmentIds", "headDepartmentIds", "createdAt", "updatedAt"]
+    },
+    "BannedUser": {
+      "title": "Banned User",
+      "description": "Registry entry blocking a banned UID from re-entering or re-registering.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 160 },
+        "reason": { "type": "string", "maxLength": 400 },
+        "bannedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bannedByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "reason", "bannedBy", "bannedByName", "createdAt"]
     },
     "JoinRequest": {
       "title": "Join Request",
@@ -61,7 +81,7 @@
         "requestedDepartmentId": { "type": "string", "enum": ["management", "planning", "ideas"] },
         "secondaryDepartmentId": { "type": "string", "enum": ["management", "planning", "ideas"] },
         "onboardingCompleted": { "type": "boolean" },
-        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "suspended", "banned"] },
         "adminNote": { "type": "string", "maxLength": 400 },
         "reviewedBy": { "type": "string", "maxLength": 80 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -423,6 +443,7 @@
   },
   "firestore": {
     "/admins/{uid}": { "schema": { "$ref": "#/entities/AdminMarker" }, "description": "Admin role grant markers" },
+    "/banned_users/{uid}": { "schema": { "$ref": "#/entities/BannedUser" }, "description": "Banned UID registry blocking re-entry and re-registration" },
     "/members/{uid}": { "schema": { "$ref": "#/entities/MemberProfile" }, "description": "Non-PII agency member profiles" },
     "/join_requests/{uid}": { "schema": { "$ref": "#/entities/JoinRequest" }, "description": "Pending membership join requests for Admin approval" },
     "/users/{uid}/private/info": { "schema": { "$ref": "#/entities/UserPrivateInfo" }, "description": "Private PII isolated per user" },

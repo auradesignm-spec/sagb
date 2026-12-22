@@ -5,6 +5,7 @@ import {
   Mail,
   Phone,
   Save,
+  ShieldAlert,
   ShieldCheck,
   UserCog,
   X,
@@ -17,6 +18,7 @@ import {
 } from '../lib/onboarding';
 import { usePortal, type AdminUpdateMemberInput } from '../context/PortalContext';
 import type { ApprovalStatus, JoinRequest, MemberProfile, UserRole } from '../types/sagb';
+import { canModerateMember } from '../lib/memberModeration';
 import { AvatarWithFlame } from './AvatarWithFlame';
 
 interface AdminEditMemberModalProps {
@@ -24,6 +26,7 @@ interface AdminEditMemberModalProps {
   joinReq?: JoinRequest;
   isSelf: boolean;
   onClose: () => void;
+  onOpenModeration?: (member: MemberProfile) => void;
 }
 
 export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
@@ -31,6 +34,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
   joinReq,
   isSelf,
   onClose,
+  onOpenModeration,
 }) => {
   const { currentUser, loadMemberPrivateInfo, adminUpdateMemberProfile } = usePortal();
   const lang = useLang();
@@ -499,9 +503,37 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 <option value="approved">{pickText(lang, 'معتمد', 'Approved')}</option>
                 <option value="pending">{pickText(lang, 'بانتظار الاعتماد', 'Pending')}</option>
                 <option value="rejected">{pickText(lang, 'مرفوض', 'Rejected')}</option>
+                <option value="suspended">{pickText(lang, 'موقوف مؤقتاً', 'Suspended')}</option>
+                <option value="banned">{pickText(lang, 'محظور نهائياً', 'Banned')}</option>
               </select>
             </div>
           </div>
+
+          {!isSelf &&
+            onOpenModeration &&
+            canModerateMember(currentUser, member.uid, email || member.email || joinReq?.email).allowed && (
+              <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-[var(--text-muted)]">
+                  {pickText(
+                    lang,
+                    'للتوقيف المؤقت، الحظر النهائي، أو حذف الحساب من البوابة:',
+                    'To suspend, permanently ban, or delete this account:'
+                  )}
+                </span>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    onClose();
+                    onOpenModeration(member);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-500/40 bg-red-500/10 hover:bg-red-500/20 text-xs font-bold text-red-400 cursor-pointer transition-colors"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  <span>{pickText(lang, 'توقيف / حظر / حذف الحساب', 'Suspend / Ban / Delete')}</span>
+                </button>
+              </div>
+            )}
 
           {errorMsg && (
             <div

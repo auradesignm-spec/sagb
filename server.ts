@@ -753,6 +753,17 @@ app.post(
         return;
       }
 
+      const isBootstrapAdmin =
+        authUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(authUser.email);
+      if (!isBootstrapAdmin) {
+        const memberDoc = await getCachedMemberDoc(authUser.uid, token);
+        const approvalStatus = String(memberDoc?.approvalStatus || '');
+        if (approvalStatus === 'suspended' || approvalStatus === 'banned') {
+          res.status(403).json({ error: 'حسابك موقوف أو محظور ولا يمكنه رفع صورة حالياً.' });
+          return;
+        }
+      }
+
       const parsed = avatarUploadBodySchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ error: parsed.error.issues[0]?.message || 'بيانات الصورة غير صالحة.' });

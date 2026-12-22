@@ -110,10 +110,15 @@ service cloud.firestore {
       );
     }
 
+    function isNotBanned(uid) {
+      return !exists(/databases/$(database)/documents/banned_users/$(uid));
+    }
+
     function isApprovedMember() {
       let memberPath = /databases/$(database)/documents/members/$(request.auth.uid);
       return isAdmin() || (
         isSignedIn() &&
+        isNotBanned(request.auth.uid) &&
         exists(memberPath) &&
         'approvalStatus' in get(memberPath).data &&
         get(memberPath).data.approvalStatus == 'approved'
@@ -303,14 +308,14 @@ service cloud.firestore {
 
     function isValidMember(data) {
       return data.keys().hasAll(['uid', 'displayName', 'title', 'role', 'approvalStatus', 'points', 'departmentIds', 'headDepartmentIds', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'photoUpdatedAt', 'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'points', 'departmentIds', 'assignedDepartments', 'headDepartmentIds', 'writeDepartmentIds', 'permissions', 'badgeIds', 'stats', 'lastActiveDay', 'lastActiveAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'photoUpdatedAt', 'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'points', 'departmentIds', 'assignedDepartments', 'headDepartmentIds', 'writeDepartmentIds', 'permissions', 'badgeIds', 'stats', 'lastActiveDay', 'lastActiveAt', 'moderationReason', 'suspendedUntil', 'moderatedAt', 'moderatedBy', 'moderatedByName', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         isStringBounded(data.displayName, 2, 80) &&
         isStringBounded(data.title, 2, 80) &&
         (!('photoURL' in data) || (isStringBounded(data.photoURL, 0, 1000) && (data.photoURL == '' || data.photoURL.matches('^(https://|http://|/(api/avatars/file/|assets/)).*')))) &&
         (!('photoUpdatedAt' in data) || data.photoUpdatedAt is timestamp) &&
         data.role in ['executive', 'admin', 'head', 'department_head', 'deputy_head', 'member'] &&
-        data.approvalStatus in ['pending', 'approved', 'rejected'] &&
+        data.approvalStatus in ['pending', 'approved', 'rejected', 'suspended', 'banned'] &&
         (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
         (!('onboardingStatus' in data) || data.onboardingStatus in ['incomplete', 'pending_approval', 'approved', 'rejected']) &&
         (!('requestedDepartmentId' in data) || data.requestedDepartmentId == null || data.requestedDepartmentId in ['management', 'planning', 'ideas']) &&
@@ -326,8 +331,25 @@ service cloud.firestore {
         (!('stats' in data) || isValidMemberStats(data.stats)) &&
         (!('lastActiveDay' in data) || (data.lastActiveDay is string && data.lastActiveDay.matches('^\\d{4}-\\d{2}-\\d{2}$'))) &&
         (!('lastActiveAt' in data) || data.lastActiveAt is timestamp) &&
+        (!('moderationReason' in data) || isStringBounded(data.moderationReason, 0, 400)) &&
+        (!('suspendedUntil' in data) || data.suspendedUntil == null || data.suspendedUntil is timestamp || isStringBounded(data.suspendedUntil, 0, 40)) &&
+        (!('moderatedAt' in data) || data.moderatedAt == null || data.moderatedAt is timestamp) &&
+        (!('moderatedBy' in data) || data.moderatedBy == null || isValidId(data.moderatedBy)) &&
+        (!('moderatedByName' in data) || isStringBounded(data.moderatedByName, 0, 80)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidBannedUser(data) {
+      return data.keys().hasAll(['uid', 'reason', 'bannedBy', 'bannedByName', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'reason', 'bannedBy', 'bannedByName', 'createdAt']) &&
+        isValidId(data.uid) &&
+        (!('displayName' in data) || isStringBounded(data.displayName, 0, 80)) &&
+        (!('email' in data) || isStringBounded(data.email, 0, 160)) &&
+        isStringBounded(data.reason, 0, 400) &&
+        isValidId(data.bannedBy) &&
+        isStringBounded(data.bannedByName, 1, 80) &&
+        data.createdAt is timestamp;
     }
 
     function isValidJoinRequest(data) {
@@ -346,7 +368,7 @@ service cloud.firestore {
         (!('requestedDepartmentId' in data) || data.requestedDepartmentId == null || data.requestedDepartmentId in ['management', 'planning', 'ideas']) &&
         (!('secondaryDepartmentId' in data) || data.secondaryDepartmentId == null || data.secondaryDepartmentId in ['management', 'planning', 'ideas']) &&
         (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
-        data.status in ['pending', 'approved', 'rejected'] &&
+        data.status in ['pending', 'approved', 'rejected', 'suspended', 'banned'] &&
         (!('adminNote' in data) || isStringBounded(data.adminNote, 0, 400)) &&
         (!('reviewedBy' in data) || isStringBounded(data.reviewedBy, 0, 80)) &&
         data.createdAt is timestamp &&
@@ -735,6 +757,7 @@ service cloud.firestore {
         (
           isAdmin() || (
             isOwner(uid) &&
+            isNotBanned(uid) &&
             incoming().role == 'member' &&
             incoming().approvalStatus == 'pending' &&
             incoming().points == 0 &&
@@ -753,6 +776,8 @@ service cloud.firestore {
         (
           canManagePermissions() || (
             isOwner(uid) &&
+            isNotBanned(uid) &&
+            !(existing().approvalStatus in ['suspended', 'banned']) &&
             incoming().role == existing().role &&
             incoming().approvalStatus == existing().approvalStatus &&
             incoming().points == existing().points &&
@@ -801,7 +826,7 @@ service cloud.firestore {
     match /join_requests/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isVerified() && isValidId(uid) && isOwner(uid) && isValidJoinRequest(incoming()) &&
+      allow create: if isVerified() && isValidId(uid) && isOwner(uid) && isNotBanned(uid) && isValidJoinRequest(incoming()) &&
         incoming().uid == uid &&
         incoming().status == 'pending' &&
         incoming().createdAt == request.time &&
@@ -813,10 +838,23 @@ service cloud.firestore {
         (
           isAdmin() || (
             isOwner(uid) &&
+            isNotBanned(uid) &&
+            !(existing().status in ['suspended', 'banned']) &&
             incoming().status == 'pending' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'phoneCountryCode', 'emergencyPhone', 'emergencyPhoneCountryCode', 'title', 'note', 'requestedDepartmentId', 'secondaryDepartmentId', 'onboardingCompleted', 'status', 'updatedAt'])
           )
         );
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // 3b. Banned Users registry (owner can check own status; Admins ONLY list & manage)
+    match /banned_users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(uid) && isValidBannedUser(incoming()) &&
+        incoming().uid == uid &&
+        incoming().bannedBy == request.auth.uid &&
+        incoming().createdAt == request.time;
       allow delete: if isAdmin() && isValidId(uid);
     }
 

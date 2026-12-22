@@ -39,7 +39,7 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!open || !currentUser) return;
+    if (!open || !currentUser?.uid) return;
     const savedLocal = loadLocalAvatar(currentUser.uid);
     // Cloud photoURL always wins over any stale browser local cache
     const initialPhoto = currentUser.photoURL || savedLocal || '';
@@ -51,7 +51,8 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
     setAccessory(loadAvatarAccessory(currentUser.uid));
     setError('');
     setSaving(false);
-  }, [open, currentUser]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, currentUser?.uid]);
 
   useEffect(() => {
     if (!open) return;
@@ -66,7 +67,12 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
 
   const previewSrc =
     pendingUpload?.dataUrl ||
-    withAvatarVersion(photoDraft, photoDraft === currentUser.photoURL ? currentUser.photoUpdatedAt : undefined) ||
+    (removedExplicitly
+      ? undefined
+      : withAvatarVersion(
+          photoDraft,
+          photoDraft === currentUser.photoURL ? currentUser.photoUpdatedAt : undefined
+        )) ||
     undefined;
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -108,6 +114,7 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
     setPendingUpload(null);
     setPhotoDraft('');
     setUrlInput('');
+    setShowUrlField(false);
     setRemovedExplicitly(true);
   };
 
@@ -115,7 +122,8 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
     setError('');
     setSaving(true);
     try {
-      let nextUrl = photoDraft.trim();
+      const typedUrl = showUrlField ? urlInput.trim() : '';
+      let nextUrl = !pendingUpload && typedUrl ? typedUrl : photoDraft.trim();
       let usedServerFallback = false;
 
       if (pendingUpload) {
@@ -185,15 +193,15 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
         usedServerFallback
           ? pickText(
               lang,
-              'تم حفظ الصورة عبر الخادم الاحتياطي. يُنصح بتفعيل Firebase Storage ونشر قواعد التخزين للمزامنة الدائمة.',
-              'Photo saved via backup server. Enable Firebase Storage and deploy storage.rules for permanent cloud sync.'
+              'تم حفظ الصورة الشخصية وتحديثها بنجاح عبر الخادم الاحتياطي.',
+              'Profile photo saved and updated via backup server.'
             )
           : pickText(
               lang,
-              'تم تحديث الصورة والإكسسوار الشخصي وحفظهما بشكل دائم.',
-              'Profile photo and accessory updated and synced permanently.'
+              'تم تحديث الصورة والإكسسوار الشخصي وحفظهما بنجاح.',
+              'Profile photo and accessory updated and saved successfully.'
             ),
-        usedServerFallback ? 'info' : 'success'
+        'success'
       );
       onClose();
     } finally {
@@ -205,7 +213,7 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
     <AnimatePresence>
       {open && (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center p-4 no-print"
+          className="fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-4 no-print"
           role="dialog"
           aria-modal="true"
           aria-labelledby="profile-photo-modal-title"
@@ -225,10 +233,10 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.97 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 w-full max-w-lg max-h-[92vh] flex flex-col rounded-2xl bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] shadow-2xl overflow-hidden"
+            className="relative z-10 w-full max-w-lg max-h-[90dvh] flex flex-col rounded-2xl bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] shadow-2xl overflow-hidden"
           >
             {/* Header */}
-            <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0 bg-[var(--surface)]">
               <div className="flex items-center gap-2.5 min-w-0">
                 <Camera className="w-5 h-5 text-[#630404] dark:text-[#e25d5d] shrink-0" />
                 <h2
@@ -249,22 +257,26 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
               </button>
             </div>
 
-            <div className="p-5 sm:p-6 space-y-6 overflow-y-auto">
+            <div className="flex-1 min-h-0 p-4 sm:p-5 space-y-4 overflow-y-auto">
               {/* Live Preview + Upload Controls */}
-              <div className="flex flex-col sm:flex-row items-center gap-5">
-                <div className="p-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--hover-bg)] shrink-0">
+              <div className="flex flex-col sm:flex-row items-center gap-4">
+                <div className="p-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--hover-bg)] shrink-0">
                   <AvatarWithFlame
-                    member={currentUser}
+                    member={
+                      removedExplicitly
+                        ? { ...currentUser, photoURL: undefined, photoUpdatedAt: undefined }
+                        : currentUser
+                    }
                     name={currentUser.displayName}
                     src={previewSrc}
                     accessory={accessory}
-                    size="2xl"
+                    size="xl"
                     disablePreview
                     showFlameChip={false}
                   />
                 </div>
 
-                <div className="flex-1 w-full space-y-2.5">
+                <div className="flex-1 w-full space-y-2">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -307,13 +319,28 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
                     )}
                   </div>
 
-                  <p className="text-xs text-[var(--text)] opacity-60 leading-relaxed">
-                    {pickText(
-                      lang,
-                      'PNG أو JPG أو WebP أو GIF · الحد الأقصى 5 MB',
-                      'PNG, JPG, WebP, or GIF · Max 5 MB'
-                    )}
-                  </p>
+                  {pendingUpload ? (
+                    <p
+                      dir="ltr"
+                      className={`text-[11px] font-bold text-emerald-700 dark:text-emerald-400 ${
+                        isEn ? 'text-left' : 'text-right'
+                      }`}
+                    >
+                      {pickText(
+                        lang,
+                        `جاهزة للحفظ (${pendingUpload.extension.toUpperCase()} · ${Math.max(1, Math.round(pendingUpload.sizeBytes / 1024))} KB)`,
+                        `Ready to save (${pendingUpload.extension.toUpperCase()} · ${Math.max(1, Math.round(pendingUpload.sizeBytes / 1024))} KB)`
+                      )}
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-[var(--text)] opacity-60 leading-relaxed">
+                      {pickText(
+                        lang,
+                        'PNG أو JPG أو WebP أو GIF · الحد الأقصى 5 MB',
+                        'PNG, JPG, WebP, or GIF · Max 5 MB'
+                      )}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -342,7 +369,7 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
               )}
 
               {/* Accessories Picker */}
-              <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
+              <div className="space-y-2.5 pt-3 border-t border-[var(--border-subtle)]">
                 <div>
                   <h3 className="text-sm font-extrabold text-[var(--text)]">
                     {pickText(lang, 'اختر إكسسوار الصورة', 'Choose Avatar Accessory')}
@@ -356,7 +383,7 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
                   </p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-2.5">
                   {AVATAR_ACCESSORIES.map((item) => {
                     const active = accessory === item.id;
                     return (
@@ -364,7 +391,7 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
                         key={item.id}
                         type="button"
                         onClick={() => setAccessory(item.id)}
-                        className={`flex flex-col items-center text-center gap-2.5 p-3.5 rounded-xl border transition-all cursor-pointer ${
+                        className={`flex flex-col items-center text-center gap-2 p-3 rounded-xl border transition-all cursor-pointer ${
                           active
                             ? 'border-[#630404] bg-[#630404]/10 ring-1 ring-[#630404]/40'
                             : 'border-[var(--border-subtle)] hover:border-[var(--border)] hover:bg-[var(--hover-bg)]'
@@ -374,7 +401,7 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
                           name={currentUser.displayName}
                           src={previewSrc}
                           accessory={item.id}
-                          size="lg"
+                          size="md"
                         />
                         <div>
                           <div className="text-xs font-extrabold text-[var(--text)]">
@@ -400,8 +427,8 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
               )}
             </div>
 
-            {/* Footer Actions */}
-            <div className="px-5 py-4 border-t border-[var(--border-subtle)] flex items-center justify-end gap-2.5 shrink-0">
+            {/* Footer Actions — Always pinned & visible */}
+            <div className="px-4 sm:px-5 py-3 border-t border-[var(--border-subtle)] bg-[var(--surface)] flex items-center justify-end gap-2.5 shrink-0">
               <button
                 type="button"
                 disabled={saving}

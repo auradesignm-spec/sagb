@@ -549,7 +549,7 @@ export const LeadershipAnalyticsDashboard: React.FC = () => {
     {
       key: 'points',
       label: pickText(lang, 'النقاط الممنوحة', 'Points Awarded'),
-      value: metrics.pointsAwardedTotal.toLocaleString(isEn ? 'en-US' : 'ar-OM'),
+      value: metrics.pointsAwardedTotal.toLocaleString('en-US'),
       hint: pickText(lang, 'موثّقة في السجل الرسمي', 'Official points ledger'),
       icon: Award,
       accent: true,
@@ -694,6 +694,7 @@ export const LeadershipAnalyticsDashboard: React.FC = () => {
 
               <div className="flex items-baseline justify-between gap-2 w-full">
                 <span
+                  dir="ltr"
                   className={`font-mono text-2xl font-extrabold tabular-nums ${
                     card.accent ? 'text-[#5A0A0E] dark:text-white' : 'text-[var(--text)]'
                   }`}

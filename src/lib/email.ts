@@ -92,6 +92,7 @@ export function formatMuscatDateTime(isoString: string): string {
   if (Number.isNaN(date.getTime())) return isoString;
   return new Intl.DateTimeFormat('ar-OM-u-nu-latn', {
     timeZone: MUSCAT_TIMEZONE,
+    numberingSystem: 'latn',
     weekday: 'long',
     year: 'numeric',
     month: 'long',

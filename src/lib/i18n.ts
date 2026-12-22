@@ -234,10 +234,16 @@ export function pointsCategoryLabel(cat: string, lang: LangMode): string {
   return map[cat] || cat;
 }
 
+export function formatEnglishNumber(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  return new Intl.NumberFormat('en-US', { numberingSystem: 'latn' }).format(safe);
+}
+
 export function formatPortalDate(isoString: string, lang: LangMode): string {
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return isoString;
   return new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'ar-SA-u-nu-latn', {
+    numberingSystem: 'latn',
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -248,6 +254,7 @@ export function formatPortalDateTime(isoString: string, lang: LangMode): string 
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return isoString;
   return new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'ar-SA-u-nu-latn', {
+    numberingSystem: 'latn',
     year: 'numeric',
     month: 'short',
     day: 'numeric',

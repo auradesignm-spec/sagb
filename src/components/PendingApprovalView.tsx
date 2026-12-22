@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, LogOut, RefreshCw, Send, XCircle } from 'lucide-react';
+import { Ban, Clock, LogOut, RefreshCw, Send, ShieldAlert, XCircle } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
-import { departmentCopy, pickText, useLang } from '../lib/i18n';
+import { departmentCopy, formatPortalDateTime, pickText, useLang } from '../lib/i18n';
+import { isSuspensionActive } from '../lib/memberModeration';
 import { departmentLabelArabic } from '../lib/onboarding';
 import { joinRequestUpdateSchema } from '../lib/validation';
 import { Avatar } from './Avatar';
@@ -33,7 +34,12 @@ export const PendingApprovalView: React.FC = () => {
 
   if (!currentUser) return null;
 
+  const isSuspended = currentUser.approvalStatus === 'suspended';
+  const isBanned = currentUser.approvalStatus === 'banned';
   const isRejected = currentUser.approvalStatus === 'rejected';
+  const isRestricted = isSuspended || isBanned;
+  const suspensionStillActive =
+    isSuspended && isSuspensionActive(currentUser.approvalStatus, currentUser.suspendedUntil);
   const displayedPhone = currentUser.phone || myJoinRequest?.phone;
   const displayedDept = currentUser.requestedDepartmentId || myJoinRequest?.requestedDepartmentId;
   const displayedSecondaryDept =
@@ -41,6 +47,7 @@ export const PendingApprovalView: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isRestricted) return;
     setError('');
     const parsed = joinRequestUpdateSchema.safeParse({ title, note });
     if (!parsed.success) {
@@ -69,13 +76,21 @@ export const PendingApprovalView: React.FC = () => {
   return (
     <div
       dir={isEn ? 'ltr' : 'rtl'}
-      className="min-h-screen bg-[#070709] text-white flex items-center justify-center p-6"
+      className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex items-center justify-center p-4 sm:p-6"
     >
       <div className="max-w-lg w-full sagb-panel rounded-2xl overflow-hidden">
         <div
-          className={`h-1.5 w-full ${isRejected ? 'bg-red-500' : 'bg-[#630404]'}`}
+          className={`h-1.5 w-full ${
+            isBanned
+              ? 'bg-red-600'
+              : isSuspended
+              ? 'bg-amber-500'
+              : isRejected
+              ? 'bg-red-500'
+              : 'bg-[#630404]'
+          }`}
         />
-        <div className="p-8 space-y-6">
+        <div className="p-6 sm:p-8 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <BrandLogo
@@ -84,7 +99,7 @@ export const PendingApprovalView: React.FC = () => {
                 siteName={branding.siteName}
                 size="md"
               />
-              <span className="text-lg font-extrabold">{branding.siteName}</span>
+              <span className="text-lg font-extrabold text-[var(--text)]">{branding.siteName}</span>
             </div>
             <div className="flex items-center gap-2">
               <LanguageToggle variant="compact" />
@@ -92,7 +107,7 @@ export const PendingApprovalView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void logout()}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-400 hover:text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>{pickText(lang, 'تسجيل الخروج', 'Sign Out')}</span>
@@ -100,52 +115,62 @@ export const PendingApprovalView: React.FC = () => {
             </div>
           </div>
 
-          <div className="p-4 rounded-xl bg-[#0F0F13] border border-white/[0.08] space-y-3">
+          <div className="p-4 rounded-xl bg-[var(--hover-bg)] border border-[var(--border-subtle)] space-y-3">
             <div className="flex items-center gap-4">
               <Avatar name={currentUser.displayName} src={currentUser.photoURL} size="lg" />
               <div className="min-w-0">
-                <div className="text-base font-extrabold text-white leading-relaxed py-0.5 truncate">
+                <div className="text-base font-extrabold text-[var(--text)] leading-relaxed py-0.5 truncate">
                   {currentUser.displayName}
                 </div>
-                <div className="text-xs text-[#A1A1AA] truncate font-mono" dir="ltr">
+                <div className="text-xs text-[var(--text-muted)] truncate font-mono" dir="ltr">
                   {currentUser.email ||
                     myJoinRequest?.email ||
                     pickText(lang, 'حساب مسجّل عبر بوابة ساجب', 'Registered via SAGB Portal')}
                 </div>
                 <div
                   className={`inline-flex items-center gap-1.5 text-xs font-bold mt-1.5 ${
-                    isRejected ? 'text-red-400' : 'text-amber-400'
+                    isBanned || isRejected
+                      ? 'text-red-500'
+                      : 'text-amber-600'
                   }`}
                 >
-                  {isRejected ? (
+                  {isBanned ? (
+                    <Ban className="w-3.5 h-3.5" />
+                  ) : isSuspended ? (
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                  ) : isRejected ? (
                     <XCircle className="w-3.5 h-3.5" />
                   ) : (
                     <Clock className="w-3.5 h-3.5" />
                   )}
                   <span>
-                    {isRejected
+                    {isBanned
+                      ? pickText(lang, 'الحساب محظور نهائياً', 'Account permanently banned')
+                      : isSuspended
+                      ? pickText(lang, 'الحساب موقوف مؤقتاً', 'Account temporarily suspended')
+                      : isRejected
                       ? pickText(lang, 'تم رفض طلب الانضمام', 'Join request rejected')
                       : pickText(lang, 'طلب الانضمام قيد المراجعة', 'Join request under review')}
                   </span>
                 </div>
               </div>
             </div>
-            {(displayedPhone || displayedDept) && (
-              <div className="pt-3 border-t border-white/[0.06] grid sm:grid-cols-2 gap-2 text-xs text-zinc-300">
+            {!isRestricted && (displayedPhone || displayedDept) && (
+              <div className="pt-3 border-t border-[var(--border-subtle)] grid sm:grid-cols-2 gap-2 text-xs text-[var(--text-muted)]">
                 {displayedPhone && (
                   <div>
-                    <span className="text-zinc-500">{pickText(lang, 'الهاتف: ', 'Phone: ')}</span>
-                    <span dir="ltr" className="font-mono text-white">
+                    <span>{pickText(lang, 'الهاتف: ', 'Phone: ')}</span>
+                    <span dir="ltr" className="font-mono text-[var(--text)]">
                       {displayedPhone}
                     </span>
                   </div>
                 )}
                 {displayedDept && (
                   <div>
-                    <span className="text-zinc-500">
+                    <span>
                       {pickText(lang, 'القسم المطلوب: ', 'Requested dept: ')}
                     </span>
-                    <span className="font-semibold text-white">
+                    <span className="font-semibold text-[var(--text)]">
                       {departmentCopy(displayedDept, lang, departmentLabelArabic(displayedDept), '').name}
                       {displayedSecondaryDept
                         ? ` · (${
@@ -164,8 +189,94 @@ export const PendingApprovalView: React.FC = () => {
             )}
           </div>
 
+          {isRestricted ? (
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <h1 className="text-xl font-extrabold text-[var(--text)]">
+                  {isBanned
+                    ? pickText(
+                        lang,
+                        'تم حظر هذا الحساب من دخول بوابة ساجب',
+                        'This account has been banned from SAGB Portal'
+                      )
+                    : pickText(
+                        lang,
+                        'تم إيقاف هذا الحساب مؤقتاً من قِبل الإدارة',
+                        'This account has been temporarily suspended'
+                      )}
+                </h1>
+                <p className="text-sm text-[var(--text-muted)] leading-relaxed">
+                  {isBanned
+                    ? pickText(
+                        lang,
+                        'لا يمكنك الوصول إلى أقسام الوكالة أو إعادة تقديم طلب انضمام. إن كنت تعتقد أن هناك خطأ، تواصل مع إدارة ساجب مباشرة.',
+                        'You cannot access agency departments or submit a new join request. If you believe this is a mistake, contact SAGB management directly.'
+                      )
+                    : suspensionStillActive
+                    ? pickText(
+                        lang,
+                        'تم تقييد صلاحيات وصولك مؤقتاً. ستعود إمكانية الدخول بعد رفع الإيقاف من قِبل الإدارة.',
+                        'Your portal access is temporarily restricted until lifted by management.'
+                      )
+                    : pickText(
+                        lang,
+                        'انتهت المدة المحددة للإيقاف المؤقت. يمكنك التواصل مع الإدارة لإعادة تفعيل الحساب.',
+                        'The scheduled suspension period has elapsed. Please contact management to restore access.'
+                      )}
+                </p>
+              </div>
+
+              {(currentUser.moderationReason || (isSuspended && currentUser.suspendedUntil)) && (
+                <div className="p-4 rounded-xl bg-[var(--hover-bg)] border border-[var(--border)] space-y-2.5 text-sm">
+                  {currentUser.moderationReason && (
+                    <div>
+                      <div className="text-xs font-bold text-[var(--text-muted)] mb-1">
+                        {pickText(lang, 'السبب المسجل:', 'Recorded Reason:')}
+                      </div>
+                      <p className="text-[var(--text)] leading-relaxed">{currentUser.moderationReason}</p>
+                    </div>
+                  )}
+                  {isSuspended && currentUser.suspendedUntil && (
+                    <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-[var(--text-muted)]">
+                        {pickText(lang, 'ينتهي الإيقاف في:', 'Suspension ends:')}
+                      </span>
+                      <span dir="ltr" className="font-mono font-bold text-[var(--text)] tabular-nums">
+                        {formatPortalDateTime(currentUser.suspendedUntil, lang)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void logout()}
+                  className="sagb-btn-red sagb-btn-sheen flex-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg text-white text-sm font-bold cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>{pickText(lang, 'تسجيل الخروج', 'Sign Out')}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={cooldownSec > 0 || refreshing}
+                  onClick={() => void handleRefresh()}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[var(--surface)] hover:bg-[var(--hover-bg)] border border-[var(--border)] disabled:opacity-55 disabled:cursor-not-allowed text-[var(--text)] text-sm font-semibold cursor-pointer transition-colors"
+                >
+                  <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+                  <span className="tabular-nums">
+                    {cooldownSec > 0
+                      ? pickText(lang, `تحقق بعد ${cooldownSec}ث`, `Check in ${cooldownSec}s`)
+                      : pickText(lang, 'تحديث الحالة', 'Refresh Status')}
+                  </span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
           <div className="space-y-1.5">
-            <h1 className="text-xl font-extrabold text-white">
+            <h1 className="text-xl font-extrabold text-[var(--text)]">
               {isRejected
                 ? pickText(
                     lang,
@@ -178,7 +289,7 @@ export const PendingApprovalView: React.FC = () => {
                     'Your request has reached SAGB Management'
                   )}
             </h1>
-            <p className="text-sm text-[#A1A1AA] leading-relaxed">
+            <p className="text-sm text-[var(--text-muted)] leading-relaxed">
               {isRejected
                 ? myJoinRequest?.adminNote ||
                   pickText(
@@ -264,6 +375,8 @@ export const PendingApprovalView: React.FC = () => {
               </button>
             </div>
           </form>
+            </>
+          )}
         </div>
       </div>
     </div>
