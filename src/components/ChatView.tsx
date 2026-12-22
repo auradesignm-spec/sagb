@@ -245,6 +245,7 @@ function mapChatMessageDoc(d: QueryDocumentSnapshot<DocumentData>, fallbackChann
 }
 
 const MediaBubble: React.FC<{ url: string; name?: string }> = ({ url, name }) => {
+  const lang = useLang();
   const [imgFailed, setImgFailed] = useState(false);
   if (!isSafeMediaUrl(url)) return null;
 
@@ -259,7 +260,7 @@ const MediaBubble: React.FC<{ url: string; name?: string }> = ({ url, name }) =>
         >
           <img
             src={url}
-            alt={name || 'وسائط مرفقة'}
+            alt={name || pickText(lang, 'وسائط مرفقة', 'Attached media')}
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
             className="w-full max-h-[260px] object-cover"
@@ -605,11 +606,11 @@ export const ChatView: React.FC = () => {
         return [...fetched.filter((m) => !seen.has(m.id)), ...prev];
       });
     } catch {
-      showToast('تعذّر تحميل الرسائل الأقدم.', 'error');
+      showToast(pickText(lang, 'تعذّر تحميل الرسائل الأقدم.', 'Could not load older messages.'), 'error');
     } finally {
       setLoadingOlder(false);
     }
-  }, [activeChannelId, hasMoreHistory, loadingOlder, showToast]);
+  }, [activeChannelId, hasMoreHistory, lang, loadingOlder, showToast]);
 
   // Listen to mute status (scoped to own doc for members; moderator list only when drawer open or channel moderator)
   useEffect(() => {
@@ -804,8 +805,9 @@ export const ChatView: React.FC = () => {
         channel: activeChannel,
         mute: myMute,
         nowMs: clockNow,
+        lang,
       }),
-    [activeChannel, clockNow, currentUser, myMute]
+    [activeChannel, clockNow, currentUser, lang, myMute]
   );
 
   const activeMutes = useMemo(
@@ -993,7 +995,11 @@ export const ChatView: React.FC = () => {
     });
 
     if (!parsed.success) {
-      showToast(parsed.error.issues[0]?.message || 'تحقق من محتوى الرسالة', 'error');
+      showToast(
+        parsed.error.issues[0]?.message ||
+          pickText(lang, 'تحقق من محتوى الرسالة', 'Please check your message content'),
+        'error'
+      );
       return;
     }
 
@@ -1003,16 +1009,23 @@ export const ChatView: React.FC = () => {
       mute: myMute,
       messageType: opts.type,
       text: cleanText,
+      lang,
     });
     if (!policyCheck.allowed) {
-      showToast(policyCheck.reason || 'الإرسال غير متاح حالياً.', 'error');
+      showToast(
+        policyCheck.reason || pickText(lang, 'الإرسال غير متاح حالياً.', 'Sending is currently unavailable.'),
+        'error'
+      );
       return;
     }
 
     const nowMs = Date.now();
-    const rate = checkMessageRateLimit(recentSentRef.current, nowMs);
+    const rate = checkMessageRateLimit(recentSentRef.current, nowMs, 5, 10_000, 1_200, lang);
     if (!rate.allowed) {
-      showToast(rate.reason || 'انتظر لحظة قبل الإرسال مجدداً.', 'error');
+      showToast(
+        rate.reason || pickText(lang, 'انتظر لحظة قبل الإرسال مجدداً.', 'Please wait a moment before sending again.'),
+        'error'
+      );
       return;
     }
 
@@ -1097,8 +1110,16 @@ export const ChatView: React.FC = () => {
       setDraft(opts.text);
       const msg =
         err instanceof Error && err.message.includes('permission')
-          ? 'تم رفض الرسالة حسب صلاحيات القناة أو الكتم.'
-          : 'تعذّر إرسال الرسالة، يرجى المحاولة مجدداً.';
+          ? pickText(
+              lang,
+              'تم رفض الرسالة حسب صلاحيات القناة أو الكتم.',
+              'Message rejected due to channel permissions or mute status.'
+            )
+          : pickText(
+              lang,
+              'تعذّر إرسال الرسالة، يرجى المحاولة مجدداً.',
+              'Could not send message. Please try again.'
+            );
       showToast(msg, 'error');
     } finally {
       setSending(false);
@@ -1112,14 +1133,21 @@ export const ChatView: React.FC = () => {
       setVoiceSeconds(0);
       await sendMessage({
         type: 'voice',
-        text: draft.trim() || 'رسالة صوتية',
+        text: draft.trim() || pickText(lang, 'رسالة صوتية', 'Voice message'),
         voiceDurationSec: Math.min(300, duration),
       });
       return;
     }
 
     if (!activeChannel.allowVoiceNotes && !isAdmin) {
-      showToast('إرسال الرسائل الصوتية معطّل في هذه القناة.', 'error');
+      showToast(
+        pickText(
+          lang,
+          'إرسال الرسائل الصوتية معطّل في هذه القناة.',
+          'Voice messages are disabled in this channel.'
+        ),
+        'error'
+      );
       return;
     }
 
@@ -1132,7 +1160,14 @@ export const ChatView: React.FC = () => {
       }
     } catch {
       // Fallback to silent duration timer when mic permission is unavailable in sandbox/iframe
-      showToast('تم تفعيل مؤقت التسجيل الصوتي بدون ميكروفون.', 'info');
+      showToast(
+        pickText(
+          lang,
+          'تم تفعيل مؤقت التسجيل الصوتي بدون ميكروفون.',
+          'Silent voice recording timer enabled without microphone.'
+        ),
+        'info'
+      );
     }
 
     setVoiceSeconds(0);
@@ -1145,9 +1180,16 @@ export const ChatView: React.FC = () => {
   useEffect(() => {
     if (voiceActive && voiceSeconds >= 300) {
       stopVoiceRecording();
-      showToast('تم إيقاف التسجيل عند الحد الأقصى (5 دقائق).', 'info');
+      showToast(
+        pickText(
+          lang,
+          'تم إيقاف التسجيل عند الحد الأقصى (5 دقائق).',
+          'Recording stopped at the maximum limit (5 minutes).'
+        ),
+        'info'
+      );
     }
-  }, [showToast, stopVoiceRecording, voiceActive, voiceSeconds]);
+  }, [lang, showToast, stopVoiceRecording, voiceActive, voiceSeconds]);
 
   const handleTogglePin = async (msg: ChatMessage) => {
     if (!isModerator) return;
@@ -1157,9 +1199,14 @@ export const ChatView: React.FC = () => {
         updatedAt: serverTimestamp(),
       });
       trackWrite(1);
-      showToast(!msg.pinned ? 'تم تثبيت الرسالة' : 'تم إلغاء تثبيت الرسالة', 'info');
+      showToast(
+        !msg.pinned
+          ? pickText(lang, 'تم تثبيت الرسالة', 'Message pinned')
+          : pickText(lang, 'تم إلغاء تثبيت الرسالة', 'Message unpinned'),
+        'info'
+      );
     } catch {
-      showToast('تعذّر تحديث حالة التثبيت', 'error');
+      showToast(pickText(lang, 'تعذّر تحديث حالة التثبيت', 'Could not update pin status'), 'error');
     }
   };
 
@@ -1180,9 +1227,9 @@ export const ChatView: React.FC = () => {
       }
       await updateDoc(doc(db, 'chat_channels', activeChannelId, 'messages', msg.id), updatePayload);
       trackWrite(1);
-      showToast('تم حذف الرسالة', 'info');
+      showToast(pickText(lang, 'تم حذف الرسالة', 'Message deleted'), 'info');
     } catch {
-      showToast('تعذّر حذف الرسالة', 'error');
+      showToast(pickText(lang, 'تعذّر حذف الرسالة', 'Failed to delete message'), 'error');
     }
   };
 
@@ -1228,10 +1275,17 @@ export const ChatView: React.FC = () => {
         updatedBy: currentUser.uid,
       });
       trackWrite(1);
-      showToast('تم تحديث إعدادات القناة بنجاح.');
+      showToast(pickText(lang, 'تم تحديث إعدادات القناة بنجاح.', 'Channel settings updated successfully.'));
     } catch {
       setChannelsMap((prev) => ({ ...prev, [activeChannelId]: activeChannel }));
-      showToast('تعذّر حفظ إعدادات القناة (تأكد من صلاحية الإدارة).', 'error');
+      showToast(
+        pickText(
+          lang,
+          'تعذّر حفظ إعدادات القناة (تأكد من صلاحية الإدارة).',
+          'Failed to save channel settings (check admin permissions).'
+        ),
+        'error'
+      );
     } finally {
       setSavingSettings(false);
     }
@@ -1246,7 +1300,7 @@ export const ChatView: React.FC = () => {
       reason: muteReason,
     });
     if (!parsed.success) {
-      showToast(parsed.error.issues[0]?.message || 'تحقق من بيانات الكتم', 'error');
+      showToast(parsed.error.issues[0]?.message || pickText(lang, 'تحقق من بيانات الكتم', 'Please check mute details'), 'error');
       return;
     }
 
@@ -1276,9 +1330,16 @@ export const ChatView: React.FC = () => {
       trackWrite(1);
       setMuteTargetUid('');
       setMuteReason('');
-      showToast(`تم كتم ${target.displayName} في #${activeChannel.name}`, 'info');
+      showToast(
+        pickText(
+          lang,
+          `تم كتم ${target.displayName} في #${activeChannelCopy.name}`,
+          `Muted ${target.displayName} in #${activeChannelCopy.name}`
+        ),
+        'info'
+      );
     } catch {
-      showToast('تعذّر تنفيذ الكتم، تحقق من الصلاحيات.', 'error');
+      showToast(pickText(lang, 'تعذّر تنفيذ الكتم، تحقق من الصلاحيات.', 'Failed to mute member. Check permissions.'), 'error');
     }
   };
 
@@ -1287,9 +1348,9 @@ export const ChatView: React.FC = () => {
     try {
       await deleteDoc(doc(db, 'chat_channels', activeChannelId, 'mutes', uid));
       trackDelete(1);
-      showToast(`تم رفع الكتم عن ${name}`);
+      showToast(pickText(lang, `تم رفع الكتم عن ${name}`, `Unmuted ${name}`));
     } catch {
-      showToast('تعذّر رفع الكتم', 'error');
+      showToast(pickText(lang, 'تعذّر رفع الكتم', 'Failed to unmute member'), 'error');
     }
   };
 
@@ -1493,21 +1554,27 @@ export const ChatView: React.FC = () => {
               className="flex items-center gap-2.5 min-w-0 text-right cursor-pointer flex-1"
             >
               <Pin className="w-3.5 h-3.5 text-[#8A0B0B] shrink-0" />
-              <span className="text-xs font-bold text-zinc-300 shrink-0">مثبتة:</span>
+              <span className="text-xs font-bold text-zinc-300 shrink-0">
+                {pickText(lang, 'مثبتة:', 'Pinned:')}
+              </span>
               <span className="text-xs text-[#A1A1AA] truncate">
                 {pinnedMessages[pinnedMessages.length - 1].authorName}:{' '}
                 {pinnedMessages[pinnedMessages.length - 1].text ||
                   (pinnedMessages[pinnedMessages.length - 1].type === 'media'
-                    ? 'وسائط مرفقة'
+                    ? pickText(lang, 'وسائط مرفقة', 'Attached media')
                     : pinnedMessages[pinnedMessages.length - 1].type === 'sticker'
-                    ? `ملصق: ${pinnedMessages[pinnedMessages.length - 1].stickerLabel || ''}`
-                    : 'رسالة صوتية')}
+                    ? pickText(
+                        lang,
+                        `ملصق: ${pinnedMessages[pinnedMessages.length - 1].stickerLabel || ''}`,
+                        `Sticker: ${pinnedMessages[pinnedMessages.length - 1].stickerLabel || ''}`
+                      )
+                    : pickText(lang, 'رسالة صوتية', 'Voice message'))}
               </span>
             </button>
             {isModerator && (
               <button
                 type="button"
-                aria-label="إلغاء تثبيت الرسالة"
+                aria-label={pickText(lang, 'إلغاء تثبيت الرسالة', 'Unpin message')}
                 onClick={() => void handleTogglePin(pinnedMessages[pinnedMessages.length - 1])}
                 className="p-1 text-zinc-500 hover:text-white cursor-pointer shrink-0"
               >
@@ -1619,7 +1686,9 @@ export const ChatView: React.FC = () => {
                     )}
 
                     {msg.deleted ? (
-                      <p className="mt-1 text-sm italic text-zinc-500 break-words [overflow-wrap:anywhere]">تم حذف هذه الرسالة</p>
+                      <p className="mt-1 text-sm italic text-zinc-500 break-words [overflow-wrap:anywhere]">
+                        {pickText(lang, 'تم حذف هذه الرسالة', 'This message was deleted')}
+                      </p>
                     ) : (
                       <>
                         {msg.text && (
@@ -1636,8 +1705,8 @@ export const ChatView: React.FC = () => {
                           <div className="mt-1.5 inline-block max-w-full">
                             <img
                               src={msg.stickerUrl}
-                              alt={msg.stickerLabel || 'ملصق'}
-                              title={msg.stickerLabel || 'ملصق'}
+                              alt={msg.stickerLabel || pickText(lang, 'ملصق', 'Sticker')}
+                              title={msg.stickerLabel || pickText(lang, 'ملصق', 'Sticker')}
                               loading="lazy"
                               className="w-[138px] h-[138px] sm:w-[152px] sm:h-[152px] max-w-full object-contain drop-shadow-[0_10px_22px_rgba(0,0,0,0.48)] select-none"
                             />
@@ -1670,10 +1739,18 @@ export const ChatView: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => setSeenModalMsgId(msg.id)}
-                                title={`شوهدت بواسطة: ${inlineReaders.map((r) => r.displayName).join('، ')}`}
+                                title={pickText(
+                                  lang,
+                                  `شوهدت بواسطة: ${inlineReaders.map((r) => r.displayName).join('، ')}`,
+                                  `Seen by: ${inlineReaders.map((r) => r.displayName).join(', ')}`
+                                )}
                                 className="inline-flex flex-wrap items-center gap-1.5 group/seen cursor-pointer rounded-full py-0.5 px-1 -mx-1 hover:bg-white/[0.05] transition-colors max-w-full"
                               >
-                                <span className="flex items-center -space-x-1 space-x-reverse shrink-0">
+                                <span
+                                  className={`flex items-center -space-x-1 shrink-0 ${
+                                    isEn ? '' : 'space-x-reverse'
+                                  }`}
+                                >
                                   {visibleInline.map((reader) => (
                                     <MiniSeenAvatar key={reader.uid} reader={reader} />
                                   ))}
@@ -1685,14 +1762,22 @@ export const ChatView: React.FC = () => {
                                 </span>
                                 <span className="text-[11px] text-zinc-500 group-hover/seen:text-zinc-300 transition-colors min-w-0 break-words [overflow-wrap:anywhere]">
                                   {inlineReaders.length === 1
-                                    ? `شوهدت · ${inlineReaders[0].displayName}`
-                                    : `شوهدت · ${inlineReaders.length}`}
+                                    ? pickText(
+                                        lang,
+                                        `شوهدت · ${inlineReaders[0].displayName}`,
+                                        `Seen · ${inlineReaders[0].displayName}`
+                                      )
+                                    : pickText(
+                                        lang,
+                                        `شوهدت · ${inlineReaders.length}`,
+                                        `Seen · ${inlineReaders.length}`
+                                      )}
                                 </span>
                               </button>
                             ) : isMine && readers.length === 0 ? (
                               <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
                                 <CheckCheck className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
-                                <span>تم الإرسال</span>
+                                <span>{pickText(lang, 'تم الإرسال', 'Sent')}</span>
                               </span>
                             ) : null}
                           </div>
@@ -1707,8 +1792,8 @@ export const ChatView: React.FC = () => {
                       {readers.length > 0 && (
                         <button
                           type="button"
-                          title={`عرض من شاهد الرسالة (${readers.length})`}
-                          aria-label="عرض من شاهد الرسالة"
+                          title={pickText(lang, `عرض من شاهد الرسالة (${readers.length})`, `View seen by (${readers.length})`)}
+                          aria-label={pickText(lang, 'عرض من شاهد الرسالة', 'View who saw this message')}
                           onClick={() => setSeenModalMsgId(msg.id)}
                           className="p-1.5 rounded text-zinc-400 hover:text-emerald-300 hover:bg-white/[0.06] cursor-pointer"
                         >
@@ -1717,8 +1802,8 @@ export const ChatView: React.FC = () => {
                       )}
                       <button
                         type="button"
-                        title="رد"
-                        aria-label="رد على الرسالة"
+                        title={pickText(lang, 'رد', 'Reply')}
+                        aria-label={pickText(lang, 'رد على الرسالة', 'Reply to message')}
                         onClick={() => {
                           setReplyTo({
                             id: msg.id,
@@ -1726,10 +1811,10 @@ export const ChatView: React.FC = () => {
                             snippet: (
                               msg.text ||
                               (msg.type === 'media'
-                                ? 'وسائط'
+                                ? pickText(lang, 'وسائط', 'Media')
                                 : msg.type === 'sticker'
-                                ? `ملصق: ${msg.stickerLabel || ''}`
-                                : 'رسالة صوتية')
+                                ? pickText(lang, `ملصق: ${msg.stickerLabel || ''}`, `Sticker: ${msg.stickerLabel || ''}`)
+                                : pickText(lang, 'رسالة صوتية', 'Voice message'))
                             ).slice(0, 80),
                           });
                           composerRef.current?.focus();
@@ -1741,8 +1826,8 @@ export const ChatView: React.FC = () => {
                       {isModerator && (
                         <button
                           type="button"
-                          title={msg.pinned ? 'إلغاء التثبيت' : 'تثبيت الرسالة'}
-                          aria-label={msg.pinned ? 'إلغاء التثبيت' : 'تثبيت الرسالة'}
+                          title={msg.pinned ? pickText(lang, 'إلغاء التثبيت', 'Unpin') : pickText(lang, 'تثبيت الرسالة', 'Pin message')}
+                          aria-label={msg.pinned ? pickText(lang, 'إلغاء التثبيت', 'Unpin') : pickText(lang, 'تثبيت الرسالة', 'Pin message')}
                           onClick={() => void handleTogglePin(msg)}
                           className="p-1.5 rounded text-zinc-400 hover:text-amber-300 hover:bg-white/[0.06] cursor-pointer"
                         >
@@ -1756,8 +1841,8 @@ export const ChatView: React.FC = () => {
                       {(isMine || isModerator) && (
                         <button
                           type="button"
-                          title="حذف الرسالة"
-                          aria-label="حذف الرسالة"
+                          title={pickText(lang, 'حذف الرسالة', 'Delete message')}
+                          aria-label={pickText(lang, 'حذف الرسالة', 'Delete message')}
                           onClick={() => void handleDeleteMessage(msg)}
                           className="p-1.5 rounded text-zinc-400 hover:text-red-400 hover:bg-white/[0.06] cursor-pointer"
                         >
@@ -1778,7 +1863,11 @@ export const ChatView: React.FC = () => {
         <div className="px-4 sm:px-6 h-6 flex items-center text-xs text-zinc-400 shrink-0">
           {activeTyping.length > 0 && (
             <span className="truncate">
-              يكتب الآن: {activeTyping.map((t) => t.displayName).join('، ')}...
+              {pickText(
+                lang,
+                `يكتب الآن: ${activeTyping.map((t) => t.displayName).join('، ')}...`,
+                `Typing: ${activeTyping.map((t) => t.displayName).join(', ')}...`
+              )}
             </span>
           )}
         </div>
@@ -1795,7 +1884,7 @@ export const ChatView: React.FC = () => {
                 className="absolute bottom-full right-3 sm:right-6 mb-2 z-20 w-[260px] max-w-[calc(100%-1.5rem)] bg-[#0F0F13] border border-white/[0.12] rounded-xl shadow-2xl overflow-hidden"
               >
                 <div className="px-3 py-1.5 text-[11px] font-semibold text-zinc-500 border-b border-white/[0.06]">
-                  الإشارة السريعة
+                  {pickText(lang, 'الإشارة السريعة', 'Quick mention')}
                 </div>
                 {mentionSuggestions.map((s) => (
                   <button
@@ -1849,12 +1938,14 @@ export const ChatView: React.FC = () => {
                 className="mb-2.5 p-3 rounded-xl bg-[#0F0F13] border border-white/[0.1] space-y-2.5"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white">إرفاق وسائط عبر رابط آمن</span>
+                  <span className="text-xs font-bold text-white">
+                    {pickText(lang, 'إرفاق وسائط عبر رابط آمن', 'Attach media via safe URL')}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setMediaOpen(false)}
                     className="text-zinc-400 hover:text-white cursor-pointer"
-                    aria-label="إغلاق إرفاق الوسائط"
+                    aria-label={pickText(lang, 'إغلاق إرفاق الوسائط', 'Close attach media')}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1872,7 +1963,7 @@ export const ChatView: React.FC = () => {
                     type="text"
                     value={mediaName}
                     onChange={(e) => setMediaName(e.target.value)}
-                    placeholder="اسم وصفي اختياري (مثال: بوستر الحملة)"
+                    placeholder={pickText(lang, 'اسم وصفي اختياري (مثال: بوستر الحملة)', 'Optional label (e.g. Campaign poster)')}
                     className="px-3 py-2 rounded-lg bg-[#14141A] border border-white/[0.1] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#630404]"
                   />
                 </div>
@@ -1889,7 +1980,7 @@ export const ChatView: React.FC = () => {
                     }
                     className="px-3.5 py-1.5 rounded-lg bg-[#630404] hover:bg-[#8A0B0B] text-xs font-bold text-white cursor-pointer"
                   >
-                    إرسال الوسائط
+                    {pickText(lang, 'إرسال الوسائط', 'Send media')}
                   </button>
                 </div>
               </motion.div>
@@ -1901,12 +1992,14 @@ export const ChatView: React.FC = () => {
             <div className="mb-2 px-3 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.08] flex items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0">
                 <Reply className="w-3.5 h-3.5 text-[#8A0B0B] shrink-0" />
-                <span className="font-bold text-zinc-200 shrink-0">رد على {replyTo.authorName}:</span>
+                <span className="font-bold text-zinc-200 shrink-0">
+                  {pickText(lang, `رد على ${replyTo.authorName}:`, `Replying to ${replyTo.authorName}:`)}
+                </span>
                 <span className="text-zinc-400 truncate">{replyTo.snippet}</span>
               </div>
               <button
                 type="button"
-                aria-label="إلغاء الرد"
+                aria-label={pickText(lang, 'إلغاء الرد', 'Cancel reply')}
                 onClick={() => setReplyTo(null)}
                 className="text-zinc-500 hover:text-white cursor-pointer shrink-0"
               >
@@ -1926,10 +2019,10 @@ export const ChatView: React.FC = () => {
                 type="button"
                 title={
                   activeChannel.allowStickers || isAdmin
-                    ? 'الملصقات'
-                    : 'الملصقات معطّلة في هذه القناة'
+                    ? pickText(lang, 'الملصقات', 'Stickers')
+                    : pickText(lang, 'الملصقات معطّلة في هذه القناة', 'Stickers are disabled in this channel')
                 }
-                aria-label="إرسال ملصق"
+                aria-label={pickText(lang, 'إرسال ملصق', 'Send sticker')}
                 disabled={!activeChannel.allowStickers && !isAdmin}
                 onClick={() => {
                   setStickerOpen((v) => !v);
@@ -1948,10 +2041,10 @@ export const ChatView: React.FC = () => {
                 type="button"
                 title={
                   activeChannel.allowMedia || isAdmin
-                    ? 'إرفاق وسائط'
-                    : 'الوسائط معطّلة في هذه القناة'
+                    ? pickText(lang, 'إرفاق وسائط', 'Attach media')
+                    : pickText(lang, 'الوسائط معطّلة في هذه القناة', 'Media is disabled in this channel')
                 }
-                aria-label="إرفاق وسائط"
+                aria-label={pickText(lang, 'إرفاق وسائط', 'Attach media')}
                 disabled={!activeChannel.allowMedia && !isAdmin}
                 onClick={() => {
                   setMediaOpen((v) => !v);
@@ -1966,12 +2059,12 @@ export const ChatView: React.FC = () => {
                 type="button"
                 title={
                   voiceActive
-                    ? 'إيقاف وإرسال الرسالة الصوتية'
+                    ? pickText(lang, 'إيقاف وإرسال الرسالة الصوتية', 'Stop and send voice note')
                     : activeChannel.allowVoiceNotes || isAdmin
-                    ? 'تسجيل رسالة صوتية'
-                    : 'الرسائل الصوتية معطّلة في هذه القناة'
+                    ? pickText(lang, 'تسجيل رسالة صوتية', 'Record voice note')
+                    : pickText(lang, 'الرسائل الصوتية معطّلة في هذه القناة', 'Voice notes are disabled in this channel')
                 }
-                aria-label="رسالة صوتية"
+                aria-label={pickText(lang, 'رسالة صوتية', 'Voice note')}
                 disabled={!voiceActive && !activeChannel.allowVoiceNotes && !isAdmin}
                 onClick={() => void handleToggleVoice()}
                 className={`p-2 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
@@ -1985,7 +2078,9 @@ export const ChatView: React.FC = () => {
 
               {voiceActive ? (
                 <div className="flex-1 min-w-0 flex items-center justify-between gap-2 px-2 sm:px-3 py-2 text-sm text-white">
-                  <span className="font-semibold truncate">جارٍ تسجيل رسالة صوتية...</span>
+                  <span className="font-semibold truncate">
+                    {pickText(lang, 'جارٍ تسجيل رسالة صوتية...', 'Recording voice note...')}
+                  </span>
                   <span className="font-mono tabular-nums text-[#C94444] shrink-0">
                     {formatDuration(voiceSeconds)}
                   </span>
@@ -2448,7 +2543,7 @@ export const ChatView: React.FC = () => {
             <motion.div
               role="dialog"
               aria-modal="true"
-              aria-label="شوهدت بواسطة"
+              aria-label={pickText(lang, 'شوهدت بواسطة', 'Seen by')}
               initial={{ opacity: 0, scale: 0.96, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 6 }}

@@ -5,6 +5,7 @@ import type {
   ChatMute,
   MemberProfile,
 } from '../types/sagb';
+import type { LangMode } from './i18n';
 
 export const DEFAULT_CHAT_CHANNELS: ChatChannel[] = [
   {
@@ -133,11 +134,26 @@ export function canUserSendMessage(params: {
   messageType?: ChatMessageType;
   text?: string;
   nowMs?: number;
+  lang?: LangMode;
 }): { allowed: boolean; reason?: string } {
-  const { user, channel, mute, messageType = 'text', text = '', nowMs = Date.now() } = params;
+  const {
+    user,
+    channel,
+    mute,
+    messageType = 'text',
+    text = '',
+    nowMs = Date.now(),
+    lang = 'ar',
+  } = params;
+  const isEn = lang === 'en';
 
   if (!user || !canUserAccessChannel(user, channel.id)) {
-    return { allowed: false, reason: 'لا تملك صلاحية الوصول إلى هذه القناة.' };
+    return {
+      allowed: false,
+      reason: isEn
+        ? 'You do not have access to this channel.'
+        : 'لا تملك صلاحية الوصول إلى هذه القناة.',
+    };
   }
 
   // Admins bypass locks, send restrictions, mutes, and content toggles
@@ -146,37 +162,76 @@ export function canUserSendMessage(params: {
   }
 
   if (channel.locked) {
-    return { allowed: false, reason: 'هذه القناة مقفلة حالياً من قبل الإدارة.' };
+    return {
+      allowed: false,
+      reason: isEn
+        ? 'This channel is currently locked by admins.'
+        : 'هذه القناة مقفلة حالياً من قبل الإدارة.',
+    };
   }
 
   if (isUserMuted(mute, nowMs)) {
     return {
       allowed: false,
       reason: mute?.permanent
-        ? 'تم كتمك بشكل دائم في هذه القناة.'
-        : 'تم كتمك مؤقتاً في هذه القناة.',
+        ? isEn
+          ? 'You have been permanently muted in this channel.'
+          : 'تم كتمك بشكل دائم في هذه القناة.'
+        : isEn
+          ? 'You have been temporarily muted in this channel.'
+          : 'تم كتمك مؤقتاً في هذه القناة.',
     };
   }
 
   const isHead = isChannelModerator(user, channel.id);
   if (channel.sendPermission === 'admins_only') {
-    return { allowed: false, reason: 'هذه القناة مخصصة لإعلانات الأدمن فقط.' };
+    return {
+      allowed: false,
+      reason: isEn
+        ? 'This channel is restricted to admin announcements only.'
+        : 'هذه القناة مخصصة لإعلانات الأدمن فقط.',
+    };
   }
   if (channel.sendPermission === 'admins_and_heads' && !isHead) {
-    return { allowed: false, reason: 'الإرسال في هذه القناة متاح للإدارة ومديري الأقسام فقط.' };
+    return {
+      allowed: false,
+      reason: isEn
+        ? 'Posting in this channel is restricted to admins and department heads.'
+        : 'الإرسال في هذه القناة متاح للإدارة ومديري الأقسام فقط.',
+    };
   }
 
   if (messageType === 'media' && !channel.allowMedia) {
-    return { allowed: false, reason: 'إرسال الوسائط معطّل حالياً في هذه القناة.' };
+    return {
+      allowed: false,
+      reason: isEn
+        ? 'Media uploads are currently disabled in this channel.'
+        : 'إرسال الوسائط معطّل حالياً في هذه القناة.',
+    };
   }
   if (messageType === 'voice' && !channel.allowVoiceNotes) {
-    return { allowed: false, reason: 'إرسال الرسائل الصوتية معطّل حالياً في هذه القناة.' };
+    return {
+      allowed: false,
+      reason: isEn
+        ? 'Voice messages are currently disabled in this channel.'
+        : 'إرسال الرسائل الصوتية معطّل حالياً في هذه القناة.',
+    };
   }
   if (messageType === 'sticker' && !channel.allowStickers) {
-    return { allowed: false, reason: 'إرسال الملصقات معطّل حالياً في هذه القناة.' };
+    return {
+      allowed: false,
+      reason: isEn
+        ? 'Stickers are currently disabled in this channel.'
+        : 'إرسال الملصقات معطّل حالياً في هذه القناة.',
+    };
   }
   if (!channel.allowLinks && containsUrl(text)) {
-    return { allowed: false, reason: 'إرسال الروابط غير مسموح به حالياً في هذه القناة.' };
+    return {
+      allowed: false,
+      reason: isEn
+        ? 'Links are currently disabled in this channel.'
+        : 'إرسال الروابط غير مسموح به حالياً في هذه القناة.',
+    };
   }
 
   return { allowed: true };
@@ -187,8 +242,10 @@ export function checkMessageRateLimit(
   nowMs = Date.now(),
   maxMessages = 5,
   windowMs = 10_000,
-  minCooldownMs = 1_200
+  minCooldownMs = 1_200,
+  lang: LangMode = 'ar'
 ): { allowed: boolean; retryAfterMs?: number; reason?: string } {
+  const isEn = lang === 'en';
   const recent = recentTimestampsMs.filter((ts) => nowMs - ts < windowMs);
   const last = recent[recent.length - 1];
   if (last && nowMs - last < minCooldownMs) {
@@ -196,16 +253,21 @@ export function checkMessageRateLimit(
     return {
       allowed: false,
       retryAfterMs,
-      reason: 'أنت ترسل بسرعة كبيرة، انتظر لحظة قبل الرسالة التالية.',
+      reason: isEn
+        ? 'You are sending messages too quickly. Please wait a moment.'
+        : 'أنت ترسل بسرعة كبيرة، انتظر لحظة قبل الرسالة التالية.',
     };
   }
   if (recent.length >= maxMessages) {
     const oldest = recent[0];
     const retryAfterMs = Math.max(500, windowMs - (nowMs - oldest));
+    const windowSec = Math.round(windowMs / 1000);
     return {
       allowed: false,
       retryAfterMs,
-      reason: `تجاوزت الحد المسموح (${maxMessages} رسائل خلال ${Math.round(windowMs / 1000)} ثوانٍ).`,
+      reason: isEn
+        ? `Rate limit reached (${maxMessages} messages per ${windowSec}s).`
+        : `تجاوزت الحد المسموح (${maxMessages} رسائل خلال ${windowSec} ثوانٍ).`,
     };
   }
   return { allowed: true };
