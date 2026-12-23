@@ -4,13 +4,20 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 import {
   AVATAR_ACCESSORIES,
+  AVATAR_ACCESSORY_ANCHORS,
   AVATAR_DATA_URL_MAX_BYTES,
   AVATAR_DATA_URL_MAX_CHARS,
   AVATAR_DATA_URL_MAX_DIM,
   buildAvatarStoragePath,
+  clampAccessoryConfig,
+  computeAccessoryPositionPercent,
+  computeOffsetFromPointer,
+  DEFAULT_ACCESSORY_CONFIG,
   estimateDataUrlBytes,
   extractOwnStorageAvatarPath,
   getAvatarAccessoryStorageKey,
+  isSafeAccessoryUrl,
+  isValidAccessoryConfig,
   isValidAvatarAccessory,
   isValidFirestoreAvatarDataUrl,
   resolveSafePreservedPhotoUrl,
@@ -142,18 +149,93 @@ test('toCompactExternalPhotoUrl excludes data URLs from secondary denormalized d
   assert.equal(toCompactExternalPhotoUrl(`https://example.com/${'a'.repeat(600)}`, 500), '');
 });
 
-test('firestore.rules validates compressed avatar data URLs and avatarAccessory while locking privileged fields', () => {
+test('AVATAR_ACCESSORY_ANCHORS exposes all 9 preset positions', () => {
+  assert.deepEqual(
+    AVATAR_ACCESSORY_ANCHORS.map((a) => a.id),
+    ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right']
+  );
+});
+
+test('clampAccessoryConfig and isValidAccessoryConfig enforce safe bounds', () => {
+  assert.equal(isValidAccessoryConfig(DEFAULT_ACCESSORY_CONFIG), true);
+  assert.equal(
+    isValidAccessoryConfig({ anchor: 'center', offsetX: 0, offsetY: 0, scale: 1, rotation: 0 }),
+    true
+  );
+  assert.equal(
+    isValidAccessoryConfig({ anchor: 'center', offsetX: 90, offsetY: 0, scale: 1, rotation: 0 }),
+    false
+  );
+  assert.equal(
+    isValidAccessoryConfig({ anchor: 'center', offsetX: 0, offsetY: 0, scale: 3.5, rotation: 0 }),
+    false
+  );
+  assert.equal(
+    isValidAccessoryConfig({ anchor: 'invalid' as never, offsetX: 0, offsetY: 0, scale: 1, rotation: 0 }),
+    false
+  );
+
+  const clamped = clampAccessoryConfig({
+    anchor: 'bottom-left',
+    offsetX: 120,
+    offsetY: -80,
+    scale: 5,
+    rotation: 270,
+  });
+  assert.deepEqual(clamped, {
+    anchor: 'bottom-left',
+    offsetX: 50,
+    offsetY: -50,
+    scale: 2,
+    rotation: 180,
+  });
+});
+
+test('computeAccessoryPositionPercent and computeOffsetFromPointer are scale-invariant', () => {
+  const pos = computeAccessoryPositionPercent({
+    anchor: 'center',
+    offsetX: 10,
+    offsetY: -15,
+    scale: 1,
+    rotation: 12,
+  });
+  assert.equal(pos.leftPct, 60);
+  assert.equal(pos.topPct, 35);
+  assert.equal(pos.widthPct, 60);
+  assert.equal(pos.transform, 'translate(-50%, -50%) rotate(12deg)');
+
+  const offSmall = computeOffsetFromPointer('center', 24, 16, 40, 40);
+  const offLarge = computeOffsetFromPointer('center', 60, 40, 100, 100);
+  assert.deepEqual(offSmall, offLarge);
+  assert.deepEqual(offSmall, { offsetX: 10, offsetY: -10 });
+});
+
+test('isSafeAccessoryUrl accepts server accessory path and https only', () => {
+  assert.equal(isSafeAccessoryUrl('/api/accessories/file/12345678-abcd-ef01-2345-6789abcdef01.png'), true);
+  assert.equal(isSafeAccessoryUrl('/api/accessories/file/12345678-abcd-ef01-2345-6789abcdef01.webp'), true);
+  assert.equal(isSafeAccessoryUrl('https://cdn.example.com/hat.png'), true);
+  assert.equal(isSafeAccessoryUrl('data:image/png;base64,AAAA'), false);
+  assert.equal(isSafeAccessoryUrl('http://insecure.example.com/hat.png'), false);
+  assert.equal(isSafeAccessoryUrl('javascript:alert(1)'), false);
+});
+
+test('firestore.rules validates avatar data URLs, custom avatar_accessories, and positioning while locking privileged fields', () => {
   const rules = readFileSync(resolve(process.cwd(), 'firestore.rules'), 'utf8');
   assert.match(rules, /data:image\/\(webp\|jpeg\|png\);base64,\[A-Za-z0-9\+\/=\]\+\$/);
   assert.match(rules, /data\.photoURL\.size\(\)\s*<=\s*100000/);
   assert.match(rules, /data\.avatarAccessory in \['none', 'medal', 'necktie', 'hair-clip'\]/);
+  assert.match(rules, /match \/avatar_accessories\/\{accessoryId\}/);
+  assert.match(rules, /function isValidAccessoryConfig\(/);
   assert.match(
     rules,
-    /affectedKeys\(\)\.hasOnly\(\['displayName', 'title', 'photoURL', 'photoUpdatedAt', 'avatarAccessory', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt'\]\)/
+    /affectedKeys\(\)\.hasOnly\(\['displayName', 'title', 'photoURL', 'photoUpdatedAt', 'avatarAccessory', 'avatarAccessoryId', 'avatarAccessoryConfig', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt'\]\)/
   );
+  // Site branding remains strictly admin-only
+  assert.match(rules, /settingId == 'branding'/);
   // Privileged fields remain strictly locked on self-updates
   assert.match(rules, /incoming\(\)\.role == existing\(\)\.role/);
   assert.match(rules, /incoming\(\)\.points == existing\(\)\.points/);
   assert.match(rules, /incoming\(\)\.assignedDepartments == existing\(\)\.assignedDepartments/);
   assert.match(rules, /incoming\(\)\.permissions == existing\(\)\.permissions/);
 });
+

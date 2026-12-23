@@ -344,6 +344,8 @@ export interface MemberProfile {
   photoURL?: string;
   photoUpdatedAt?: string;
   avatarAccessory?: 'none' | 'medal' | 'necktie' | 'hair-clip';
+  avatarAccessoryId?: string | null;
+  avatarAccessoryConfig?: AvatarAccessoryConfig | null;
   role: UserRole;
   approvalStatus: ApprovalStatus;
   onboardingCompleted: boolean;
@@ -644,6 +646,40 @@ export interface DmThread {
   lastMessageAt: string;
   unreadBy: Record<string, number>;
   lastReadAt?: Record<string, string>;
+}
+
+export type AvatarAccessoryAnchor =
+  | 'top-left'
+  | 'top'
+  | 'top-right'
+  | 'left'
+  | 'center'
+  | 'right'
+  | 'bottom-left'
+  | 'bottom'
+  | 'bottom-right';
+
+export interface AvatarAccessoryConfig {
+  anchor: AvatarAccessoryAnchor;
+  offsetX: number; // % relative to avatar box (-50..50)
+  offsetY: number; // % relative to avatar box (-50..50)
+  scale: number; // multiplier (0.3..2.0)
+  rotation: number; // degrees (-180..180)
+}
+
+export interface CustomAvatarAccessory {
+  id: string;
+  name: string;
+  url: string;
+  mimeType: 'image/png' | 'image/webp';
+  width: number;
+  height: number;
+  sizeBytes: number;
+  defaultConfig: AvatarAccessoryConfig;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface DmMessage {

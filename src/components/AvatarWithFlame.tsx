@@ -6,7 +6,7 @@ import {
   type MinimalIdentityMember,
 } from '../lib/memberIdentity';
 import { withAvatarVersion, type AvatarAccessoryId } from '../lib/avatarAccessories';
-import type { UserRole } from '../types/sagb';
+import type { AvatarAccessoryConfig, UserRole } from '../types/sagb';
 import { Avatar } from './Avatar';
 
 export interface AvatarWithFlameProps {
@@ -15,6 +15,10 @@ export interface AvatarWithFlameProps {
   src?: string;
   uid?: string;
   accessory?: AvatarAccessoryId;
+  accessoryId?: string | null;
+  accessoryConfig?: AvatarAccessoryConfig | null;
+  customAccessoryUrl?: string | null;
+  hideCustomAccessory?: boolean;
   size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
   className?: string;
   wrapperClassName?: string;
@@ -45,6 +49,10 @@ export const AvatarWithFlame: React.FC<AvatarWithFlameProps> = ({
   src,
   uid,
   accessory,
+  accessoryId,
+  accessoryConfig,
+  customAccessoryUrl,
+  hideCustomAccessory = false,
   size = 'md',
   className = '',
   wrapperClassName = '',
@@ -65,6 +73,10 @@ export const AvatarWithFlame: React.FC<AvatarWithFlameProps> = ({
   const tooltip = isEn ? flame.tooltipEn : flame.tooltipAr;
 
   const resolvedAccessory = accessory ?? member?.avatarAccessory;
+  const resolvedAccessoryId =
+    accessoryId !== undefined ? accessoryId : member?.avatarAccessoryId ?? null;
+  const resolvedAccessoryConfig =
+    accessoryConfig !== undefined ? accessoryConfig : member?.avatarAccessoryConfig ?? null;
 
   const avatarEl = (
     <Avatar
@@ -72,6 +84,10 @@ export const AvatarWithFlame: React.FC<AvatarWithFlameProps> = ({
       src={resolvedSrc}
       uid={resolvedUid}
       accessory={resolvedAccessory}
+      accessoryId={resolvedAccessoryId}
+      accessoryConfig={resolvedAccessoryConfig}
+      customAccessoryUrl={customAccessoryUrl}
+      hideCustomAccessory={hideCustomAccessory}
       size={size}
       disablePreview={disablePreview}
       previewMeta={resolvedPreviewMeta}

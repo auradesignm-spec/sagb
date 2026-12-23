@@ -99,13 +99,20 @@ import {
   saveLocalBrandingLogo,
 } from '../lib/localLogoStore';
 import {
+  clampAccessoryConfig,
   clearLocalAvatar,
+  CUSTOM_ACCESSORY_MAX_DIM,
+  CUSTOM_ACCESSORY_MIN_DIM,
   extractOwnStorageAvatarPath,
+  isSafeAccessoryUrl,
+  isValidAccessoryConfig,
   isValidAvatarAccessory,
+  isValidCustomAccessoryId,
   isValidFirestoreAvatarDataUrl,
   resolveSafePreservedPhotoUrl,
   sanitizeStoredPhotoUrl,
   saveAvatarAccessory,
+  syncCustomAvatarAccessories,
   toCompactExternalPhotoUrl,
   type AvatarAccessoryId,
   type PreparedAvatarUpload,
@@ -145,6 +152,8 @@ import type {
   AppRoute,
   ApprovalStatus,
   AuditLogEntry,
+  AvatarAccessoryConfig,
+  CustomAvatarAccessory,
   Department,
   DepartmentSlug,
   DepartmentTask,
@@ -275,11 +284,24 @@ interface PortalContextValue {
     localFallback?: boolean;
     error?: string;
   }>;
+  customAccessories: CustomAvatarAccessory[];
   saveMyAvatarProfile: (input: {
     photoURL?: string;
     avatarAccessory?: AvatarAccessoryId;
+    avatarAccessoryId?: string | null;
+    avatarAccessoryConfig?: AvatarAccessoryConfig | null;
     explicitRemove?: boolean;
   }) => Promise<{ ok: boolean; error?: string }>;
+  uploadCustomAvatarAccessory: (input: {
+    name: string;
+    dataUrl: string;
+    defaultConfig: AvatarAccessoryConfig;
+  }) => Promise<{ ok: boolean; accessory?: CustomAvatarAccessory; error?: string }>;
+  updateCustomAvatarAccessory: (
+    id: string,
+    input: { name?: string; defaultConfig: AvatarAccessoryConfig }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteCustomAvatarAccessory: (id: string) => Promise<{ ok: boolean; error?: string }>;
   updateMyAvatarUrl: (
     photoURL: string,
     options?: { explicitRemove?: boolean }
@@ -507,6 +529,16 @@ function mapMemberDoc(data: Record<string, unknown>): MemberProfile {
     ...(isValidAvatarAccessory(data.avatarAccessory)
       ? { avatarAccessory: data.avatarAccessory }
       : {}),
+    ...(data.avatarAccessoryId === null || data.avatarAccessoryId === ''
+      ? { avatarAccessoryId: null }
+      : isValidCustomAccessoryId(data.avatarAccessoryId)
+      ? { avatarAccessoryId: data.avatarAccessoryId }
+      : {}),
+    ...(data.avatarAccessoryConfig === null
+      ? { avatarAccessoryConfig: null }
+      : isValidAccessoryConfig(data.avatarAccessoryConfig)
+      ? { avatarAccessoryConfig: clampAccessoryConfig(data.avatarAccessoryConfig) }
+      : {}),
     role,
     approvalStatus,
     onboardingCompleted,
@@ -623,6 +655,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [engagementConfig, setEngagementConfig] = useState<EngagementConfig>(() =>
     loadCachedEngagementConfig()
   );
+  const [customAccessories, setCustomAccessories] = useState<CustomAvatarAccessory[]>([]);
   const dailyVisitAttemptedUidRef = useRef<string>('');
 
   const pageVisible = usePageVisible();
@@ -875,6 +908,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setAuditLogs([]);
     setNotifications([]);
     setNotificationsLoaded(false);
+    setCustomAccessories([]);
+    syncCustomAvatarAccessories([]);
     sectionFetchedAtRef.current = {};
     sectionInFlightRef.current.clear();
     inFlightMutationsRef.current.clear();
@@ -1096,6 +1131,46 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         } catch {
           // Keep cached/default engagement config silently if not yet initialized
+        }
+
+        // Single bounded read for shared custom avatar accessories (zero live listeners)
+        try {
+          const accSnap = await getDocs(
+            query(collection(db, 'avatar_accessories'), orderBy('createdAt', 'desc'), limit(60))
+          );
+          trackRead(accSnap.size || 1, 'avatar_accessories');
+          const loadedAccessories: CustomAvatarAccessory[] = [];
+          for (const d of accSnap.docs) {
+            const data = d.data() as Record<string, unknown>;
+            const id = isValidCustomAccessoryId(data.id) ? data.id : d.id;
+            const url = isSafeAccessoryUrl(data.url) ? data.url : '';
+            const mimeType =
+              data.mimeType === 'image/png' || data.mimeType === 'image/webp'
+                ? data.mimeType
+                : null;
+            if (!id || !url || !mimeType) continue;
+            loadedAccessories.push({
+              id,
+              name: typeof data.name === 'string' && data.name.trim() ? data.name.trim() : 'إكسسوار',
+              url,
+              mimeType,
+              width: typeof data.width === 'number' ? data.width : 128,
+              height: typeof data.height === 'number' ? data.height : 128,
+              sizeBytes: typeof data.sizeBytes === 'number' ? data.sizeBytes : 0,
+              defaultConfig: clampAccessoryConfig(
+                isValidAccessoryConfig(data.defaultConfig) ? data.defaultConfig : undefined
+              ),
+              createdBy: typeof data.createdBy === 'string' ? data.createdBy : '',
+              createdByName:
+                typeof data.createdByName === 'string' ? data.createdByName : 'عضو ساجب',
+              createdAt: normalizeTimestamp(data.createdAt),
+              updatedAt: normalizeTimestamp(data.updatedAt),
+            });
+          }
+          setCustomAccessories(loadedAccessories);
+          syncCustomAvatarAccessories(loadedAccessories);
+        } catch {
+          // Non-blocking: older rules or empty collection keep registry empty
         }
 
         // Reset lazy section TTLs on explicit workspace bootstrap
@@ -2383,6 +2458,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (input: {
       photoURL?: string;
       avatarAccessory?: AvatarAccessoryId;
+      avatarAccessoryId?: string | null;
+      avatarAccessoryConfig?: AvatarAccessoryConfig | null;
       explicitRemove?: boolean;
     }): Promise<{ ok: boolean; error?: string }> => {
       if (!fbUser || !currentUser) {
@@ -2423,7 +2500,30 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const accessoryChanged =
         nextAccessory !== undefined && nextAccessory !== (currentUser.avatarAccessory ?? 'none');
 
-      if (!photoChanged && !accessoryChanged) {
+      const shouldUpdateCustomId = input.avatarAccessoryId !== undefined;
+      const nextCustomId: string | null | undefined = !shouldUpdateCustomId
+        ? undefined
+        : input.avatarAccessoryId === null || input.avatarAccessoryId === ''
+        ? null
+        : isValidCustomAccessoryId(input.avatarAccessoryId)
+        ? input.avatarAccessoryId
+        : null;
+      const customIdChanged =
+        shouldUpdateCustomId &&
+        (nextCustomId ?? null) !== (currentUser.avatarAccessoryId ?? null);
+
+      const shouldUpdateCustomCfg = input.avatarAccessoryConfig !== undefined;
+      const nextCustomCfg: AvatarAccessoryConfig | null | undefined = !shouldUpdateCustomCfg
+        ? undefined
+        : input.avatarAccessoryConfig === null
+        ? null
+        : clampAccessoryConfig(input.avatarAccessoryConfig);
+      const prevCfg = currentUser.avatarAccessoryConfig ?? null;
+      const customCfgChanged =
+        shouldUpdateCustomCfg &&
+        JSON.stringify(nextCustomCfg ?? null) !== JSON.stringify(prevCfg);
+
+      if (!photoChanged && !accessoryChanged && !customIdChanged && !customCfgChanged) {
         return { ok: true };
       }
 
@@ -2436,6 +2536,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       if (nextAccessory !== undefined && (accessoryChanged || currentUser.avatarAccessory === undefined)) {
         patch.avatarAccessory = nextAccessory;
+      }
+      if (customIdChanged) {
+        patch.avatarAccessoryId = nextCustomId;
+      }
+      if (customCfgChanged) {
+        patch.avatarAccessoryConfig = nextCustomCfg;
       }
 
       const memberDocRef = doc(db, 'members', fbUser.uid);
@@ -2488,6 +2594,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   ? { photoURL: nextPhoto || undefined, photoUpdatedAt: nowIso }
                   : {}),
                 ...(nextAccessory !== undefined ? { avatarAccessory: nextAccessory } : {}),
+                ...(customIdChanged ? { avatarAccessoryId: nextCustomId } : {}),
+                ...(customCfgChanged ? { avatarAccessoryConfig: nextCustomCfg } : {}),
                 updatedAt: nowIso,
               }
             : prev
@@ -2501,6 +2609,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     ? { photoURL: nextPhoto || undefined, photoUpdatedAt: nowIso }
                     : {}),
                   ...(nextAccessory !== undefined ? { avatarAccessory: nextAccessory } : {}),
+                  ...(customIdChanged ? { avatarAccessoryId: nextCustomId } : {}),
+                  ...(customCfgChanged ? { avatarAccessoryConfig: nextCustomCfg } : {}),
                   updatedAt: nowIso,
                 }
               : m
@@ -2520,6 +2630,220 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     },
     [currentUser, fbUser]
+  );
+
+  const uploadCustomAvatarAccessory = useCallback(
+    async (input: {
+      name: string;
+      dataUrl: string;
+      defaultConfig: AvatarAccessoryConfig;
+    }): Promise<{ ok: boolean; accessory?: CustomAvatarAccessory; error?: string }> => {
+      if (!fbUser || !currentUser) {
+        return { ok: false, error: 'يجب تسجيل الدخول أولاً.' };
+      }
+      if (currentUser.role !== 'admin' && currentUser.approvalStatus !== 'approved') {
+        return { ok: false, error: 'رفع الإكسسوارات متاح للأعضاء المعتمدين فقط.' };
+      }
+      const cleanName = sanitizePlainText(input.name || '').slice(0, 60);
+      if (!cleanName) {
+        return { ok: false, error: 'أدخل اسماً مناسباً للإكسسوار (1–60 حرفاً).' };
+      }
+
+      try {
+        const idToken = await fbUser.getIdToken();
+        const resp = await fetch('/api/accessories/upload', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ dataBase64: input.dataUrl }),
+        });
+
+        const payload = (await resp.json().catch(() => ({}))) as {
+          url?: string;
+          mimeType?: string;
+          width?: number;
+          height?: number;
+          sizeBytes?: number;
+          error?: string;
+        };
+
+        if (!resp.ok || !payload.url) {
+          return { ok: false, error: payload.error || 'تعذّر رفع الإكسسوار إلى الخادم.' };
+        }
+        if (
+          !isSafeAccessoryUrl(payload.url) ||
+          (payload.mimeType !== 'image/png' && payload.mimeType !== 'image/webp')
+        ) {
+          return { ok: false, error: 'بيانات ملف الإكسسوار المستلمة من الخادم غير صالحة.' };
+        }
+
+        const safeWidth = Math.min(
+          CUSTOM_ACCESSORY_MAX_DIM,
+          Math.max(CUSTOM_ACCESSORY_MIN_DIM, Math.round(Number(payload.width) || 128))
+        );
+        const safeHeight = Math.min(
+          CUSTOM_ACCESSORY_MAX_DIM,
+          Math.max(CUSTOM_ACCESSORY_MIN_DIM, Math.round(Number(payload.height) || 128))
+        );
+        const safeSize = Math.min(524288, Math.max(1, Math.round(Number(payload.sizeBytes) || 1)));
+        const safeCfg = clampAccessoryConfig(input.defaultConfig);
+        const accessoryId = generateSafeId('acc');
+        const createdByName =
+          sanitizePlainText(currentUser.displayName || 'عضو ساجب').slice(0, 80) || 'عضو ساجب';
+
+        await setDoc(doc(db, 'avatar_accessories', accessoryId), {
+          id: accessoryId,
+          name: cleanName,
+          url: payload.url,
+          mimeType: payload.mimeType,
+          width: safeWidth,
+          height: safeHeight,
+          sizeBytes: safeSize,
+          defaultConfig: safeCfg,
+          createdBy: fbUser.uid,
+          createdByName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        trackWrite(1);
+
+        const nowIso = new Date().toISOString();
+        const created: CustomAvatarAccessory = {
+          id: accessoryId,
+          name: cleanName,
+          url: payload.url,
+          mimeType: payload.mimeType,
+          width: safeWidth,
+          height: safeHeight,
+          sizeBytes: safeSize,
+          defaultConfig: safeCfg,
+          createdBy: fbUser.uid,
+          createdByName,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+
+        setCustomAccessories((prev) => {
+          const next = [created, ...prev.filter((item) => item.id !== created.id)];
+          syncCustomAvatarAccessories(next);
+          return next;
+        });
+
+        return { ok: true, accessory: created };
+      } catch (err) {
+        const details = extractFirestoreErrorDetails(err);
+        console.error('uploadCustomAvatarAccessory failed:', details.code, err);
+        return {
+          ok: false,
+          error:
+            details.code === 'permission-denied'
+              ? 'رُفض حفظ الإكسسوار في Firestore من قواعد الأمان.'
+              : 'تعذّر رفع الإكسسوار حالياً. حاول مرة أخرى.',
+        };
+      }
+    },
+    [currentUser, fbUser]
+  );
+
+  const updateCustomAvatarAccessory = useCallback(
+    async (
+      id: string,
+      input: { name?: string; defaultConfig: AvatarAccessoryConfig }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!fbUser || !currentUser || !isValidCustomAccessoryId(id)) {
+        return { ok: false, error: 'بيانات الإكسسوار غير صالحة.' };
+      }
+      const existing = customAccessories.find((item) => item.id === id);
+      if (!existing) {
+        return { ok: false, error: 'الإكسسوار غير موجود.' };
+      }
+      const canEdit =
+        currentUser.role === 'admin' || existing.createdBy === fbUser.uid;
+      if (!canEdit) {
+        return { ok: false, error: 'تعديل الإعداد الافتراضي متاح لصاحب الإكسسوار أو الأدمن فقط.' };
+      }
+
+      const nextName =
+        input.name !== undefined
+          ? sanitizePlainText(input.name).slice(0, 60) || existing.name
+          : existing.name;
+      const safeCfg = clampAccessoryConfig(input.defaultConfig);
+
+      try {
+        await updateDoc(doc(db, 'avatar_accessories', id), {
+          id: existing.id,
+          name: nextName,
+          url: existing.url,
+          mimeType: existing.mimeType,
+          width: existing.width,
+          height: existing.height,
+          sizeBytes: existing.sizeBytes,
+          defaultConfig: safeCfg,
+          createdBy: existing.createdBy,
+          createdByName: existing.createdByName,
+          updatedAt: serverTimestamp(),
+        });
+        trackWrite(1);
+
+        const nowIso = new Date().toISOString();
+        setCustomAccessories((prev) => {
+          const next = prev.map((item) =>
+            item.id === id
+              ? { ...item, name: nextName, defaultConfig: safeCfg, updatedAt: nowIso }
+              : item
+          );
+          syncCustomAvatarAccessories(next);
+          return next;
+        });
+        return { ok: true };
+      } catch (err) {
+        const details = extractFirestoreErrorDetails(err);
+        console.error('updateCustomAvatarAccessory failed:', details.code, err);
+        return { ok: false, error: 'تعذّر تحديث الموضع الافتراضي للإكسسوار.' };
+      }
+    },
+    [currentUser, customAccessories, fbUser]
+  );
+
+  const deleteCustomAvatarAccessory = useCallback(
+    async (id: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!fbUser || !currentUser || !isValidCustomAccessoryId(id)) {
+        return { ok: false, error: 'معرّف الإكسسوار غير صالح.' };
+      }
+      const existing = customAccessories.find((item) => item.id === id);
+      if (!existing) {
+        return { ok: false, error: 'الإكسسوار غير موجود.' };
+      }
+      const canDelete =
+        currentUser.role === 'admin' || existing.createdBy === fbUser.uid;
+      if (!canDelete) {
+        return { ok: false, error: 'حذف الإكسسوار متاح لصاحبه أو للأدمن فقط.' };
+      }
+
+      try {
+        await deleteDoc(doc(db, 'avatar_accessories', id));
+        trackWrite(1);
+
+        setCustomAccessories((prev) => {
+          const next = prev.filter((item) => item.id !== id);
+          syncCustomAvatarAccessories(next);
+          return next;
+        });
+
+        // If the current user was wearing the deleted accessory, detach it cleanly
+        if (currentUser.avatarAccessoryId === id) {
+          await saveMyAvatarProfile({ avatarAccessoryId: null, avatarAccessoryConfig: null });
+        }
+        return { ok: true };
+      } catch (err) {
+        const details = extractFirestoreErrorDetails(err);
+        console.error('deleteCustomAvatarAccessory failed:', details.code, err);
+        return { ok: false, error: 'تعذّر حذف الإكسسوار حالياً.' };
+      }
+    },
+    [currentUser, customAccessories, fbUser, saveMyAvatarProfile]
   );
 
   const updateMyAvatarUrl = useCallback(
@@ -5705,7 +6029,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     completeOnboarding,
     updateMyProfile,
     uploadMyAvatar,
+    customAccessories,
     saveMyAvatarProfile,
+    uploadCustomAvatarAccessory,
+    updateCustomAvatarAccessory,
+    deleteCustomAvatarAccessory,
     updateMyAvatarUrl,
     loadMemberPrivateInfo,
     adminUpdateMemberProfile,

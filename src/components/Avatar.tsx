@@ -1,13 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { useAvatarAccessory, useLocalAvatar, type AvatarAccessoryId } from '../lib/avatarAccessories';
+import {
+  computeAccessoryPositionPercent,
+  useAvatarAccessory,
+  useCustomAvatarAccessory,
+  useLocalAvatar,
+  type AvatarAccessoryId,
+} from '../lib/avatarAccessories';
 import { openMemberPreview } from '../lib/memberPreview';
-import type { UserRole } from '../types/sagb';
+import type { AvatarAccessoryConfig, UserRole } from '../types/sagb';
 
 interface AvatarProps {
   name: string;
   src?: string;
   uid?: string;
   accessory?: AvatarAccessoryId;
+  accessoryId?: string | null;
+  accessoryConfig?: AvatarAccessoryConfig | null;
+  customAccessoryUrl?: string | null;
+  hideCustomAccessory?: boolean;
   size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
   className?: string;
   disablePreview?: boolean;
@@ -143,21 +153,37 @@ export const Avatar: React.FC<AvatarProps> = ({
   src,
   uid,
   accessory,
+  accessoryId,
+  accessoryConfig,
+  customAccessoryUrl,
+  hideCustomAccessory = false,
   size = 'md',
   className = '',
   disablePreview = false,
   previewMeta,
 }) => {
   const [failed, setFailed] = useState(false);
+  const [customAccFailed, setCustomAccFailed] = useState(false);
   const storedAccessory = useAvatarAccessory(accessory === undefined ? uid : null);
+  const registeredCustom = useCustomAvatarAccessory(
+    !hideCustomAccessory && !customAccessoryUrl && accessoryId ? accessoryId : null
+  );
   const localAvatar = useLocalAvatar(uid);
   const resolvedAccessory: AvatarAccessoryId = accessory ?? storedAccessory;
   const resolvedSrc = src || localAvatar;
+  const resolvedCustomUrl = hideCustomAccessory
+    ? ''
+    : (customAccessoryUrl || registeredCustom?.url || '').trim();
+  const effectiveCustomConfig = accessoryConfig ?? registeredCustom?.defaultConfig ?? null;
   const canPreview = Boolean(uid && !disablePreview);
 
   useEffect(() => {
     setFailed(false);
   }, [resolvedSrc]);
+
+  useEffect(() => {
+    setCustomAccFailed(false);
+  }, [resolvedCustomUrl]);
 
   const handleOpenPreview = (e: React.MouseEvent | React.KeyboardEvent) => {
     if (!canPreview || !uid) return;
@@ -180,6 +206,10 @@ export const Avatar: React.FC<AvatarProps> = ({
   };
 
   const showImage = Boolean(resolvedSrc) && !failed;
+  const showCustomAccessory = Boolean(resolvedCustomUrl) && !customAccFailed;
+  const customPos = showCustomAccessory
+    ? computeAccessoryPositionPercent(effectiveCustomConfig)
+    : null;
   const scale = ACCESSORY_SCALE[size];
 
   return (
@@ -197,7 +227,7 @@ export const Avatar: React.FC<AvatarProps> = ({
       }`}
     >
       <span
-        className={`w-full h-full rounded-lg overflow-hidden bg-[#1D1D26] border border-white/[0.1] flex items-center justify-center font-bold text-white transition-colors ${
+        className={`w-full h-full rounded-lg overflow-hidden bg-[#1D1D26] border border-[var(--border)] flex items-center justify-center font-bold text-white transition-colors ${
           canPreview ? 'hover:border-[#630404] hover:ring-2 hover:ring-[#630404]/35' : ''
         } ${className}`}
       >
@@ -216,18 +246,38 @@ export const Avatar: React.FC<AvatarProps> = ({
         )}
       </span>
 
-      {resolvedAccessory !== 'none' && (
+      {showCustomAccessory && customPos ? (
         <span
-          className={`pointer-events-none absolute z-10 flex items-center justify-center ${
-            resolvedAccessory === 'medal'
-              ? scale.medal
-              : resolvedAccessory === 'necktie'
-              ? scale.tie
-              : scale.clip
-          }`}
+          className="pointer-events-none absolute z-10 flex items-center justify-center"
+          style={{
+            left: `${customPos.leftPct}%`,
+            top: `${customPos.topPct}%`,
+            width: `${customPos.widthPct}%`,
+            transform: customPos.transform,
+          }}
         >
-          <AvatarAccessoryGraphic accessory={resolvedAccessory} className="w-full h-full" />
+          <img
+            src={resolvedCustomUrl}
+            alt=""
+            draggable={false}
+            onError={() => setCustomAccFailed(true)}
+            className="w-full h-auto max-h-full object-contain pointer-events-none select-none drop-shadow-md"
+          />
         </span>
+      ) : (
+        resolvedAccessory !== 'none' && (
+          <span
+            className={`pointer-events-none absolute z-10 flex items-center justify-center ${
+              resolvedAccessory === 'medal'
+                ? scale.medal
+                : resolvedAccessory === 'necktie'
+                ? scale.tie
+                : scale.clip
+            }`}
+          >
+            <AvatarAccessoryGraphic accessory={resolvedAccessory} className="w-full h-full" />
+          </span>
+        )
       )}
     </span>
   );

@@ -1,4 +1,9 @@
 import { useEffect, useState } from 'react';
+import type {
+  AvatarAccessoryAnchor,
+  AvatarAccessoryConfig,
+  CustomAvatarAccessory,
+} from '../types/sagb';
 
 export type AvatarAccessoryId = 'none' | 'medal' | 'necktie' | 'hair-clip';
 
@@ -642,3 +647,334 @@ export async function prepareAvatarUpload(file: File): Promise<PreparedAvatarUpl
     height,
   };
 }
+
+// =====================================================================
+// Custom Uploadable & Shareable Avatar Accessories + Free Positioning
+// =====================================================================
+
+export const CUSTOM_ACCESSORY_MAX_BYTES = 512 * 1024; // 512 KB
+export const CUSTOM_ACCESSORY_MIN_DIM = 32;
+export const CUSTOM_ACCESSORY_MAX_DIM = 512;
+
+export const ACCESSORY_OFFSET_MIN = -50;
+export const ACCESSORY_OFFSET_MAX = 50;
+export const ACCESSORY_SCALE_MIN = 0.3;
+export const ACCESSORY_SCALE_MAX = 2.0;
+export const ACCESSORY_ROTATION_MIN = -180;
+export const ACCESSORY_ROTATION_MAX = 180;
+
+export const CUSTOM_ACCESSORIES_EVENT = 'sagb-custom-accessories-change';
+
+export interface AccessoryAnchorPreset {
+  id: AvatarAccessoryAnchor;
+  labelAr: string;
+  labelEn: string;
+  baseX: number; // % of avatar width (0 = left edge, 100 = right edge)
+  baseY: number; // % of avatar height (0 = top edge, 100 = bottom edge)
+}
+
+export const AVATAR_ACCESSORY_ANCHORS: readonly AccessoryAnchorPreset[] = [
+  { id: 'top-left', labelAr: 'أعلى يسار', labelEn: 'Top Left', baseX: 12, baseY: 10 },
+  { id: 'top', labelAr: 'فوق', labelEn: 'Top', baseX: 50, baseY: 6 },
+  { id: 'top-right', labelAr: 'أعلى يمين', labelEn: 'Top Right', baseX: 88, baseY: 10 },
+  { id: 'left', labelAr: 'يسار', labelEn: 'Left', baseX: 6, baseY: 50 },
+  { id: 'center', labelAr: 'المنتصف', labelEn: 'Center', baseX: 50, baseY: 50 },
+  { id: 'right', labelAr: 'يمين', labelEn: 'Right', baseX: 94, baseY: 50 },
+  { id: 'bottom-left', labelAr: 'أسفل يسار', labelEn: 'Bottom Left', baseX: 12, baseY: 90 },
+  { id: 'bottom', labelAr: 'تحت', labelEn: 'Bottom', baseX: 50, baseY: 94 },
+  { id: 'bottom-right', labelAr: 'أسفل يمين', labelEn: 'Bottom Right', baseX: 88, baseY: 90 },
+] as const;
+
+export const AVATAR_ACCESSORY_ANCHOR_IDS = new Set<AvatarAccessoryAnchor>(
+  AVATAR_ACCESSORY_ANCHORS.map((a) => a.id)
+);
+
+export const DEFAULT_ACCESSORY_CONFIG: AvatarAccessoryConfig = {
+  anchor: 'top-right',
+  offsetX: 0,
+  offsetY: 0,
+  scale: 0.75,
+  rotation: 0,
+};
+
+const SAFE_ACCESSORY_URL_RE =
+  /^(\/api\/accessories\/file\/[a-f0-9\-]{8,64}\.(png|webp)|https:\/\/.+)$/i;
+
+export function isValidAccessoryAnchor(val: unknown): val is AvatarAccessoryAnchor {
+  return typeof val === 'string' && AVATAR_ACCESSORY_ANCHOR_IDS.has(val as AvatarAccessoryAnchor);
+}
+
+export function isSafeAccessoryUrl(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed || trimmed.length > 600) return false;
+  if (UNSAFE_PHOTO_MARKUP_RE.test(trimmed)) return false;
+  return SAFE_ACCESSORY_URL_RE.test(trimmed);
+}
+
+function clampNum(val: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(val)) return fallback;
+  return Math.min(max, Math.max(min, val));
+}
+
+function roundTo(val: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(val * factor) / factor;
+}
+
+export function clampAccessoryConfig(
+  raw?: Partial<AvatarAccessoryConfig> | null
+): AvatarAccessoryConfig {
+  const anchor = isValidAccessoryAnchor(raw?.anchor) ? raw.anchor : DEFAULT_ACCESSORY_CONFIG.anchor;
+  const offsetX = roundTo(
+    clampNum(Number(raw?.offsetX), ACCESSORY_OFFSET_MIN, ACCESSORY_OFFSET_MAX, 0),
+    1
+  );
+  const offsetY = roundTo(
+    clampNum(Number(raw?.offsetY), ACCESSORY_OFFSET_MIN, ACCESSORY_OFFSET_MAX, 0),
+    1
+  );
+  const scale = roundTo(
+    clampNum(
+      raw?.scale === undefined ? DEFAULT_ACCESSORY_CONFIG.scale : Number(raw.scale),
+      ACCESSORY_SCALE_MIN,
+      ACCESSORY_SCALE_MAX,
+      DEFAULT_ACCESSORY_CONFIG.scale
+    ),
+    2
+  );
+  const rotation = Math.round(
+    clampNum(Number(raw?.rotation), ACCESSORY_ROTATION_MIN, ACCESSORY_ROTATION_MAX, 0)
+  );
+  return { anchor, offsetX, offsetY, scale, rotation };
+}
+
+export function isValidAccessoryConfig(val: unknown): val is AvatarAccessoryConfig {
+  if (!val || typeof val !== 'object') return false;
+  const cfg = val as Record<string, unknown>;
+  if (!isValidAccessoryAnchor(cfg.anchor)) return false;
+  if (typeof cfg.offsetX !== 'number' || !Number.isFinite(cfg.offsetX)) return false;
+  if (typeof cfg.offsetY !== 'number' || !Number.isFinite(cfg.offsetY)) return false;
+  if (typeof cfg.scale !== 'number' || !Number.isFinite(cfg.scale)) return false;
+  if (typeof cfg.rotation !== 'number' || !Number.isFinite(cfg.rotation)) return false;
+  if (cfg.offsetX < ACCESSORY_OFFSET_MIN || cfg.offsetX > ACCESSORY_OFFSET_MAX) return false;
+  if (cfg.offsetY < ACCESSORY_OFFSET_MIN || cfg.offsetY > ACCESSORY_OFFSET_MAX) return false;
+  if (cfg.scale < ACCESSORY_SCALE_MIN || cfg.scale > ACCESSORY_SCALE_MAX) return false;
+  if (cfg.rotation < ACCESSORY_ROTATION_MIN || cfg.rotation > ACCESSORY_ROTATION_MAX) return false;
+  return true;
+}
+
+export function getAnchorPreset(anchor: AvatarAccessoryAnchor): AccessoryAnchorPreset {
+  return (
+    AVATAR_ACCESSORY_ANCHORS.find((a) => a.id === anchor) ||
+    AVATAR_ACCESSORY_ANCHORS[2] // top-right
+  );
+}
+
+/**
+ * Pure scale-invariant positioning helper using percentages relative to the avatar box,
+ * guaranteeing identical accessory placement across sm, md, lg, xl, and 2xl avatars.
+ */
+export function computeAccessoryPositionPercent(rawConfig?: Partial<AvatarAccessoryConfig> | null): {
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  transform: string;
+} {
+  const cfg = clampAccessoryConfig(rawConfig);
+  const preset = getAnchorPreset(cfg.anchor);
+  const leftPct = roundTo(preset.baseX + cfg.offsetX, 2);
+  const topPct = roundTo(preset.baseY + cfg.offsetY, 2);
+  // Base accessory width is 60% of the avatar box at scale=1.0
+  const widthPct = roundTo(cfg.scale * 60, 2);
+  return {
+    leftPct,
+    topPct,
+    widthPct,
+    transform: `translate(-50%, -50%) rotate(${cfg.rotation}deg)`,
+  };
+}
+
+/**
+ * Converts a pointer coordinate inside the avatar container into clamped relative offsetX/offsetY (%).
+ */
+export function computeOffsetFromPointer(
+  anchor: AvatarAccessoryAnchor,
+  pointerX: number,
+  pointerY: number,
+  boxWidth: number,
+  boxHeight: number
+): { offsetX: number; offsetY: number } {
+  const safeW = Math.max(1, boxWidth);
+  const safeH = Math.max(1, boxHeight);
+  const preset = getAnchorPreset(anchor);
+  const pctX = (pointerX / safeW) * 100;
+  const pctY = (pointerY / safeH) * 100;
+  return {
+    offsetX: roundTo(clampNum(pctX - preset.baseX, ACCESSORY_OFFSET_MIN, ACCESSORY_OFFSET_MAX, 0), 1),
+    offsetY: roundTo(clampNum(pctY - preset.baseY, ACCESSORY_OFFSET_MIN, ACCESSORY_OFFSET_MAX, 0), 1),
+  };
+}
+
+export function isValidCustomAccessoryId(val: unknown): val is string {
+  return typeof val === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(val);
+}
+
+// --- Global reactive accessory registry (zero extra Firestore reads per Avatar) ---
+let registryAccessories: CustomAvatarAccessory[] = [];
+const registryById = new Map<string, CustomAvatarAccessory>();
+
+export function syncCustomAvatarAccessories(items: CustomAvatarAccessory[]): void {
+  registryAccessories = [...items];
+  registryById.clear();
+  for (const item of items) {
+    registryById.set(item.id, item);
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(CUSTOM_ACCESSORIES_EVENT));
+  }
+}
+
+export function getCustomAvatarAccessoryById(id?: string | null): CustomAvatarAccessory | null {
+  if (!id) return null;
+  return registryById.get(id) || null;
+}
+
+export function useCustomAvatarAccessory(id?: string | null): CustomAvatarAccessory | null {
+  const [item, setItem] = useState<CustomAvatarAccessory | null>(() =>
+    getCustomAvatarAccessoryById(id)
+  );
+
+  useEffect(() => {
+    setItem(getCustomAvatarAccessoryById(id));
+    if (!id || typeof window === 'undefined') return;
+    const handleUpdate = () => setItem(getCustomAvatarAccessoryById(id));
+    window.addEventListener(CUSTOM_ACCESSORIES_EVENT, handleUpdate);
+    return () => window.removeEventListener(CUSTOM_ACCESSORIES_EVENT, handleUpdate);
+  }, [id]);
+
+  return item;
+}
+
+export function useCustomAvatarAccessoriesList(): CustomAvatarAccessory[] {
+  const [items, setItems] = useState<CustomAvatarAccessory[]>(() => registryAccessories);
+
+  useEffect(() => {
+    setItems(registryAccessories);
+    if (typeof window === 'undefined') return;
+    const handleUpdate = () => setItems([...registryAccessories]);
+    window.addEventListener(CUSTOM_ACCESSORIES_EVENT, handleUpdate);
+    return () => window.removeEventListener(CUSTOM_ACCESSORIES_EVENT, handleUpdate);
+  }, []);
+
+  return items;
+}
+
+export interface PreparedCustomAccessory {
+  dataUrl: string;
+  mimeType: 'image/png' | 'image/webp';
+  width: number;
+  height: number;
+  sizeBytes: number;
+  hasTransparency: boolean;
+}
+
+/**
+ * Validates and resizes a transparent PNG/WebP custom avatar accessory client-side
+ * to max 512x512 while preserving full alpha transparency.
+ */
+export async function prepareCustomAccessoryUpload(file: File): Promise<PreparedCustomAccessory> {
+  const inferred = inferImageType(file);
+  if (inferred !== 'image/png' && inferred !== 'image/webp') {
+    throw new Error('يُسمح فقط برفع إكسسوارات مفرّغة بصيغة PNG أو WebP.');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('حجم الملف الأصلي كبير جداً. الحد الأقصى 5 MB.');
+  }
+
+  const rawDataUrl = await readFileAsDataUrl(file);
+  const img = await loadImage(rawDataUrl);
+  const natW = img.naturalWidth;
+  const natH = img.naturalHeight;
+  if (!natW || !natH) {
+    throw new Error('تعذّر قراءة أبعاد صورة الإكسسوار.');
+  }
+
+  const scale = Math.min(1, CUSTOM_ACCESSORY_MAX_DIM / Math.max(natW, natH));
+  const width = Math.max(CUSTOM_ACCESSORY_MIN_DIM, Math.round(natW * scale));
+  const height = Math.max(CUSTOM_ACCESSORY_MIN_DIM, Math.round(natH * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('المتصفح لا يدعم معالجة الصور حالياً.');
+  }
+  ctx.clearRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, width, height);
+
+  const hasTransparency = canvasHasTransparency(ctx, width, height);
+  if (!hasTransparency) {
+    throw new Error(
+      'يجب أن تكون صورة الإكسسوار مفرّغة (بخلفية شفافة PNG/WebP) حتى تظهر بشكل نظيف فوق الأفاتار.'
+    );
+  }
+
+  // Prefer keeping original format if already small enough, else encode WebP/PNG with alpha
+  let chosenBlob: Blob | null = null;
+  let chosenMime: 'image/png' | 'image/webp' = inferred;
+
+  if (
+    natW >= CUSTOM_ACCESSORY_MIN_DIM &&
+    natH >= CUSTOM_ACCESSORY_MIN_DIM &&
+    natW <= CUSTOM_ACCESSORY_MAX_DIM &&
+    natH <= CUSTOM_ACCESSORY_MAX_DIM &&
+    file.size <= CUSTOM_ACCESSORY_MAX_BYTES
+  ) {
+    return {
+      dataUrl: rawDataUrl,
+      mimeType: inferred,
+      width: natW,
+      height: natH,
+      sizeBytes: file.size,
+      hasTransparency: true,
+    };
+  }
+
+  const pngBlob = await canvasToBlob(canvas, 'image/png');
+  if (pngBlob && pngBlob.size <= CUSTOM_ACCESSORY_MAX_BYTES) {
+    chosenBlob = pngBlob;
+    chosenMime = 'image/png';
+  } else {
+    for (const q of [0.9, 0.82, 0.72, 0.62, 0.5]) {
+      const webpBlob = await canvasToBlob(canvas, 'image/webp', q);
+      if (webpBlob && webpBlob.type === 'image/webp') {
+        chosenBlob = webpBlob;
+        chosenMime = 'image/webp';
+        if (webpBlob.size <= CUSTOM_ACCESSORY_MAX_BYTES) break;
+      }
+    }
+  }
+
+  if (!chosenBlob || chosenBlob.size > CUSTOM_ACCESSORY_MAX_BYTES) {
+    throw new Error(
+      `حجم الإكسسوار بعد المعالجة يتجاوز الحد المسموح (${Math.round(
+        CUSTOM_ACCESSORY_MAX_BYTES / 1024
+      )} KB). جرّب صورة أبسط.`
+    );
+  }
+
+  const finalDataUrl = await blobToDataUrl(chosenBlob);
+  return {
+    dataUrl: finalDataUrl,
+    mimeType: chosenMime,
+    width,
+    height,
+    sizeBytes: chosenBlob.size,
+    hasTransparency: true,
+  };
+}
+

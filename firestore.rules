@@ -379,9 +379,38 @@ service cloud.firestore {
         );
     }
 
+    function isValidAccessoryConfig(cfg) {
+      return cfg is map &&
+        cfg.keys().hasAll(['anchor', 'offsetX', 'offsetY', 'scale', 'rotation']) &&
+        cfg.keys().hasOnly(['anchor', 'offsetX', 'offsetY', 'scale', 'rotation']) &&
+        cfg.anchor in ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'] &&
+        (cfg.offsetX is int || cfg.offsetX is float) && cfg.offsetX >= -50 && cfg.offsetX <= 50 &&
+        (cfg.offsetY is int || cfg.offsetY is float) && cfg.offsetY >= -50 && cfg.offsetY <= 50 &&
+        (cfg.scale is int || cfg.scale is float) && cfg.scale >= 0.3 && cfg.scale <= 2.0 &&
+        (cfg.rotation is int || cfg.rotation is float) && cfg.rotation >= -180 && cfg.rotation <= 180;
+    }
+
+    function isValidAvatarAccessoryDoc(data) {
+      return data.keys().hasAll(['id', 'name', 'url', 'mimeType', 'width', 'height', 'sizeBytes', 'defaultConfig', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'url', 'mimeType', 'width', 'height', 'sizeBytes', 'defaultConfig', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isStringBounded(data.name, 1, 60) &&
+        isStringBounded(data.url, 1, 600) &&
+        data.url.matches('^(/api/accessories/file/[a-f0-9\\-]{8,64}\\.(png|webp)|https://.+)$') &&
+        data.mimeType in ['image/png', 'image/webp'] &&
+        data.width is int && data.width >= 32 && data.width <= 512 &&
+        data.height is int && data.height >= 32 && data.height <= 512 &&
+        data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 524288 &&
+        isValidAccessoryConfig(data.defaultConfig) &&
+        isValidId(data.createdBy) &&
+        isStringBounded(data.createdByName, 1, 80) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidMember(data) {
       return data.keys().hasAll(['uid', 'displayName', 'title', 'role', 'approvalStatus', 'points', 'departmentIds', 'headDepartmentIds', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'photoUpdatedAt', 'avatarAccessory', 'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'points', 'departmentIds', 'assignedDepartments', 'headDepartmentIds', 'writeDepartmentIds', 'permissions', 'badgeIds', 'stats', 'lastActiveDay', 'lastActiveAt', 'moderationReason', 'suspendedUntil', 'moderatedAt', 'moderatedBy', 'moderatedByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'photoUpdatedAt', 'avatarAccessory', 'avatarAccessoryId', 'avatarAccessoryConfig', 'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'points', 'departmentIds', 'assignedDepartments', 'headDepartmentIds', 'writeDepartmentIds', 'permissions', 'badgeIds', 'stats', 'lastActiveDay', 'lastActiveAt', 'moderationReason', 'suspendedUntil', 'moderatedAt', 'moderatedBy', 'moderatedByName', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         isStringBounded(data.displayName, 2, 80) &&
         isStringBounded(data.title, 2, 80) &&
@@ -394,6 +423,8 @@ service cloud.firestore {
         )) &&
         (!('photoUpdatedAt' in data) || data.photoUpdatedAt is timestamp) &&
         (!('avatarAccessory' in data) || data.avatarAccessory in ['none', 'medal', 'necktie', 'hair-clip']) &&
+        (!('avatarAccessoryId' in data) || data.avatarAccessoryId == null || data.avatarAccessoryId == '' || isValidId(data.avatarAccessoryId)) &&
+        (!('avatarAccessoryConfig' in data) || data.avatarAccessoryConfig == null || isValidAccessoryConfig(data.avatarAccessoryConfig)) &&
         data.role in ['executive', 'admin', 'head', 'department_head', 'deputy_head', 'member'] &&
         data.approvalStatus in ['pending', 'approved', 'rejected', 'suspended', 'banned'] &&
         (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
@@ -902,7 +933,13 @@ service cloud.firestore {
             (
               isValidDailyVisitTouch() ||
               (
-                incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'photoURL', 'photoUpdatedAt', 'avatarAccessory', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt']) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'photoURL', 'photoUpdatedAt', 'avatarAccessory', 'avatarAccessoryId', 'avatarAccessoryConfig', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt']) &&
+                (
+                  !incoming().diff(existing()).affectedKeys().hasAny(['avatarAccessoryId']) ||
+                  incoming().avatarAccessoryId == null ||
+                  incoming().avatarAccessoryId == '' ||
+                  exists(/databases/$(database)/documents/avatar_accessories/$(incoming().avatarAccessoryId))
+                ) &&
                 (
                   !incoming().diff(existing()).affectedKeys().hasAny(['title']) ||
                   existing().approvalStatus != 'approved'
@@ -1492,6 +1529,27 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time;
       allow delete: if isValidId(draftId) && (isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
+    }
+
+    // 24. Shared Custom Avatar Accessories (transparent PNG/WebP with default anchor/scale/offset/rotation)
+    match /avatar_accessories/{accessoryId} {
+      allow get: if isValidId(accessoryId) && (isAdmin() || isApprovedMember());
+      allow list: if isAdmin() || isApprovedMember();
+      allow create: if isVerified() && isValidId(accessoryId) && (isAdmin() || isApprovedMember()) &&
+        isValidAvatarAccessoryDoc(incoming()) &&
+        incoming().id == accessoryId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(accessoryId) &&
+        (isAdmin() || (isApprovedMember() && existing().createdBy == request.auth.uid)) &&
+        isValidAvatarAccessoryDoc(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(accessoryId) &&
+        (isAdmin() || (isApprovedMember() && existing().createdBy == request.auth.uid));
     }
   }
 }

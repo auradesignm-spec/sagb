@@ -30,9 +30,11 @@ const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) a
 const UPLOAD_DIR = path.join(__dirname, '.uploads', 'stickers');
 const BRANDING_UPLOAD_DIR = path.join(__dirname, '.uploads', 'branding');
 const AVATAR_UPLOAD_DIR = path.join(__dirname, '.uploads', 'avatars');
+const ACCESSORY_UPLOAD_DIR = path.join(__dirname, '.uploads', 'accessories');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(BRANDING_UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(ACCESSORY_UPLOAD_DIR, { recursive: true });
 
 const BOOTSTRAP_ADMIN_EMAILS = new Set([
   'auradesignm@gmail.com',
@@ -58,6 +60,11 @@ const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 const ALLOWED_AVATAR_EXTS = new Set(['png', 'webp', 'jpg', 'jpeg', 'gif']);
 const avatarUploadBodySchema = z.object({
   dataBase64: z.string().min(16).max(7_500_000),
+});
+
+const accessoryUploadBodySchema = z.object({
+  name: z.string().trim().min(1).max(60).optional(),
+  dataBase64: z.string().min(16).max(1_000_000),
 });
 
 // --- Quota & Abuse Defense Primitives (bounded in-memory maps) ---
@@ -159,6 +166,7 @@ const authTokenCache = new BoundedTtlCache<VerifiedAuthUser>(30_000, 200);
 const channelDocCache = new BoundedTtlCache<Record<string, unknown> | null>(30_000, 10);
 const memberDocCache = new BoundedTtlCache<Record<string, unknown> | null>(15_000, 200);
 const contentHashCache = new BoundedTtlCache<StoredStickerMeta>(24 * 60 * 60_000, 500);
+const accessoryHashCache = new BoundedTtlCache<StoredStickerMeta>(24 * 60 * 60_000, 500);
 const idempotencyCache = new BoundedTtlCache<StoredStickerMeta>(10 * 60_000, 500);
 const meetingIdempotencyCache = new BoundedTtlCache<Record<string, unknown>>(5 * 60_000, 200);
 const inFlightMeetings = new Set<string>();
@@ -809,6 +817,129 @@ app.post(
     } catch (err) {
       console.error('Avatar upload error:', err);
       res.status(500).json({ error: 'تعذّر حفظ الصورة الشخصية على الخادم.' });
+    }
+  }
+);
+
+// Serve validated custom transparent avatar accessories (PNG/WebP) with strict MIME & immutable cache
+app.get('/api/accessories/file/:filename', (req, res) => {
+  const ipCheck = stickerFileIpLimiter.check(getClientIp(req));
+  if (!ipCheck.allowed) {
+    res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
+    res.status(429).json({ error: 'تم تجاوز الحد المسموح للطلبات مؤقتاً.' });
+    return;
+  }
+
+  const filename = req.params.filename;
+  if (!/^[a-f0-9\-]{8,64}\.(png|webp)$/.test(filename)) {
+    res.status(400).json({ error: 'Invalid accessory filename.' });
+    return;
+  }
+
+  const resolvedBase = path.resolve(ACCESSORY_UPLOAD_DIR);
+  const filePath = path.resolve(resolvedBase, filename);
+  if (!filePath.startsWith(resolvedBase + path.sep)) {
+    res.status(400).json({ error: 'Invalid accessory path.' });
+    return;
+  }
+  if (!fs.existsSync(filePath)) {
+    res.status(404).json({ error: 'Accessory not found.' });
+    return;
+  }
+
+  const mimeType = filename.endsWith('.webp') ? 'image/webp' : 'image/png';
+  res.setHeader('Content-Type', mimeType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.sendFile(filePath);
+});
+
+// Upload custom transparent avatar accessory (approved members & admins only; PNG/WebP <= 512x512, <= 512 KB)
+app.post(
+  '/api/accessories/upload',
+  preAuthUploadGate,
+  express.json({ limit: '1mb' }),
+  async (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      const authUser = await verifyFirebaseIdToken(token);
+      if (!authUser) {
+        res.status(401).json({ error: 'جلسة الدخول غير صالحة أو منتهية.' });
+        return;
+      }
+
+      const userCheck = uploadUserLimiter.check(`acc:${authUser.uid}`);
+      if (!userCheck.allowed) {
+        res.setHeader('Retry-After', String(userCheck.retryAfterSec));
+        res.status(429).json({ error: 'وصلت للحد الأقصى المؤقت لرفع الإكسسوارات. انتظر دقيقة.' });
+        return;
+      }
+
+      const parsed = accessoryUploadBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'بيانات الإكسسوار غير صالحة.' });
+        return;
+      }
+
+      const memberDoc = await getCachedMemberDoc(authUser.uid, token);
+      const isBootstrapAdmin =
+        authUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(authUser.email);
+      const role = isBootstrapAdmin ? 'admin' : String(memberDoc?.role || 'member');
+      const approvalStatus = isBootstrapAdmin
+        ? 'approved'
+        : String(memberDoc?.approvalStatus || 'pending');
+
+      if (approvalStatus !== 'approved' && role !== 'admin') {
+        res.status(403).json({ error: 'رفع الإكسسوارات متاح للأعضاء المعتمدين فقط.' });
+        return;
+      }
+
+      const rawBase64 = parsed.data.dataBase64.replace(/^data:image\/(png|webp);base64,/i, '');
+      const buffer = Buffer.from(rawBase64, 'base64');
+      if (buffer.byteLength > STICKER_MAX_BYTES) {
+        res.status(413).json({
+          error: `حجم الإكسسوار يتجاوز الحد المسموح (${Math.round(STICKER_MAX_BYTES / 1024)} KB).`,
+        });
+        return;
+      }
+
+      const inspection = validateStickerBuffer(new Uint8Array(buffer));
+      if (!inspection.valid || !inspection.mimeType || !inspection.extension) {
+        res.status(400).json({ error: inspection.error || 'ملف الإكسسوار غير صالح (PNG/WebP فقط).' });
+        return;
+      }
+
+      const digest = sha256Hex(buffer);
+      const existingByHash = accessoryHashCache.get(digest);
+      if (existingByHash) {
+        res.status(200).json(existingByHash);
+        return;
+      }
+
+      const storageName = `${crypto.randomUUID()}.${inspection.extension}`;
+      const resolvedBase = path.resolve(ACCESSORY_UPLOAD_DIR);
+      const destPath = path.resolve(resolvedBase, storageName);
+      if (!destPath.startsWith(resolvedBase + path.sep)) {
+        res.status(400).json({ error: 'مسار الحفظ غير صالح.' });
+        return;
+      }
+
+      await fs.promises.mkdir(ACCESSORY_UPLOAD_DIR, { recursive: true });
+      await fs.promises.writeFile(destPath, buffer);
+
+      const responsePayload: StoredStickerMeta = {
+        url: `/api/accessories/file/${storageName}`,
+        mimeType: inspection.mimeType,
+        width: inspection.width || 0,
+        height: inspection.height || 0,
+        sizeBytes: inspection.sizeBytes || buffer.byteLength,
+      };
+      accessoryHashCache.set(digest, responsePayload);
+
+      res.status(201).json(responsePayload);
+    } catch (err) {
+      console.error('Accessory upload error:', err);
+      res.status(500).json({ error: 'تعذّر حفظ الإكسسوار على الخادم.' });
     }
   }
 );
