@@ -30,7 +30,6 @@ import {
   Lightbulb,
   Link2,
   Lock,
-  Mail,
   Megaphone,
   MessageSquare,
   Mic,
@@ -378,7 +377,7 @@ export const ChatView: React.FC = () => {
   const [voiceActive, setVoiceActive] = useState(false);
   const [voiceSeconds, setVoiceSeconds] = useState(0);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
-  const [notifyGeneralEmail, setNotifyGeneralEmail] = useState(false);
+  const [notifyGeneralEmail, setNotifyGeneralEmail] = useState(true);
   const [sending, setSending] = useState(false);
   const [launchPlaneIds, setLaunchPlaneIds] = useState<number[]>([]);
   const planeSeqRef = useRef(0);
@@ -423,12 +422,10 @@ export const ChatView: React.FC = () => {
   const isModerator = isChannelModerator(currentUser, activeChannelId);
   const isAdmin = currentUser?.role === 'admin';
 
-  // Auto-enable email broadcast toggle only in General channel announcement mode (admins_only)
+  // Default Telegram group alert toggle ON when opening #general (user can still turn it off before sending)
   useEffect(() => {
-    setNotifyGeneralEmail(
-      activeChannelId === 'general' && activeChannel.sendPermission === 'admins_only'
-    );
-  }, [activeChannelId, activeChannel.sendPermission]);
+    setNotifyGeneralEmail(activeChannelId === 'general');
+  }, [activeChannelId]);
 
   const userId = currentUser?.uid || '';
   const userRole = currentUser?.role || 'member';
@@ -1223,7 +1220,7 @@ export const ChatView: React.FC = () => {
       trackWrite(1);
       void dispatchChatNotifications(safeText, opts.type, activeChannelId === 'general');
       if (shouldNotifyGeneralEmail) {
-        setNotifyGeneralEmail(activeChannel.sendPermission === 'admins_only');
+        setNotifyGeneralEmail(true);
         void notifyGeneralAnnouncement({
           messageId: msgId,
           messageText: safeText,
@@ -2469,7 +2466,7 @@ export const ChatView: React.FC = () => {
               {activeChannelId === 'general' && (
                 <label className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.08] cursor-pointer select-none min-w-0 max-w-full">
                   <span className="flex items-center gap-2 min-w-0">
-                    <Mail
+                    <Send
                       className={`w-3.5 h-3.5 shrink-0 ${
                         notifyGeneralEmail ? 'text-amber-400' : 'text-zinc-400'
                       }`}
@@ -2477,19 +2474,17 @@ export const ChatView: React.FC = () => {
                     <span className="text-xs font-semibold text-zinc-200 min-w-0 break-words [overflow-wrap:anywhere]">
                       {pickText(
                         lang,
-                        'إرسال إشعار بالبريد الإلكتروني للأعضاء المسجلين',
-                        'Send email notification to registered members'
+                        'إرسال إشعار فوري إلى جروب تليجرام للأعضاء',
+                        'Send instant notification to the Telegram group'
                       )}
                     </span>
-                    {activeChannel.sendPermission === 'admins_only' && (
-                      <span className="hidden sm:inline text-[11px] text-amber-400 shrink-0">
-                        {pickText(
-                          lang,
-                          '(مفعّل تلقائياً في وضع الإعلانات)',
-                          '(Auto-enabled in announcement mode)'
-                        )}
-                      </span>
-                    )}
+                    <span className="hidden sm:inline text-[11px] text-amber-400 shrink-0">
+                      {pickText(
+                        lang,
+                        '(مفعّل افتراضياً — يمكنك إيقافه قبل الإرسال)',
+                        '(On by default — turn off before sending)'
+                      )}
+                    </span>
                   </span>
                   <span className="relative inline-flex items-center shrink-0">
                     <input

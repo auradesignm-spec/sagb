@@ -460,6 +460,8 @@ async function sendGeneralAnnouncementToTelegram(input: {
   ok: boolean;
   status: number;
   messageId?: number;
+  telegramErrorCode?: number;
+  migrateToChatId?: number;
   errorCode?: string;
   error?: string;
 }> {
@@ -497,26 +499,44 @@ async function sendGeneralAnnouncementToTelegram(input: {
       }),
     });
 
-    const data = (await res.json().catch(() => ({}))) as {
+    const rawText = await res.text().catch(() => '');
+    let data: {
       ok?: boolean;
       error_code?: number;
       description?: string;
+      parameters?: { migrate_to_chat_id?: number };
       result?: { message_id?: number };
-    };
+    } = {};
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText) as typeof data;
+      } catch {
+        data = {};
+      }
+    }
 
-    if (!res.ok || data.ok === false) {
-      const safeDesc = sanitizeTelegramError(
-        data.description || `HTTP ${res.status}`,
-        botToken
-      );
+    if (res.status !== 200 || !res.ok || data.ok === false) {
+      const rawFailure =
+        (typeof data.description === 'string' && data.description.trim()) ||
+        rawText ||
+        `HTTP ${res.status}`;
+      const safeDesc = sanitizeTelegramError(rawFailure, botToken);
+      const migrateToChatId =
+        typeof data.parameters?.migrate_to_chat_id === 'number'
+          ? data.parameters.migrate_to_chat_id
+          : undefined;
       console.warn('[SAGB /api/announcements/notify] Telegram API sendMessage failed:', {
         status: res.status,
         telegramErrorCode: data.error_code,
         description: safeDesc,
+        ...(migrateToChatId !== undefined ? { migrateToChatId } : {}),
       });
       return {
         ok: false,
         status: res.status || 502,
+        telegramErrorCode:
+          typeof data.error_code === 'number' ? data.error_code : undefined,
+        migrateToChatId,
         errorCode: 'TELEGRAM_SEND_FAILED',
         error: safeDesc || `فشل إرسال إشعار تليجرام (HTTP ${res.status}).`,
       };
@@ -1201,6 +1221,14 @@ export async function handleGeneralAnnouncementNotify(
         readMode,
         errorCode: tgResult.errorCode || 'TELEGRAM_SEND_FAILED',
         serverStatus: tgResult.status || 502,
+        telegramStatus: tgResult.status,
+        ...(tgResult.telegramErrorCode !== undefined
+          ? { telegramErrorCode: tgResult.telegramErrorCode }
+          : {}),
+        telegramDescription: tgResult.error || 'تعذّر إرسال إشعار تليجرام.',
+        ...(tgResult.migrateToChatId !== undefined
+          ? { migrateToChatId: tgResult.migrateToChatId }
+          : {}),
         sent: 0,
         failed: 1,
         recipientCount: 1,
@@ -1210,6 +1238,11 @@ export async function handleGeneralAnnouncementNotify(
       });
       return;
     }
+
+    console.info('[SAGB /api/announcements/notify] Telegram env missing, falling back:', {
+      hasTelegramBotToken: Boolean(rawTelegramToken),
+      hasTelegramChatId: Boolean(rawTelegramChatId),
+    });
 
     const isDiagnosticMode =
       process.env.NODE_ENV !== 'production' ||

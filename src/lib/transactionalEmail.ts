@@ -244,6 +244,10 @@ export interface GeneralAnnouncementNotifyResult {
   ok: boolean;
   channel?: 'telegram' | 'email';
   telegramMessageId?: number;
+  telegramStatus?: number;
+  telegramErrorCode?: number;
+  telegramDescription?: string;
+  migrateToChatId?: number;
   url: string;
   method: 'POST';
   status: number;
@@ -362,6 +366,10 @@ export async function notifyGeneralAnnouncement(input: {
         serverStatus: normalizedServerStatus,
         readMode: normalizedReadMode,
         errorCode: data.errorCode,
+        telegramStatus: data.telegramStatus,
+        telegramErrorCode: data.telegramErrorCode,
+        telegramDescription: data.telegramDescription,
+        migrateToChatId: data.migrateToChatId,
         responseText: truncatedResponseText,
         messageId: input.messageId,
         sent: data.sent,
@@ -377,6 +385,10 @@ export async function notifyGeneralAnnouncement(input: {
         ok: false,
         channel: data.channel,
         telegramMessageId: data.telegramMessageId,
+        telegramStatus: data.telegramStatus,
+        telegramErrorCode: data.telegramErrorCode,
+        telegramDescription: data.telegramDescription,
+        migrateToChatId: data.migrateToChatId,
         url,
         method,
         status: response.status,
