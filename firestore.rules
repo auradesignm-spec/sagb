@@ -235,13 +235,14 @@ service cloud.firestore {
       );
     }
 
+    // Updated: allow all approved, non-banned, non-suspended members to vote on ideas
+    // unless ideas is explicitly set to 'none' in their permissions.
     function canVoteOnIdeasRule() {
       return isAdmin() || (
         isApprovedMember() &&
         isNotBanned(request.auth.uid) &&
         isNotSuspendedMember() &&
-        !hasModuleExplicitNone('ideas') &&
-        (canAccessIdeas() || canCreateIdeaRule() || canManageIdeasRule())
+        !hasModuleExplicitNone('ideas')
       );
     }
 
@@ -1075,8 +1076,8 @@ service cloud.firestore {
 
     // 6. Ideas Department Submissions
     match /ideas/{ideaId} {
-      allow get: if isValidId(ideaId) && (canAccessIdeas() || (isSignedIn() && existing().authorId == request.auth.uid));
-      allow list: if canAccessIdeas() || (isSignedIn() && resource.data.authorId == request.auth.uid);
+      allow get: if isValidId(ideaId) && (canAccessIdeas() || isApprovedMember() || (isSignedIn() && existing().authorId == request.auth.uid));
+      allow list: if canAccessIdeas() || isApprovedMember() || (isSignedIn() && resource.data.authorId == request.auth.uid);
       allow create: if isSignedIn() &&
         isNotBanned(request.auth.uid) &&
         isNotSuspendedMember() &&
@@ -1136,7 +1137,7 @@ service cloud.firestore {
 
       // Per-user 1-10 ratings keyed by uid to prevent duplicate votes
       match /votes/{uid} {
-        allow get: if isValidId(ideaId) && isValidId(uid) && canAccessIdeas() && (isOwner(uid) || canManageIdeasRule());
+        allow get: if isValidId(ideaId) && isValidId(uid) && (canAccessIdeas() || isApprovedMember()) && (isOwner(uid) || canManageIdeasRule());
         allow list: if isValidId(ideaId) && canManageIdeasRule();
         allow create: if isVerified() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && canVoteOnIdeasRule() &&
           isValidIdeaVote(incoming()) &&
