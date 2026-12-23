@@ -36,6 +36,10 @@ import {
 } from '../lib/leaves';
 import { canApproveLeaves } from '../lib/permissions';
 import { generateSafeId } from '../lib/rbac';
+import {
+  TRANSACTIONAL_EMAIL_SENT_TOAST_AR,
+  dispatchTransactionalEmailNotification,
+} from '../lib/transactionalEmail';
 import type { LeaveRequest, LeaveStatus } from '../types/sagb';
 import { AccessLockedView } from './AccessLockedView';
 import { Avatar } from './Avatar';
@@ -45,7 +49,7 @@ type AdminLeaveFilter = LeaveStatus | 'all';
 const ADMIN_PAGE_SIZE = 20;
 
 export const AdminLeavesView: React.FC = () => {
-  const { currentUser, sessionMode, showToast } = usePortal();
+  const { currentUser, sessionMode, showToast, resolveMemberEmail } = usePortal();
   const lang = useLang();
   const isAdmin = canApproveLeaves(currentUser);
 
@@ -249,6 +253,36 @@ export const AdminLeavesView: React.FC = () => {
           : pickText(lang, 'تم رفض طلب الإجازة وإشعار العضو.', 'Leave request rejected and member notified.'),
         'success'
       );
+
+      // Fire-and-forget transactional email notification
+      void (async () => {
+        try {
+          const email = await resolveMemberEmail(req.uid);
+          if (!email) {
+            console.warn('[SAGB Email] Leave member email not found; skipping.', { uid: req.uid });
+            return;
+          }
+          const rangeText = formatLeaveRange(req.startDate, req.endDate, req.daysCount, 'ar');
+          const res = await dispatchTransactionalEmailNotification({
+            to: email,
+            eventType: 'leave_status',
+            memberName: req.memberName,
+            details: {
+              title: leaveTypeLabel(req.type, 'ar'),
+              dateRange: rangeText,
+              status: decision === 'approved' ? 'تمت الموافقة' : 'مرفوض',
+              notes: parsed.data.adminNote || undefined,
+              adminName: reviewerName,
+              date: new Date().toISOString(),
+            },
+          });
+          if (res.ok && !res.skipped) {
+            showToast(TRANSACTIONAL_EMAIL_SENT_TOAST_AR, 'success');
+          }
+        } catch (emailErr) {
+          console.error('[SAGB Email] Failed to send leave decision email:', emailErr);
+        }
+      })();
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (msg === 'ALREADY_DECIDED') {

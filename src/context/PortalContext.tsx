@@ -57,6 +57,14 @@ import {
   trackWrite,
 } from '../lib/quotaTelemetry';
 import { dispatchNotificationEvent } from '../lib/notifications';
+import {
+  TRANSACTIONAL_EMAIL_SENT_TOAST_AR,
+  dispatchTransactionalEmailNotification,
+} from '../lib/transactionalEmail';
+import type {
+  TransactionalEmailDetails,
+  TransactionalEmailEventType,
+} from '../lib/transactionalEmailTemplates';
 import { triggerCelebration } from '../lib/celebration';
 import {
   canAccessDepartment,
@@ -308,6 +316,7 @@ interface PortalContextValue {
     options?: { explicitRemove?: boolean }
   ) => Promise<{ ok: boolean; error?: string }>;
   loadMemberPrivateInfo: (uid: string) => Promise<MemberPrivateInfo | null>;
+  resolveMemberEmail: (uid: string) => Promise<string | undefined>;
   adminUpdateMemberProfile: (input: AdminUpdateMemberInput) => Promise<{ ok: boolean; error?: string }>;
   suspendMember: (
     uid: string,
@@ -3617,6 +3626,69 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [currentUser, fbUser, myJoinRequest, showToast]
   );
 
+  const resolveTargetEmailForGuard = useCallback(
+    async (uid: string): Promise<string | undefined> => {
+      const m = members.find((item) => item.uid === uid);
+      if (m?.email) return m.email;
+      const jr = joinRequests.find((item) => item.uid === uid);
+      if (jr?.email) return jr.email;
+      try {
+        const priv = await getDoc(doc(db, 'users', uid, 'private', 'info'));
+        if (priv.exists()) {
+          const email = priv.data()?.email;
+          if (typeof email === 'string' && email.trim()) return email.trim();
+        }
+      } catch {
+        // Non-blocking fallback
+      }
+      try {
+        const reqSnap = await getDoc(doc(db, 'join_requests', uid));
+        if (reqSnap.exists()) {
+          const email = reqSnap.data()?.email;
+          if (typeof email === 'string' && email.trim()) return email.trim();
+        }
+      } catch {
+        // Non-blocking fallback
+      }
+      return undefined;
+    },
+    [joinRequests, members]
+  );
+
+  const sendMemberTransactionalEmail = useCallback(
+    async (input: {
+      uid: string;
+      email?: string;
+      memberName: string;
+      eventType: TransactionalEmailEventType;
+      details: TransactionalEmailDetails;
+    }) => {
+      try {
+        const targetEmail =
+          input.email?.trim() || (await resolveTargetEmailForGuard(input.uid));
+        if (!targetEmail) {
+          console.warn('[SAGB Email] Target member email not found; skipping notification.', {
+            uid: input.uid,
+            eventType: input.eventType,
+          });
+          return;
+        }
+        const res = await dispatchTransactionalEmailNotification({
+          to: targetEmail,
+          eventType: input.eventType,
+          memberName: input.memberName,
+          details: input.details,
+        });
+        if (res.ok && !res.skipped) {
+          showToast(TRANSACTIONAL_EMAIL_SENT_TOAST_AR, 'success');
+        }
+      } catch (err) {
+        console.error('[SAGB Email] Unexpected error dispatching member email:', err);
+      }
+    },
+    [resolveTargetEmailForGuard, showToast]
+  );
+
   const approveJoinRequest = useCallback(
     async (input: ApproveJoinRequestInput): Promise<boolean> => {
       if (!currentUser || currentUser.role !== 'admin') {
@@ -3814,6 +3886,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
 
         showToast(`تم اعتماد وتفعيل حساب ${req.displayName}`);
+        void sendMemberTransactionalEmail({
+          uid: req.uid,
+          email: req.email,
+          memberName: req.displayName,
+          eventType: 'join_status',
+          details: {
+            status: 'تم قبول طلب الانضمام',
+            notes: cleanAdminNote || 'تم تفعيل حسابك وصلاحياتك في بوابة وكالة ساجب بنجاح.',
+            adminName: currentUser.displayName,
+            date: nowIso,
+          },
+        });
         return true;
       } catch {
         showToast('تعذّر اعتماد طلب الانضمام. تحقق من الصلاحيات وحاول مجدداً.', 'error');
@@ -3822,7 +3906,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
     },
-    [appendAuditLog, currentUser, departments, joinRequests, pushNotificationEvent, showToast]
+    [appendAuditLog, currentUser, departments, joinRequests, pushNotificationEvent, sendMemberTransactionalEmail, showToast]
   );
 
   const rejectJoinRequest = useCallback(
@@ -3863,6 +3947,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           summary: cleanNote ? `رفض طلب الانضمام — ${cleanNote}` : 'رفض طلب الانضمام',
         });
         showToast(`تم رفض طلب ${req.displayName}`, 'info');
+        void sendMemberTransactionalEmail({
+          uid: req.uid,
+          email: req.email,
+          memberName: req.displayName,
+          eventType: 'join_status',
+          details: {
+            status: 'تم رفض طلب الانضمام',
+            notes: cleanNote || 'نشكرك على اهتمامك بالانضمام إلى وكالة ساجب.',
+            adminName: currentUser.displayName,
+            date: new Date().toISOString(),
+          },
+        });
         return true;
       } catch {
         showToast('تعذّر رفض الطلب حالياً. حاول مجدداً.', 'error');
@@ -3871,27 +3967,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
     },
-    [appendAuditLog, currentUser, joinRequests, showToast]
-  );
-
-  const resolveTargetEmailForGuard = useCallback(
-    async (uid: string): Promise<string | undefined> => {
-      const m = members.find((item) => item.uid === uid);
-      if (m?.email) return m.email;
-      const jr = joinRequests.find((item) => item.uid === uid);
-      if (jr?.email) return jr.email;
-      try {
-        const priv = await getDoc(doc(db, 'users', uid, 'private', 'info'));
-        if (priv.exists()) {
-          const email = priv.data()?.email;
-          if (typeof email === 'string' && email.trim()) return email.trim();
-        }
-      } catch {
-        // Non-blocking fallback
-      }
-      return undefined;
-    },
-    [joinRequests, members]
+    [appendAuditLog, currentUser, joinRequests, sendMemberTransactionalEmail, showToast]
   );
 
   const suspendMember = useCallback(
@@ -4824,6 +4900,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       showToast(`تم تسجيل ${sign} نقطة لـ ${target.displayName}`);
+      void sendMemberTransactionalEmail({
+        uid: target.uid,
+        email: target.email,
+        memberName: target.displayName,
+        eventType: 'points_updated',
+        details: {
+          pointsDelta: input.delta,
+          newBalance: target.points + input.delta,
+          reason: entry.reason || entry.category,
+          adminName: currentUser.displayName,
+          date: nowIso,
+        },
+      });
       if (input.delta > 0) {
         if (currentUser.uid === target.uid) {
           selfAwardedPointsRef.current = target.points + input.delta;
@@ -4841,7 +4930,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return true;
     },
-    [currentUser, members, showToast]
+    [currentUser, members, sendMemberTransactionalEmail, showToast]
   );
 
   const loadMoreIdeas = useCallback(async () => {
@@ -5504,6 +5593,31 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ? `تم حفظ التقييم الإداري (${parsedEval.totalScore}/25) — "${statusText}"`
           : `تم تحديث حالة الفكرة إلى "${statusText}"`
       );
+      const evalNotesParts: string[] = [];
+      if (parsedEval) {
+        if (parsedEval.strengths?.trim()) evalNotesParts.push(`نقاط القوة: ${parsedEval.strengths.trim()}`);
+        if (parsedEval.improvements?.trim()) evalNotesParts.push(`نقاط التحسين: ${parsedEval.improvements.trim()}`);
+        if (parsedEval.recommendations?.trim()) evalNotesParts.push(`التوصيات: ${parsedEval.recommendations.trim()}`);
+        if (parsedEval.decisionRationale?.trim()) evalNotesParts.push(`مبرر القرار: ${parsedEval.decisionRationale.trim()}`);
+      }
+      const authorMember = members.find((m) => m.uid === targetIdea.authorId);
+      void sendMemberTransactionalEmail({
+        uid: targetIdea.authorId,
+        email: authorMember?.email,
+        memberName: targetIdea.authorName || authorMember?.displayName || 'عضو ساجب',
+        eventType: 'idea_status',
+        details: {
+          title: targetIdea.title,
+          status: statusText,
+          score: parsedEval ? parsedEval.totalScore : undefined,
+          maxScore: 25,
+          notes: parsedEval
+            ? evalNotesParts.join('\n') || 'تم توثيق التقييم في بوابة ساجب.'
+            : cleanFeedback || undefined,
+          adminName: parsedEval?.reviewerName || currentUser.displayName,
+          date: parsedEval?.reviewDate || nowIso,
+        },
+      });
       if (status === 'approved' && targetIdea.status !== 'approved') {
         triggerCelebration({
           kind: 'task-completed',
@@ -5517,7 +5631,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return true;
     },
-    [currentUser, featuredIdeas, ideas, pushNotificationEvent, showToast]
+    [currentUser, featuredIdeas, ideas, members, pushNotificationEvent, sendMemberTransactionalEmail, showToast]
   );
 
   const updateIdea = useCallback(
@@ -5932,6 +6046,28 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             tone: 'success',
           });
         }
+        if (previous && previous.assigneeId) {
+          const statusLabel =
+            status === 'done'
+              ? 'مكتملة'
+              : status === 'in_progress'
+              ? 'قيد التنفيذ'
+              : 'مجدولة';
+          const assigneeMember = members.find((m) => m.uid === previous.assigneeId);
+          void sendMemberTransactionalEmail({
+            uid: previous.assigneeId,
+            email: assigneeMember?.email,
+            memberName: previous.assigneeName || assigneeMember?.displayName || 'عضو ساجب',
+            eventType: 'plan_status',
+            details: {
+              title: previous.title,
+              status: statusLabel,
+              notes: previous.description || undefined,
+              adminName: currentUser?.displayName || undefined,
+              date: new Date().toISOString(),
+            },
+          });
+        }
       } catch (err) {
         const details = extractFirestoreErrorDetails(err);
         console.error('[updateTaskStatus] Firestore update failed', {
@@ -5959,7 +6095,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
       }
     },
-    [currentUser, incrementMonthlyRollup, showToast, tasks]
+    [currentUser, incrementMonthlyRollup, members, sendMemberTransactionalEmail, showToast, tasks]
   );
 
   const createAnnouncement = useCallback(
@@ -6098,6 +6234,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     deleteCustomAvatarAccessory,
     updateMyAvatarUrl,
     loadMemberPrivateInfo,
+    resolveMemberEmail: resolveTargetEmailForGuard,
     adminUpdateMemberProfile,
     suspendMember,
     banMember,

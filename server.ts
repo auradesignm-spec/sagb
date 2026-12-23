@@ -16,6 +16,10 @@ import {
   type MeetingTargetScope,
 } from './src/lib/email.ts';
 import { STICKER_MAX_BYTES, validateStickerBuffer } from './src/lib/stickers.ts';
+import {
+  sendTransactionalEmailViaResend,
+  transactionalEmailBodySchema,
+} from './src/lib/transactionalEmailTemplates.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -146,6 +150,8 @@ const uploadIpLimiter = new SlidingWindowRateLimiter(12, 60_000, 1000);
 const uploadUserLimiter = new SlidingWindowRateLimiter(6, 60_000, 1000);
 const meetingIpLimiter = new SlidingWindowRateLimiter(10, 60_000, 500);
 const meetingUserLimiter = new SlidingWindowRateLimiter(6, 60_000, 500);
+const emailIpLimiter = new SlidingWindowRateLimiter(20, 60_000, 1000);
+const emailUserLimiter = new SlidingWindowRateLimiter(15, 60_000, 1000);
 const stickerFileIpLimiter = new SlidingWindowRateLimiter(120, 60_000, 2000);
 
 interface VerifiedAuthUser {
@@ -940,6 +946,122 @@ app.post(
     } catch (err) {
       console.error('Accessory upload error:', err);
       res.status(500).json({ error: 'تعذّر حفظ الإكسسوار على الخادم.' });
+    }
+  }
+);
+
+const ADMIN_ONLY_EMAIL_EVENTS = new Set([
+  'leave_status',
+  'points_updated',
+  'warning_issued',
+  'join_status',
+]);
+
+// Authenticated transactional member notification email route powered by Resend
+app.post(
+  '/api/send-email',
+  express.json({ limit: '64kb' }),
+  async (req, res) => {
+    const ipCheck = emailIpLimiter.check(getClientIp(req));
+    if (!ipCheck.allowed) {
+      res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
+      res.status(429).json({
+        ok: false,
+        error: 'تم تجاوز الحد المؤقت لإرسال الإشعارات البريدية.',
+      });
+      return;
+    }
+
+    const token = extractBearerToken(req);
+    if (!token) {
+      res.status(401).json({
+        ok: false,
+        error: 'يلزم تسجيل الدخول لإرسال إشعار بريدي.',
+      });
+      return;
+    }
+
+    const authUser = await verifyFirebaseIdToken(token);
+    if (!authUser) {
+      res.status(401).json({
+        ok: false,
+        error: 'جلسة الدخول غير صالحة أو منتهية.',
+      });
+      return;
+    }
+
+    const userCheck = emailUserLimiter.check(authUser.uid);
+    if (!userCheck.allowed) {
+      res.setHeader('Retry-After', String(userCheck.retryAfterSec));
+      res.status(429).json({
+        ok: false,
+        error: 'وصلت للحد الأقصى المؤقت لإرسال الإشعارات. انتظر دقيقة.',
+      });
+      return;
+    }
+
+    const parsed = transactionalEmailBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'بيانات البريد الإلكتروني غير صالحة.',
+      });
+      return;
+    }
+
+    const isBootstrapAdmin =
+      authUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(authUser.email);
+    const [adminMarker, callerMember] = await Promise.all([
+      isBootstrapAdmin ? Promise.resolve(null) : fetchFirestoreDoc(`admins/${authUser.uid}`, token),
+      getCachedMemberDoc(authUser.uid, token),
+    ]);
+
+    const isAdmin =
+      isBootstrapAdmin || Boolean(adminMarker) || String(callerMember?.role || '') === 'admin';
+    const memberStatus = String(callerMember?.status || '').toLowerCase();
+    const isApprovedMember =
+      String(callerMember?.approvalStatus || '') === 'approved' &&
+      memberStatus !== 'banned' &&
+      memberStatus !== 'suspended';
+
+    if (ADMIN_ONLY_EMAIL_EVENTS.has(parsed.data.eventType)) {
+      if (!isAdmin) {
+        res.status(403).json({
+          ok: false,
+          error: 'هذا النوع من الإشعارات البريدية مخصص للأدمن فقط.',
+        });
+        return;
+      }
+    } else if (!isAdmin && !isApprovedMember) {
+      res.status(403).json({
+        ok: false,
+        error: 'حسابك غير مصرّح له بإرسال هذا الإشعار البريدي.',
+      });
+      return;
+    }
+
+    try {
+      const result = await sendTransactionalEmailViaResend(parsed.data);
+      if (!result.ok) {
+        res.status(502).json({
+          ok: false,
+          skipped: result.skipped,
+          error: result.error || 'تعذّر إرسال البريد الإلكتروني.',
+        });
+        return;
+      }
+      res.status(200).json({
+        ok: true,
+        id: result.id,
+        skipped: result.skipped,
+        skippedReason: result.skippedReason,
+      });
+    } catch (err) {
+      console.error('[SAGB /api/send-email] Unexpected error:', err);
+      res.status(500).json({
+        ok: false,
+        error: 'حدث خطأ داخلي أثناء إرسال البريد الإلكتروني.',
+      });
     }
   }
 );

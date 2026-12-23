@@ -25,6 +25,10 @@ import {
 import { pickText, useLang } from '../lib/i18n';
 import { canEditModule, canViewModule, isTopManagement } from '../lib/permissions';
 import { generateSafeId } from '../lib/rbac';
+import {
+  TRANSACTIONAL_EMAIL_SENT_TOAST_AR,
+  dispatchTransactionalEmailNotification,
+} from '../lib/transactionalEmail';
 import type {
   AdminIncident,
   IncidentCategory,
@@ -53,7 +57,7 @@ const mapIncidentDoc = (id: string, data: Record<string, unknown>): AdminInciden
 });
 
 export const AdminIncidentsView: React.FC = () => {
-  const { currentUser, members, sessionMode, showToast } = usePortal();
+  const { currentUser, members, sessionMode, showToast, resolveMemberEmail } = usePortal();
   const lang = useLang();
   const isEn = lang === 'en';
 
@@ -201,6 +205,40 @@ export const AdminIncidentsView: React.FC = () => {
       setDescription('');
       setActionTaken('');
       showToast(pickText(lang, 'تم تسجيل التنبيه الإداري بنجاح.', 'Incident alert created.'), 'success');
+
+      // Fire-and-forget transactional email notification
+      void (async () => {
+        try {
+          const email =
+            targetMember?.email || (await resolveMemberEmail(parsed.data.targetUserId));
+          if (!email) {
+            console.warn('[SAGB Email] Incident target member email not found; skipping.', {
+              uid: parsed.data.targetUserId,
+            });
+            return;
+          }
+          const severityLabel =
+            INCIDENT_SEVERITY_META[parsed.data.severity]?.ar || parsed.data.severity;
+          const res = await dispatchTransactionalEmailNotification({
+            to: email,
+            eventType: 'warning_issued',
+            memberName: targetMember?.displayName || 'عضو ساجب',
+            details: {
+              title: INCIDENT_CATEGORY_LABELS[parsed.data.category].ar,
+              severity: severityLabel,
+              reason: parsed.data.description,
+              actionTaken: parsed.data.actionTaken,
+              adminName: currentUser.displayName,
+              date: new Date().toISOString(),
+            },
+          });
+          if (res.ok && !res.skipped) {
+            showToast(TRANSACTIONAL_EMAIL_SENT_TOAST_AR, 'success');
+          }
+        } catch (emailErr) {
+          console.error('[SAGB Email] Failed to send warning email:', emailErr);
+        }
+      })();
     } catch (err) {
       setFormError(mapGovernanceErrorMessage(err, lang));
     } finally {
