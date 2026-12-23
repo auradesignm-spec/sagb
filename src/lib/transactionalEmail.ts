@@ -198,6 +198,19 @@ export async function dispatchTransactionalEmailBroadcast(
   }
 }
 
+export interface GeneralAnnouncementEligibilitySummary {
+  totalRead: number;
+  eligibleCount: number;
+  excludedCounts: {
+    self_excluded: number;
+    inactive: number;
+    pending_approval: number;
+    opted_out: number;
+    missing_email: number;
+    duplicate_email: number;
+  };
+}
+
 export interface GeneralAnnouncementNotifyResult {
   ok: boolean;
   url: string;
@@ -207,6 +220,9 @@ export interface GeneralAnnouncementNotifyResult {
   sent: number;
   failed: number;
   recipientCount: number;
+  eligibleCount: number;
+  totalMembersRead?: number;
+  eligibilitySummary?: GeneralAnnouncementEligibilitySummary;
   skipped: boolean;
   skippedReason?: string;
   retryAfterSec?: number;
@@ -237,6 +253,7 @@ export async function notifyGeneralAnnouncement(input: {
       sent: 0,
       failed: 0,
       recipientCount: 0,
+      eligibleCount: 0,
       skipped: true,
       skippedReason: 'EMPTY_MESSAGE',
     };
@@ -253,6 +270,7 @@ export async function notifyGeneralAnnouncement(input: {
         sent: 0,
         failed: 0,
         recipientCount: 0,
+        eligibleCount: 0,
         skipped: true,
         skippedReason: 'UNAUTHENTICATED',
       };
@@ -289,6 +307,12 @@ export async function notifyGeneralAnnouncement(input: {
       }
     }
 
+    const resolvedRecipientCount = Number(data.recipientCount || 0);
+    const resolvedEligibleCount =
+      typeof data.eligibleCount === 'number' && Number.isFinite(data.eligibleCount)
+        ? data.eligibleCount
+        : resolvedRecipientCount;
+
     if (!response.ok || data.ok === false) {
       console.error('[SAGB Announcements Notify] Server returned error:', {
         url,
@@ -298,6 +322,8 @@ export async function notifyGeneralAnnouncement(input: {
         messageId: input.messageId,
         sent: data.sent,
         failed: data.failed,
+        eligibleCount: resolvedEligibleCount,
+        eligibilitySummary: data.eligibilitySummary,
         error: data.error,
       });
       return {
@@ -308,12 +334,19 @@ export async function notifyGeneralAnnouncement(input: {
         responseText: truncatedResponseText,
         sent: Number(data.sent || 0),
         failed: Number(data.failed || 0),
-        recipientCount: Number(data.recipientCount || 0),
+        recipientCount: resolvedRecipientCount,
+        eligibleCount: resolvedEligibleCount,
+        totalMembersRead: data.totalMembersRead,
+        eligibilitySummary: data.eligibilitySummary,
         skipped: Boolean(data.skipped),
         skippedReason: data.skippedReason,
         retryAfterSec,
         error: data.error || `HTTP ${response.status}`,
       };
+    }
+
+    if (import.meta.env.DEV && data.eligibilitySummary) {
+      console.info('[SAGB Announcements Notify] Eligibility summary:', data.eligibilitySummary);
     }
 
     return {
@@ -323,7 +356,10 @@ export async function notifyGeneralAnnouncement(input: {
       status: response.status,
       sent: Number(data.sent || 0),
       failed: Number(data.failed || 0),
-      recipientCount: Number(data.recipientCount || 0),
+      recipientCount: resolvedRecipientCount,
+      eligibleCount: resolvedEligibleCount,
+      totalMembersRead: data.totalMembersRead,
+      eligibilitySummary: data.eligibilitySummary,
       skipped: Boolean(data.skipped),
       skippedReason: data.skippedReason,
     };
@@ -346,6 +382,7 @@ export async function notifyGeneralAnnouncement(input: {
       sent: 0,
       failed: 0,
       recipientCount: 0,
+      eligibleCount: 0,
       skipped: false,
       error: errorMessage,
     };

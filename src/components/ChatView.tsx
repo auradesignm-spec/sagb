@@ -1228,6 +1228,7 @@ export const ChatView: React.FC = () => {
           messageId: msgId,
           messageText: safeText,
         }).then((result) => {
+          const eligibleCount = result.eligibleCount ?? result.recipientCount ?? 0;
           if (result.status === 429) {
             showToast(
               pickText(
@@ -1243,13 +1244,17 @@ export const ChatView: React.FC = () => {
             if (result.skippedReason === 'RESEND_API_KEY_NOT_CONFIGURED') {
               console.info(
                 '[SAGB Email] General announcement email skipped (RESEND_API_KEY not configured).',
-                result
+                {
+                  eligibleCount,
+                  totalMembersRead: result.totalMembersRead,
+                  eligibilitySummary: result.eligibilitySummary,
+                }
               );
               showToast(
                 pickText(
                   lang,
-                  'تم نشر الرسالة (إرسال البريد معطّل مؤقتاً لعدم ضبط مفتاح Resend على السيرفر).',
-                  'Message posted (email sending is temporarily disabled: RESEND_API_KEY not configured).'
+                  `تم نشر الرسالة — عدد المستلمين المؤهلين: ${eligibleCount} (إرسال البريد معطّل مؤقتاً لعدم ضبط مفتاح Resend على السيرفر).`,
+                  `Message posted — eligible recipients: ${eligibleCount} (email disabled: RESEND_API_KEY not configured).`
                 ),
                 'info'
               );
@@ -1258,24 +1263,35 @@ export const ChatView: React.FC = () => {
             if (result.skippedReason === 'RECIPIENT_DIRECTORY_UNAVAILABLE') {
               console.info(
                 '[SAGB Email] General announcement email skipped (recipient directory unavailable).',
-                result
+                {
+                  eligibleCount,
+                  totalMembersRead: result.totalMembersRead,
+                  eligibilitySummary: result.eligibilitySummary,
+                }
               );
               showToast(
                 pickText(
                   lang,
-                  'تم نشر الرسالة (قائمة إيميلات الأعضاء غير متاحة حالياً لهذا الحساب).',
-                  'Message posted (member email directory is currently unavailable for this account).'
+                  `تم نشر الرسالة — قائمة إيميلات الأعضاء غير متاحة حالياً لهذا الحساب (المؤهلون: ${eligibleCount}).`,
+                  `Message posted — member email directory unavailable for this account (eligible: ${eligibleCount}).`
                 ),
                 'info'
               );
               return;
             }
-            if (result.recipientCount === 0) {
+            if (eligibleCount === 0) {
+              if (import.meta.env.DEV) {
+                console.info('[SAGB Email] Zero eligible email recipients:', {
+                  eligibleCount,
+                  totalMembersRead: result.totalMembersRead,
+                  eligibilitySummary: result.eligibilitySummary,
+                });
+              }
               showToast(
                 pickText(
                   lang,
-                  'تم نشر الرسالة (لا يوجد أعضاء مؤهلون لإشعار البريد حالياً).',
-                  'Message posted (no eligible members found for email notification).'
+                  `تم نشر الرسالة — عدد المستلمين المؤهلين: ${eligibleCount} (لا يوجد أعضاء مؤهلون لإشعار البريد حالياً).`,
+                  `Message posted — eligible recipients: ${eligibleCount} (no eligible members for email right now).`
                 ),
                 'info'
               );
@@ -1290,14 +1306,16 @@ export const ChatView: React.FC = () => {
               responseText: result.responseText,
               sent: result.sent,
               failed: result.failed,
+              eligibleCount,
               recipientCount: result.recipientCount,
+              eligibilitySummary: result.eligibilitySummary,
               error: result.error,
             });
             showToast(
               pickText(
                 lang,
-                `تم نشر الرسالة، وتعذّر إرسال البريد لـ ${result.failed} عضو`,
-                `Message posted, but email delivery failed for ${result.failed} member(s).`
+                `تم نشر الرسالة، وتعذّر إرسال البريد لـ ${result.failed} من أصل ${eligibleCount} عضو مؤهل`,
+                `Message posted, but email delivery failed for ${result.failed} of ${eligibleCount} eligible member(s).`
               ),
               'error'
             );
@@ -1307,8 +1325,8 @@ export const ChatView: React.FC = () => {
             showToast(
               pickText(
                 lang,
-                `تم نشر الرسالة وإرسال الإشعار إلى ${result.sent} عضو`,
-                `Message posted and email notification sent to ${result.sent} member(s).`
+                `تم نشر الرسالة وإرسال الإشعار إلى ${result.sent} من أصل ${eligibleCount} عضو مؤهل`,
+                `Message posted and email sent to ${result.sent} of ${eligibleCount} eligible member(s).`
               ),
               'success'
             );
@@ -1323,13 +1341,15 @@ export const ChatView: React.FC = () => {
             error: result.error,
             sent: result.sent,
             failed: result.failed,
+            eligibleCount,
             recipientCount: result.recipientCount,
+            eligibilitySummary: result.eligibilitySummary,
           });
           showToast(
             pickText(
               lang,
-              `تم نشر الرسالة، وتعذّر إرسال البريد لـ ${result.recipientCount || 1} عضو`,
-              `Message posted, but email delivery failed for ${result.recipientCount || 1} member(s).`
+              `تم نشر الرسالة، وتعذّر إرسال البريد (المؤهلون: ${eligibleCount})`,
+              `Message posted, but email delivery failed (eligible: ${eligibleCount}).`
             ),
             'error'
           );

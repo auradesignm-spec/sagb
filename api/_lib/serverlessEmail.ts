@@ -4,6 +4,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  extractEmailFromRecord,
+  resolveEligibleAnnouncementRecipients,
+} from '../../src/lib/announcementEligibility.ts';
+import {
   formatRoleLabelArabic,
   generalAnnouncementBodySchema,
   sanitizeSafeAppUrl,
@@ -407,13 +411,25 @@ function parseFirestoreFields(fields?: Record<string, Record<string, unknown>>):
   return out;
 }
 
-async function fetchFirestoreDoc(docPath: string, idToken: string): Promise<Record<string, unknown> | null> {
+async function fetchFirestoreDoc(
+  docPath: string,
+  idToken: string,
+  ignoreStatuses: number[] = [404]
+): Promise<Record<string, unknown> | null> {
   const firebaseConfig = loadFirebaseConfig();
   const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${docPath}`;
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${idToken}` },
   });
-  if (!res.ok) return null;
+  if (!res.ok) {
+    if (!ignoreStatuses.includes(res.status)) {
+      console.warn('[SAGB Firestore REST] Document fetch failed:', {
+        path: docPath,
+        status: res.status,
+      });
+    }
+    return null;
+  }
   const json = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
   if (!json.fields) return null;
   return parseFirestoreFields(json.fields);
@@ -435,7 +451,13 @@ async function listFirestoreCollection(
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${idToken}` },
     });
-    if (!res.ok) break;
+    if (!res.ok) {
+      console.warn('[SAGB Firestore REST] Collection list failed:', {
+        collection: collectionPath,
+        status: res.status,
+      });
+      break;
+    }
     const json = (await res.json()) as {
       documents?: Array<{ name?: string; fields?: Record<string, Record<string, unknown>> }>;
       nextPageToken?: string;
@@ -679,82 +701,80 @@ export async function handleGeneralAnnouncementNotify(
 
   try {
     const allMembers = await listFirestoreCollection('members', token, 300);
-    const eligibleMembers = allMembers.filter(({ id, data }) => {
-      if (id === authUser.uid) return false;
-      const approvalStatus = String(data.approvalStatus || 'pending');
-      const status = String(data.status || '').toLowerCase();
-      const role = String(data.role || 'member');
-      if (status === 'banned' || status === 'suspended') return false;
-      if (approvalStatus === 'banned' || approvalStatus === 'suspended' || approvalStatus === 'rejected') {
-        return false;
-      }
-      const isEligible = role === 'admin' || approvalStatus === 'approved';
-      if (!isEligible) return false;
-      if (data.emailNotifications === false) return false;
-      return true;
+    const isDiagnosticMode =
+      process.env.NODE_ENV !== 'production' ||
+      process.env.DEBUG_EMAIL_ELIGIBILITY === 'true' ||
+      !(process.env.RESEND_API_KEY || '').trim();
+
+    const resolution = await resolveEligibleAnnouncementRecipients({
+      allMembers,
+      callerUid: authUser.uid,
+      concurrency: 10,
+      resolveMemberMeta: async ({ id, data }) => {
+        if (isAdmin) {
+          const info = await fetchFirestoreDoc(`users/${id}/private/info`, token);
+          const emailFromPrivate = extractEmailFromRecord(info);
+          const joinReq = emailFromPrivate ? null : await fetchFirestoreDoc(`join_requests/${id}`, token);
+          const emailFromJoin = extractEmailFromRecord(joinReq);
+          const inlineEmail = extractEmailFromRecord(data);
+          const resolvedEmail = emailFromPrivate || emailFromJoin || inlineEmail;
+
+          if (info?.emailNotifications === false || info?.emailOptIn === false) {
+            serverMemberEmailDirectory.delete(id);
+          } else if (resolvedEmail) {
+            serverMemberEmailDirectory.set(id, resolvedEmail);
+          }
+
+          return {
+            email: resolvedEmail,
+            privateInfo: info,
+          };
+        }
+
+        const inlineEmail = extractEmailFromRecord(data);
+        const cachedEmail = serverMemberEmailDirectory.get(id) || '';
+        return {
+          email: inlineEmail || cachedEmail,
+          privateInfo: null,
+        };
+      },
     });
 
-    const recipientEmails: string[] = [];
-    if (isAdmin) {
-      for (let i = 0; i < eligibleMembers.length; i += 10) {
-        const chunk = eligibleMembers.slice(i, i + 10);
-        const resolved = await Promise.all(
-          chunk.map(async ({ id, data }) => {
-            const info = await fetchFirestoreDoc(`users/${id}/private/info`, token);
-            if (info && info.emailNotifications === false) {
-              serverMemberEmailDirectory.delete(id);
-              return '';
-            }
-            const emailFromPrivate =
-              typeof info?.email === 'string' ? info.email.trim().toLowerCase() : '';
-            if (emailFromPrivate) {
-              serverMemberEmailDirectory.set(id, emailFromPrivate);
-              return emailFromPrivate;
-            }
-            const joinReq = await fetchFirestoreDoc(`join_requests/${id}`, token);
-            const emailFromJoin =
-              typeof joinReq?.email === 'string' ? joinReq.email.trim().toLowerCase() : '';
-            if (emailFromJoin) {
-              serverMemberEmailDirectory.set(id, emailFromJoin);
-              return emailFromJoin;
-            }
-            const inlineEmail =
-              typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
-            if (inlineEmail) {
-              serverMemberEmailDirectory.set(id, inlineEmail);
-              return inlineEmail;
-            }
-            return '';
-          })
-        );
-        for (const email of resolved) {
-          if (email) recipientEmails.push(email);
-        }
-      }
-    } else {
-      for (const { id, data } of eligibleMembers) {
-        const inlineEmail =
-          typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
-        const cachedEmail = serverMemberEmailDirectory.get(id) || '';
-        const resolved = inlineEmail || cachedEmail;
-        if (resolved) recipientEmails.push(resolved);
-      }
+    if (isDiagnosticMode) {
+      console.info('[SAGB /api/announcements/notify] Eligibility diagnostics:', {
+        isAdmin,
+        totalMembersRead: resolution.summary.totalRead,
+        eligibleCount: resolution.summary.eligibleCount,
+        excludedCounts: resolution.summary.excludedCounts,
+        exclusions: resolution.exclusions,
+      });
+    }
 
-      if (recipientEmails.length === 0 && eligibleMembers.length > 0) {
-        console.warn('[SAGB /api/announcements/notify] Non-admin caller but server email directory is empty.', {
+    if (
+      !isAdmin &&
+      resolution.recipientEmails.length === 0 &&
+      resolution.preEmailEligibleCount > 0
+    ) {
+      console.warn(
+        '[SAGB /api/announcements/notify] Non-admin caller but server email directory is empty.',
+        {
           callerUid: authUser.uid,
-          eligibleCount: eligibleMembers.length,
-        });
-        sendJsonResponse(res, 200, {
-          ok: true,
-          sent: 0,
-          failed: 0,
-          recipientCount: 0,
-          skipped: true,
-          skippedReason: 'RECIPIENT_DIRECTORY_UNAVAILABLE',
-        });
-        return;
-      }
+          totalMembersRead: resolution.summary.totalRead,
+          preEmailEligibleCount: resolution.preEmailEligibleCount,
+        }
+      );
+      sendJsonResponse(res, 200, {
+        ok: true,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        eligibleCount: 0,
+        totalMembersRead: resolution.summary.totalRead,
+        eligibilitySummary: resolution.summary,
+        skipped: true,
+        skippedReason: 'RECIPIENT_DIRECTORY_UNAVAILABLE',
+      });
+      return;
     }
 
     const senderName = String(
@@ -764,19 +784,32 @@ export async function handleGeneralAnnouncementNotify(
     const originHeader = getHeaderString(req, 'origin');
     const appUrl = sanitizeSafeAppUrl((process.env.APP_URL || '').trim() || originHeader);
 
-    const result = await sendTransactionalBroadcastViaResend(recipientEmails, 'general_announcement', {
-      adminName: senderName,
-      senderRole,
-      notes: parsed.data.messageText,
-      appUrl,
-      messageId: parsed.data.messageId,
-      date: new Date().toISOString(),
-    });
+    const result = await sendTransactionalBroadcastViaResend(
+      resolution.recipientEmails,
+      'general_announcement',
+      {
+        adminName: senderName,
+        senderRole,
+        notes: parsed.data.messageText,
+        appUrl,
+        messageId: parsed.data.messageId,
+        date: new Date().toISOString(),
+      }
+    );
+
+    const responsePayload = {
+      ...result,
+      eligibleCount: resolution.summary.eligibleCount,
+      totalMembersRead: resolution.summary.totalRead,
+      eligibilitySummary: resolution.summary,
+    };
 
     console.info('[SAGB /api/announcements/notify] Dispatch summary:', {
       messageId: parsed.data.messageId,
       callerUid: authUser.uid,
       role: isAdmin ? 'admin' : roleRaw,
+      totalMembersRead: resolution.summary.totalRead,
+      eligibleCount: resolution.summary.eligibleCount,
       recipientCount: result.recipientCount,
       sent: result.sent,
       failed: result.failed,
@@ -784,7 +817,7 @@ export async function handleGeneralAnnouncementNotify(
       skippedReason: result.skippedReason,
     });
 
-    sendJsonResponse(res, result.ok || result.sent > 0 ? 200 : 502, result);
+    sendJsonResponse(res, result.ok || result.sent > 0 ? 200 : 502, responsePayload);
   } catch (err) {
     console.error('[SAGB /api/announcements/notify] Unexpected error:', err);
     sendJsonResponse(res, 500, {
@@ -792,6 +825,7 @@ export async function handleGeneralAnnouncementNotify(
       sent: 0,
       failed: 0,
       recipientCount: 0,
+      eligibleCount: 0,
       skipped: false,
       error: 'حدث خطأ داخلي أثناء إرسال إشعار قناة العام.',
     });
