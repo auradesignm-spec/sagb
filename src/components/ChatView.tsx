@@ -1234,13 +1234,50 @@ export const ChatView: React.FC = () => {
               pickText(
                 lang,
                 'تم نشر الرسالة، لكن تم تجاوز حد الإشعارات الجماعية المؤقت (3 كل 10 دقائق).',
-                'Message posted, but the bulk email rate limit was reached (3 per 10 minutes).'
+                'Message posted, but the announcement rate limit was reached (3 per 10 minutes).'
               ),
               'info'
             );
             return;
           }
           const effectiveErrorCode = result.errorCode || '';
+          if (
+            result.channel === 'telegram' ||
+            effectiveErrorCode === 'TELEGRAM_SEND_FAILED'
+          ) {
+            if (result.ok) {
+              showToast(
+                pickText(
+                  lang,
+                  'تم نشر الرسالة وإرسال إشعار فوري للأعضاء في جروب تليجرام.',
+                  'Message posted and an instant alert was sent to the Telegram group.'
+                ),
+                'success'
+              );
+              return;
+            }
+            const cleanReason = (result.error || '').trim().slice(0, 140);
+            console.warn('[SAGB Telegram] General announcement notification failed:', {
+              channel: result.channel,
+              errorCode: effectiveErrorCode || 'TELEGRAM_SEND_FAILED',
+              status: result.status,
+              serverStatus: result.serverStatus,
+              error: cleanReason || undefined,
+            });
+            showToast(
+              pickText(
+                lang,
+                cleanReason
+                  ? `تم نشر الرسالة، لكن تعذّر إرسال إشعار تليجرام (${cleanReason}).`
+                  : 'تم نشر الرسالة، لكن تعذّر إرسال إشعار تليجرام.',
+                cleanReason
+                  ? `Message posted, but Telegram notification failed (${cleanReason}).`
+                  : 'Message posted, but Telegram notification failed.'
+              ),
+              'error'
+            );
+            return;
+          }
           const directoryDeniedOnly =
             result.skippedReason === 'RECIPIENT_DIRECTORY_UNAVAILABLE' ||
             (effectiveErrorCode === 'PRIVATE_EMAIL_DIRECTORY_FORBIDDEN' &&

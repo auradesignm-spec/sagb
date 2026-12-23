@@ -399,11 +399,147 @@ async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedAuthUser 
 function sanitizeServerLogMessage(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   return raw
+    .replace(/\/bot[A-Za-z0-9:_-]+/gi, '/bot[redacted]')
     .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[redacted-email]')
     .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [redacted]')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 200);
+}
+
+function escapeTelegramHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeTelegramError(raw: unknown, botToken: string): string {
+  const base = typeof raw === 'string' ? raw : raw instanceof Error ? raw.message : String(raw || '');
+  const withoutToken = botToken ? base.split(botToken).join('[redacted]') : base;
+  return sanitizeServerLogMessage(withoutToken);
+}
+
+function formatTelegramAnnouncementHtml(input: {
+  title: string;
+  messageText: string;
+  senderName: string;
+  senderRole?: string;
+  appUrl: string;
+}): string {
+  const cleanTitle = input.title.trim().slice(0, 140) || 'إعلان جديد في #عام';
+  const cleanMessageRaw = input.messageText.trim();
+  const excerpt =
+    cleanMessageRaw.length > 900
+      ? `${cleanMessageRaw.slice(0, 900).trim()}...`
+      : cleanMessageRaw;
+  const cleanSender = input.senderName.trim().slice(0, 80) || 'عضو ساجب';
+  const cleanRole = (input.senderRole || '').trim().slice(0, 40);
+  const safeLink = sanitizeSafeAppUrl(input.appUrl || 'https://sagb-ten.vercel.app');
+
+  const lines = [
+    `📢 <b>${escapeTelegramHtml(cleanTitle)}</b>`,
+    '',
+    escapeTelegramHtml(excerpt),
+    '',
+    `👤 <b>المرسل:</b> ${escapeTelegramHtml(cleanSender)}${cleanRole ? ` (${escapeTelegramHtml(cleanRole)})` : ''}`,
+    `🔗 <a href="${escapeTelegramHtml(safeLink)}">فتح منصة ساجب</a>`,
+  ];
+  return lines.join('\n');
+}
+
+async function sendGeneralAnnouncementToTelegram(input: {
+  title?: string;
+  messageText: string;
+  senderName: string;
+  senderRole?: string;
+  appUrl: string;
+}): Promise<{
+  ok: boolean;
+  status: number;
+  messageId?: number;
+  errorCode?: string;
+  error?: string;
+}> {
+  const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const chatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
+  if (!botToken || !chatId) {
+    return {
+      ok: false,
+      status: 0,
+      errorCode: 'TELEGRAM_NOT_CONFIGURED',
+      error: 'متغيرات تليجرام غير مضبوطة على الخادم.',
+    };
+  }
+
+  const text = formatTelegramAnnouncementHtml({
+    title: input.title || 'إعلان جديد في #عام',
+    messageText: input.messageText,
+    senderName: input.senderName,
+    senderRole: input.senderRole,
+    appUrl: input.appUrl,
+  });
+
+  const endpoint = `https://api.telegram.org/bot${botToken}/sendMessage`;
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: false,
+      }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error_code?: number;
+      description?: string;
+      result?: { message_id?: number };
+    };
+
+    if (!res.ok || data.ok === false) {
+      const safeDesc = sanitizeTelegramError(
+        data.description || `HTTP ${res.status}`,
+        botToken
+      );
+      console.warn('[SAGB /api/announcements/notify] Telegram API sendMessage failed:', {
+        status: res.status,
+        telegramErrorCode: data.error_code,
+        description: safeDesc,
+      });
+      return {
+        ok: false,
+        status: res.status || 502,
+        errorCode: 'TELEGRAM_SEND_FAILED',
+        error: safeDesc || `فشل إرسال إشعار تليجرام (HTTP ${res.status}).`,
+      };
+    }
+
+    return {
+      ok: true,
+      status: res.status,
+      messageId:
+        typeof data.result?.message_id === 'number' ? data.result.message_id : undefined,
+    };
+  } catch (err) {
+    const safeErr = sanitizeTelegramError(err, botToken);
+    console.warn('[SAGB /api/announcements/notify] Telegram API network error:', {
+      message: safeErr,
+    });
+    return {
+      ok: false,
+      status: 502,
+      errorCode: 'TELEGRAM_SEND_FAILED',
+      error: safeErr || 'تعذّر الاتصال بخادم تليجرام.',
+    };
+  }
 }
 
 async function parseFirestoreErrorPayload(res: Response): Promise<{
@@ -1011,6 +1147,70 @@ export async function handleGeneralAnnouncementNotify(
   }
 
   try {
+    const rawTelegramToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+    const rawTelegramChatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
+    const telegramConfigured = Boolean(rawTelegramToken && rawTelegramChatId);
+
+    const senderName = String(
+      callerMember?.displayName || authUser.email.split('@')[0] || 'عضو ساجب'
+    ).slice(0, 80);
+    const senderRole = formatRoleLabelArabic(isAdmin ? 'admin' : roleRaw);
+    const telegramAppUrl = sanitizeSafeAppUrl(
+      (process.env.APP_URL || '').trim() || 'https://sagb-ten.vercel.app'
+    );
+    const rawTitleCandidate =
+      rawBody && typeof rawBody === 'object' && typeof (rawBody as Record<string, unknown>).title === 'string'
+        ? String((rawBody as Record<string, unknown>).title).trim().slice(0, 140)
+        : '';
+
+    if (telegramConfigured) {
+      const tgResult = await sendGeneralAnnouncementToTelegram({
+        title: rawTitleCandidate || 'إعلان جديد في #عام',
+        messageText: parsed.data.messageText,
+        senderName,
+        senderRole,
+        appUrl: telegramAppUrl,
+      });
+
+      if (tgResult.ok) {
+        console.info('[SAGB /api/announcements/notify] Telegram dispatch succeeded:', {
+          channel: 'telegram',
+          messageId: parsed.data.messageId,
+          telegramMessageId: tgResult.messageId,
+          callerUid: authUser.uid,
+          role: isAdmin ? 'admin' : roleRaw,
+        });
+        sendJsonResponse(res, 200, {
+          ok: true,
+          channel: 'telegram',
+          readMode,
+          serverStatus: 200,
+          sent: 1,
+          failed: 0,
+          recipientCount: 1,
+          eligibleCount: 1,
+          telegramMessageId: tgResult.messageId,
+          skipped: false,
+        });
+        return;
+      }
+
+      sendJsonResponse(res, 502, {
+        ok: false,
+        channel: 'telegram',
+        readMode,
+        errorCode: tgResult.errorCode || 'TELEGRAM_SEND_FAILED',
+        serverStatus: tgResult.status || 502,
+        sent: 0,
+        failed: 1,
+        recipientCount: 1,
+        eligibleCount: 0,
+        skipped: false,
+        error: tgResult.error || 'تعذّر إرسال إشعار تليجرام.',
+      });
+      return;
+    }
+
     const isDiagnosticMode =
       process.env.NODE_ENV !== 'production' ||
       process.env.DEBUG_EMAIL_ELIGIBILITY === 'true' ||
@@ -1244,10 +1444,6 @@ export async function handleGeneralAnnouncementNotify(
       return;
     }
 
-    const senderName = String(
-      callerMember?.displayName || authUser.email.split('@')[0] || 'عضو ساجب'
-    ).slice(0, 80);
-    const senderRole = formatRoleLabelArabic(isAdmin ? 'admin' : roleRaw);
     const originHeader = getHeaderString(req, 'origin');
     const appUrl = sanitizeSafeAppUrl((process.env.APP_URL || '').trim() || originHeader);
 

@@ -242,6 +242,8 @@ export interface GeneralAnnouncementRestDiagnostics {
 
 export interface GeneralAnnouncementNotifyResult {
   ok: boolean;
+  channel?: 'telegram' | 'email';
+  telegramMessageId?: number;
   url: string;
   method: 'POST';
   status: number;
@@ -355,6 +357,7 @@ export async function notifyGeneralAnnouncement(input: {
       console.error('[SAGB Announcements Notify] Server returned error:', {
         url,
         method,
+        channel: data.channel,
         status: response.status,
         serverStatus: normalizedServerStatus,
         readMode: normalizedReadMode,
@@ -372,6 +375,8 @@ export async function notifyGeneralAnnouncement(input: {
       });
       return {
         ok: false,
+        channel: data.channel,
+        telegramMessageId: data.telegramMessageId,
         url,
         method,
         status: response.status,
@@ -404,6 +409,7 @@ export async function notifyGeneralAnnouncement(input: {
       (data.eligibilitySummary || data.diagnostics || data.diagnostic || data.restDiagnostics)
     ) {
       console.info('[SAGB Announcements Notify] Eligibility summary:', {
+        channel: data.channel,
         readMode: normalizedReadMode,
         errorCode: data.errorCode,
         serverStatus: normalizedServerStatus,
@@ -416,6 +422,8 @@ export async function notifyGeneralAnnouncement(input: {
 
     return {
       ok: true,
+      channel: data.channel,
+      telegramMessageId: data.telegramMessageId,
       url,
       method,
       status: response.status,
