@@ -236,6 +236,9 @@ export interface GeneralAnnouncementNotifyResult {
   diagnostics?: GeneralAnnouncementDiagnostics;
   skipped: boolean;
   skippedReason?: string;
+  errorCode?: string;
+  readMode?: string;
+  serverStatus?: number;
   retryAfterSec?: number;
   error?: string;
 }
@@ -353,6 +356,9 @@ export async function notifyGeneralAnnouncement(input: {
         diagnostics: data.diagnostics,
         skipped: Boolean(data.skipped),
         skippedReason: data.skippedReason,
+        errorCode: data.errorCode,
+        readMode: data.readMode,
+        serverStatus: data.serverStatus,
         retryAfterSec,
         error: data.error || `HTTP ${response.status}`,
       };
@@ -360,6 +366,9 @@ export async function notifyGeneralAnnouncement(input: {
 
     if (import.meta.env.DEV && (data.eligibilitySummary || data.diagnostics)) {
       console.info('[SAGB Announcements Notify] Eligibility summary:', {
+        readMode: data.readMode,
+        errorCode: data.errorCode,
+        serverStatus: data.serverStatus,
         eligibilitySummary: data.eligibilitySummary,
         diagnostics: data.diagnostics,
       });
@@ -379,6 +388,9 @@ export async function notifyGeneralAnnouncement(input: {
       diagnostics: data.diagnostics,
       skipped: Boolean(data.skipped),
       skippedReason: data.skippedReason,
+      errorCode: data.errorCode,
+      readMode: data.readMode,
+      serverStatus: data.serverStatus,
     };
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : 'network_error';

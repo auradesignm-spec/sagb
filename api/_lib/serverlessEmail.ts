@@ -395,17 +395,64 @@ async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedAuthUser 
   }
 }
 
-function parseFirestoreFields(fields?: Record<string, Record<string, unknown>>): Record<string, unknown> {
+function sanitizeServerLogMessage(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[redacted-email]')
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [redacted]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
+async function parseFirestoreErrorPayload(res: Response): Promise<{
+  firestoreStatus: string;
+  message: string;
+}> {
+  try {
+    const json = (await res.json()) as {
+      error?: { status?: unknown; message?: unknown };
+    };
+    return {
+      firestoreStatus: typeof json?.error?.status === 'string' ? json.error.status : '',
+      message: sanitizeServerLogMessage(json?.error?.message),
+    };
+  } catch {
+    return { firestoreStatus: '', message: '' };
+  }
+}
+
+function parseFirestoreValue(val: Record<string, unknown>, depth = 0): unknown {
+  if (!val || typeof val !== 'object' || depth > 6) return undefined;
+  if ('stringValue' in val) return String(val.stringValue ?? '');
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('timestampValue' in val) return String(val.timestampValue ?? '');
+  if ('nullValue' in val) return null;
+  if ('arrayValue' in val) {
+    const arr = val.arrayValue as { values?: Array<Record<string, unknown>> };
+    return (arr.values || [])
+      .map((item) => parseFirestoreValue(item, depth + 1))
+      .filter((item) => item !== undefined && item !== null && item !== '');
+  }
+  if ('mapValue' in val) {
+    const mapObj = val.mapValue as { fields?: Record<string, Record<string, unknown>> };
+    return parseFirestoreFields(mapObj.fields, depth + 1);
+  }
+  return undefined;
+}
+
+function parseFirestoreFields(
+  fields?: Record<string, Record<string, unknown>>,
+  depth = 0
+): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  if (!fields) return out;
+  if (!fields || depth > 6) return out;
   for (const [key, val] of Object.entries(fields)) {
-    if ('stringValue' in val) out[key] = val.stringValue;
-    else if ('booleanValue' in val) out[key] = val.booleanValue;
-    else if ('integerValue' in val) out[key] = Number(val.integerValue);
-    else if ('timestampValue' in val) out[key] = String(val.timestampValue);
-    else if ('arrayValue' in val) {
-      const arr = val.arrayValue as { values?: Array<{ stringValue?: string }> };
-      out[key] = (arr.values || []).map((v) => v.stringValue).filter(Boolean);
+    const parsed = parseFirestoreValue(val, depth);
+    if (parsed !== undefined) {
+      out[key] = parsed;
     }
   }
   return out;
@@ -415,24 +462,51 @@ async function fetchFirestoreDocWithStatus(
   docPath: string,
   idToken: string,
   ignoreStatuses: number[] = [404]
-): Promise<{ status: number; data: Record<string, unknown> | null }> {
+): Promise<{
+  status: number;
+  data: Record<string, unknown> | null;
+  firestoreStatus?: string;
+  errorMessage?: string;
+}> {
   const firebaseConfig = loadFirebaseConfig();
   const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${docPath}`;
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${idToken}` },
-  });
-  if (!res.ok) {
-    if (!ignoreStatuses.includes(res.status)) {
-      console.warn('[SAGB Firestore REST] Document fetch failed:', {
-        path: docPath,
+  try {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!res.ok) {
+      const errDetail = await parseFirestoreErrorPayload(res);
+      if (!ignoreStatuses.includes(res.status)) {
+        console.warn('[SAGB Firestore REST] Document fetch failed:', {
+          path: docPath,
+          status: res.status,
+          firestoreStatus: errDetail.firestoreStatus || undefined,
+          message: errDetail.message || undefined,
+        });
+      }
+      return {
         status: res.status,
-      });
+        data: null,
+        firestoreStatus: errDetail.firestoreStatus,
+        errorMessage: errDetail.message,
+      };
     }
-    return { status: res.status, data: null };
+    const json = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
+    if (!json.fields) return { status: res.status, data: null };
+    return { status: res.status, data: parseFirestoreFields(json.fields) };
+  } catch (err) {
+    const msg = sanitizeServerLogMessage(err instanceof Error ? err.message : String(err));
+    console.warn('[SAGB Firestore REST] Document fetch network error:', {
+      path: docPath,
+      message: msg,
+    });
+    return {
+      status: 0,
+      data: null,
+      firestoreStatus: 'NETWORK_ERROR',
+      errorMessage: msg,
+    };
   }
-  const json = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
-  if (!json.fields) return { status: res.status, data: null };
-  return { status: res.status, data: parseFirestoreFields(json.fields) };
 }
 
 async function fetchFirestoreDoc(
@@ -448,40 +522,70 @@ async function listFirestoreCollectionWithStatus(
   collectionPath: string,
   idToken: string,
   maxDocs = 300
-): Promise<{ ok: boolean; status: number; docs: Array<{ id: string; data: Record<string, unknown> }> }> {
+): Promise<{
+  ok: boolean;
+  status: number;
+  docs: Array<{ id: string; data: Record<string, unknown> }>;
+  firestoreStatus?: string;
+  errorMessage?: string;
+}> {
   const firebaseConfig = loadFirebaseConfig();
   const docs: Array<{ id: string; data: Record<string, unknown> }> = [];
   let pageToken = '';
   let lastStatus = 200;
-  while (docs.length < maxDocs) {
-    const pageSize = Math.min(100, maxDocs - docs.length);
-    const params = new URLSearchParams({ pageSize: String(pageSize) });
-    if (pageToken) params.set('pageToken', pageToken);
-    const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${collectionPath}?${params.toString()}`;
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${idToken}` },
-    });
-    lastStatus = res.status;
-    if (!res.ok) {
-      console.warn('[SAGB Firestore REST] Collection list failed:', {
-        collection: collectionPath,
-        status: res.status,
+  try {
+    while (docs.length < maxDocs) {
+      const pageSize = Math.min(100, maxDocs - docs.length);
+      const params = new URLSearchParams({ pageSize: String(pageSize) });
+      if (pageToken) params.set('pageToken', pageToken);
+      const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${collectionPath}?${params.toString()}`;
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${idToken}` },
       });
-      return { ok: false, status: res.status, docs };
+      lastStatus = res.status;
+      if (!res.ok) {
+        const errDetail = await parseFirestoreErrorPayload(res);
+        console.warn('[SAGB Firestore REST] Collection list failed:', {
+          collection: collectionPath,
+          status: res.status,
+          firestoreStatus: errDetail.firestoreStatus || undefined,
+          message: errDetail.message || undefined,
+        });
+        return {
+          ok: false,
+          status: res.status,
+          docs,
+          firestoreStatus: errDetail.firestoreStatus,
+          errorMessage: errDetail.message,
+        };
+      }
+      const json = (await res.json()) as {
+        documents?: Array<{ name?: string; fields?: Record<string, Record<string, unknown>> }>;
+        nextPageToken?: string;
+      };
+      for (const docItem of json.documents || []) {
+        const id = docItem.name?.split('/').pop() || '';
+        if (!id) continue;
+        docs.push({ id, data: parseFirestoreFields(docItem.fields) });
+      }
+      if (!json.nextPageToken) break;
+      pageToken = json.nextPageToken;
     }
-    const json = (await res.json()) as {
-      documents?: Array<{ name?: string; fields?: Record<string, Record<string, unknown>> }>;
-      nextPageToken?: string;
+    return { ok: true, status: lastStatus, docs };
+  } catch (err) {
+    const msg = sanitizeServerLogMessage(err instanceof Error ? err.message : String(err));
+    console.warn('[SAGB Firestore REST] Collection list network error:', {
+      collection: collectionPath,
+      message: msg,
+    });
+    return {
+      ok: false,
+      status: 0,
+      docs,
+      firestoreStatus: 'NETWORK_ERROR',
+      errorMessage: msg,
     };
-    for (const docItem of json.documents || []) {
-      const id = docItem.name?.split('/').pop() || '';
-      if (!id) continue;
-      docs.push({ id, data: parseFirestoreFields(docItem.fields) });
-    }
-    if (!json.nextPageToken) break;
-    pageToken = json.nextPageToken;
   }
-  return { ok: true, status: lastStatus, docs };
 }
 
 async function listFirestoreCollection(
@@ -731,6 +835,7 @@ export async function handleGeneralAnnouncementNotify(
       process.env.DEBUG_EMAIL_ELIGIBILITY === 'true' ||
       !(process.env.RESEND_API_KEY || '').trim();
 
+    const readMode = 'bearer_rest_api';
     const membersListResult = await listFirestoreCollectionWithStatus('members', token, 300);
     if (!membersListResult.ok && membersListResult.docs.length === 0) {
       const emptyDiagnostics = {
@@ -741,8 +846,29 @@ export async function handleGeneralAnnouncementNotify(
         excludedSelf: 0,
         eligibleCount: 0,
       };
+      const isAuthInvalid = membersListResult.status === 401;
+      const isForbidden = membersListResult.status === 403;
+      const errorCode = isAuthInvalid
+        ? 'MEMBERS_AUTH_INVALID'
+        : isForbidden
+        ? 'MEMBERS_READ_FORBIDDEN'
+        : membersListResult.firestoreStatus || 'MEMBERS_READ_FAILED';
+      const skippedReason = isAuthInvalid
+        ? 'MEMBERS_AUTH_INVALID'
+        : isForbidden
+        ? 'MEMBERS_READ_FORBIDDEN'
+        : 'MEMBERS_READ_FAILED';
+
       console.warn('[SAGB /api/announcements/notify] Failed to list members collection:', {
+        readMode,
         status: membersListResult.status,
+        errorCode,
+        firestoreStatus: membersListResult.firestoreStatus || undefined,
+        message: membersListResult.errorMessage || undefined,
+        isBootstrapAdmin,
+        hasAdminMarker: Boolean(adminMarker),
+        callerRole: roleRaw,
+        callerApproval: memberApproval || 'missing',
         canReadPrivateDirectory,
         diagnostics: emptyDiagnostics,
       });
@@ -753,12 +879,12 @@ export async function handleGeneralAnnouncementNotify(
         recipientCount: 0,
         eligibleCount: 0,
         totalMembersRead: 0,
+        readMode,
+        errorCode,
+        serverStatus: membersListResult.status,
         ...(isDiagnosticMode ? { diagnostics: emptyDiagnostics } : {}),
         skipped: true,
-        skippedReason:
-          membersListResult.status === 401 || membersListResult.status === 403
-            ? 'MEMBERS_READ_FORBIDDEN'
-            : 'RECIPIENT_DIRECTORY_UNAVAILABLE',
+        skippedReason,
       });
       return;
     }
@@ -811,6 +937,7 @@ export async function handleGeneralAnnouncementNotify(
     });
 
     console.info('[SAGB /api/announcements/notify] Eligibility diagnostics:', {
+      readMode,
       isAdmin,
       canReadPrivateDirectory,
       privateInfoDeniedCount,
@@ -831,10 +958,14 @@ export async function handleGeneralAnnouncementNotify(
       console.warn(
         '[SAGB /api/announcements/notify] Private email directory unavailable for caller.',
         {
+          readMode,
           callerUid: authUser.uid,
           isAdmin,
+          isBootstrapAdmin,
+          hasAdminMarker: Boolean(adminMarker),
           canReadPrivateDirectory,
           privateInfoDeniedCount,
+          errorCode: 'PRIVATE_EMAIL_DIRECTORY_FORBIDDEN',
           diagnostics: resolution.diagnostics,
         }
       );
@@ -845,6 +976,8 @@ export async function handleGeneralAnnouncementNotify(
         recipientCount: 0,
         eligibleCount: 0,
         totalMembersRead: resolution.summary.totalRead,
+        readMode,
+        errorCode: 'PRIVATE_EMAIL_DIRECTORY_FORBIDDEN',
         eligibilitySummary: resolution.summary,
         ...(isDiagnosticMode ? { diagnostics: resolution.diagnostics } : {}),
         skipped: true,
@@ -875,6 +1008,7 @@ export async function handleGeneralAnnouncementNotify(
 
     const responsePayload = {
       ...result,
+      readMode,
       eligibleCount: resolution.summary.eligibleCount,
       totalMembersRead: resolution.summary.totalRead,
       eligibilitySummary: resolution.summary,
@@ -882,6 +1016,7 @@ export async function handleGeneralAnnouncementNotify(
     };
 
     console.info('[SAGB /api/announcements/notify] Dispatch summary:', {
+      readMode,
       messageId: parsed.data.messageId,
       callerUid: authUser.uid,
       role: isAdmin ? 'admin' : roleRaw,

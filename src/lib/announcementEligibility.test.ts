@@ -156,5 +156,9 @@ test('resolveEligibleAnnouncementRecipients reports exact eligibleCount and excl
   assert.equal(extractEmailFromRecord({ contactEmail: ' Contact@Sagb.Agency ' }), 'contact@sagb.agency');
   assert.equal(extractEmailFromRecord({ memberEmail: ' Member@Sagb.Agency ' }), 'member@sagb.agency');
   assert.equal(extractEmailFromRecord({ googleEmail: ' Google@Sagb.Agency ' }), 'google@sagb.agency');
+  assert.equal(extractEmailFromRecord({ contact: { email: '  NestedContact@Sagb.Agency ' } }), 'nestedcontact@sagb.agency');
+  assert.equal(extractEmailFromRecord({ profile: { email: 'NestedProfile@Sagb.Agency' } }), 'nestedprofile@sagb.agency');
+  assert.equal(extractEmailFromRecord({ contact: { email: 'no-email@pending.local' }, profile: { email: 'Fallback@Sagb.Agency' } }), 'fallback@sagb.agency');
+  assert.equal(extractEmailFromRecord({ contact: ['bad@sagb.agency'], profile: null }), '');
   assert.equal(maskUidForLogs('abcdefghij'), 'abcd...ij');
 });

@@ -50,6 +50,10 @@ const EMAIL_CANDIDATE_KEYS = [
   'memberEmail',
   'googleEmail',
 ] as const;
+const NESTED_EMAIL_PATHS: ReadonlyArray<readonly [string, string]> = [
+  ['contact', 'email'],
+  ['profile', 'email'],
+];
 
 export function createEmptyExcludedCounts(): EligibilityExcludedCounts {
   return {
@@ -77,13 +81,21 @@ export function normalizeValidEmail(raw: unknown): string {
 }
 
 /**
- * Extracts the first valid email from a record checking common legacy field names.
+ * Extracts the first valid email from a record checking common legacy flat field names
+ * as well as nested objects (`contact.email`, `profile.email`).
  */
 export function extractEmailFromRecord(record?: Record<string, unknown> | null): string {
   if (!record || typeof record !== 'object') return '';
   for (const key of EMAIL_CANDIDATE_KEYS) {
     const candidate = normalizeValidEmail(record[key]);
     if (candidate) return candidate;
+  }
+  for (const [parentKey, childKey] of NESTED_EMAIL_PATHS) {
+    const parent = record[parentKey];
+    if (parent && typeof parent === 'object' && !Array.isArray(parent)) {
+      const candidate = normalizeValidEmail((parent as Record<string, unknown>)[childKey]);
+      if (candidate) return candidate;
+    }
   }
   return '';
 }
