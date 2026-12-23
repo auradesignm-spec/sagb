@@ -395,8 +395,11 @@ service cloud.firestore {
         data.keys().hasOnly(['id', 'name', 'url', 'mimeType', 'width', 'height', 'sizeBytes', 'defaultConfig', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
         isStringBounded(data.name, 1, 60) &&
-        isStringBounded(data.url, 1, 600) &&
-        data.url.matches('^(/api/accessories/file/[a-f0-9\\-]{8,64}\\.(png|webp)|https://.+)$') &&
+        data.url is string &&
+        (
+          (data.url.size() <= 600 && data.url.matches('^(/api/accessories/file/[a-f0-9\\-]{8,64}\\.(png|webp)|https://.+)$')) ||
+          (data.url.size() > 32 && data.url.size() <= 360000 && data.url.matches('^data:image/(png|webp);base64,[A-Za-z0-9+/=]+$'))
+        ) &&
         data.mimeType in ['image/png', 'image/webp'] &&
         data.width is int && data.width >= 32 && data.width <= 512 &&
         data.height is int && data.height >= 32 && data.height <= 512 &&

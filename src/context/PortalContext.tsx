@@ -101,6 +101,7 @@ import {
 import {
   clampAccessoryConfig,
   clearLocalAvatar,
+  compactAccessoryDataUrlForFirestore,
   CUSTOM_ACCESSORY_MAX_DIM,
   CUSTOM_ACCESSORY_MIN_DIM,
   extractOwnStorageAvatarPath,
@@ -2649,6 +2650,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, error: 'أدخل اسماً مناسباً للإكسسوار (1–60 حرفاً).' };
       }
 
+      let resolvedUrl = '';
+      let resolvedMime: 'image/png' | 'image/webp' = 'image/webp';
+      let resolvedWidth = 256;
+      let resolvedHeight = 256;
+      let resolvedSizeBytes = 0;
+
+      // 1) Try server upload route first (when running on Express backend)
+      let serverUploadError = '';
       try {
         const idToken = await fbUser.getIdToken();
         const resp = await fetch('/api/accessories/upload', {
@@ -2660,64 +2669,115 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           body: JSON.stringify({ dataBase64: input.dataUrl }),
         });
 
-        const payload = (await resp.json().catch(() => ({}))) as {
-          url?: string;
-          mimeType?: string;
-          width?: number;
-          height?: number;
-          sizeBytes?: number;
-          error?: string;
-        };
+        const contentType = resp.headers.get('content-type') || '';
+        const payload = contentType.includes('application/json')
+          ? ((await resp.json().catch(() => ({}))) as {
+              url?: string;
+              mimeType?: string;
+              width?: number;
+              height?: number;
+              sizeBytes?: number;
+              error?: string;
+            })
+          : {};
 
-        if (!resp.ok || !payload.url) {
-          return { ok: false, error: payload.error || 'تعذّر رفع الإكسسوار إلى الخادم.' };
-        }
         if (
-          !isSafeAccessoryUrl(payload.url) ||
-          (payload.mimeType !== 'image/png' && payload.mimeType !== 'image/webp')
+          resp.ok &&
+          payload.url &&
+          isSafeAccessoryUrl(payload.url) &&
+          (payload.mimeType === 'image/png' || payload.mimeType === 'image/webp')
         ) {
-          return { ok: false, error: 'بيانات ملف الإكسسوار المستلمة من الخادم غير صالحة.' };
+          resolvedUrl = payload.url;
+          resolvedMime = payload.mimeType;
+          resolvedWidth = Math.min(
+            CUSTOM_ACCESSORY_MAX_DIM,
+            Math.max(CUSTOM_ACCESSORY_MIN_DIM, Math.round(Number(payload.width) || 256))
+          );
+          resolvedHeight = Math.min(
+            CUSTOM_ACCESSORY_MAX_DIM,
+            Math.max(CUSTOM_ACCESSORY_MIN_DIM, Math.round(Number(payload.height) || 256))
+          );
+          resolvedSizeBytes = Math.min(
+            524288,
+            Math.max(1, Math.round(Number(payload.sizeBytes) || 1))
+          );
+        } else {
+          serverUploadError = payload.error || `HTTP ${resp.status}`;
         }
+      } catch (netErr) {
+        serverUploadError = netErr instanceof Error ? netErr.message : 'network-error';
+      }
 
-        const safeWidth = Math.min(
-          CUSTOM_ACCESSORY_MAX_DIM,
-          Math.max(CUSTOM_ACCESSORY_MIN_DIM, Math.round(Number(payload.width) || 128))
-        );
-        const safeHeight = Math.min(
-          CUSTOM_ACCESSORY_MAX_DIM,
-          Math.max(CUSTOM_ACCESSORY_MIN_DIM, Math.round(Number(payload.height) || 128))
-        );
-        const safeSize = Math.min(524288, Math.max(1, Math.round(Number(payload.sizeBytes) || 1)));
+      // 2) Automatic reliable fallback: compress transparent PNG/WebP to <= 256x256 Base64 and store in Firestore
+      if (!resolvedUrl) {
+        if (serverUploadError) {
+          console.warn(
+            '[SAGB Accessories] Server upload unavailable, using Firestore Base64 fallback:',
+            serverUploadError
+          );
+        }
+        try {
+          const compacted = await compactAccessoryDataUrlForFirestore(input.dataUrl);
+          resolvedUrl = compacted.dataUrl;
+          resolvedMime = compacted.mimeType;
+          resolvedWidth = compacted.width;
+          resolvedHeight = compacted.height;
+          resolvedSizeBytes = compacted.sizeBytes;
+        } catch (compactErr) {
+          console.error('compactAccessoryDataUrlForFirestore failed:', compactErr);
+          return {
+            ok: false,
+            error:
+              compactErr instanceof Error
+                ? compactErr.message
+                : 'تعذّر ضغط صورة الإكسسوار للحفظ المباشر في Firestore.',
+          };
+        }
+      }
+
+      try {
         const safeCfg = clampAccessoryConfig(input.defaultConfig);
         const accessoryId = generateSafeId('acc');
         const createdByName =
           sanitizePlainText(currentUser.displayName || 'عضو ساجب').slice(0, 80) || 'عضو ساجب';
-
-        await setDoc(doc(db, 'avatar_accessories', accessoryId), {
+        const docPayload = {
           id: accessoryId,
           name: cleanName,
-          url: payload.url,
-          mimeType: payload.mimeType,
-          width: safeWidth,
-          height: safeHeight,
-          sizeBytes: safeSize,
+          url: resolvedUrl,
+          mimeType: resolvedMime,
+          width: resolvedWidth,
+          height: resolvedHeight,
+          sizeBytes: resolvedSizeBytes,
           defaultConfig: safeCfg,
           createdBy: fbUser.uid,
           createdByName,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+
+        const accessoryRef = doc(db, 'avatar_accessories', accessoryId);
+        try {
+          await setDoc(accessoryRef, docPayload);
+        } catch (firstErr) {
+          const firstDetails = extractFirestoreErrorDetails(firstErr);
+          if (firstDetails.code === 'permission-denied' && auth.currentUser) {
+            await auth.currentUser.getIdToken(true);
+            await setDoc(accessoryRef, docPayload);
+          } else {
+            throw firstErr;
+          }
+        }
         trackWrite(1);
 
         const nowIso = new Date().toISOString();
         const created: CustomAvatarAccessory = {
           id: accessoryId,
           name: cleanName,
-          url: payload.url,
-          mimeType: payload.mimeType,
-          width: safeWidth,
-          height: safeHeight,
-          sizeBytes: safeSize,
+          url: resolvedUrl,
+          mimeType: resolvedMime,
+          width: resolvedWidth,
+          height: resolvedHeight,
+          sizeBytes: resolvedSizeBytes,
           defaultConfig: safeCfg,
           createdBy: fbUser.uid,
           createdByName,
@@ -2734,13 +2794,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: true, accessory: created };
       } catch (err) {
         const details = extractFirestoreErrorDetails(err);
+        const codeTag = details.code ? `[${details.code}] ` : '';
         console.error('uploadCustomAvatarAccessory failed:', details.code, err);
         return {
           ok: false,
           error:
             details.code === 'permission-denied'
-              ? 'رُفض حفظ الإكسسوار في Firestore من قواعد الأمان.'
-              : 'تعذّر رفع الإكسسوار حالياً. حاول مرة أخرى.',
+              ? `${codeTag}رُفض حفظ الإكسسوار في Firestore من قواعد الأمان. تأكد أن حسابك معتمد وأن أحدث firestore.rules منشورة.`
+              : `${codeTag}تعذّر حفظ الإكسسوار في Firestore حالياً. (${details.message || 'حاول مرة أخرى'})`,
         };
       }
     },

@@ -697,17 +697,34 @@ export const DEFAULT_ACCESSORY_CONFIG: AvatarAccessoryConfig = {
   rotation: 0,
 };
 
+export const CUSTOM_ACCESSORY_DATA_URL_MAX_CHARS = 360_000;
+export const CUSTOM_ACCESSORY_FIRESTORE_MAX_BYTES = 260 * 1024; // 260 KB binary cap
+export const CUSTOM_ACCESSORY_FIRESTORE_MAX_DIM = 256;
+
 const SAFE_ACCESSORY_URL_RE =
   /^(\/api\/accessories\/file\/[a-f0-9\-]{8,64}\.(png|webp)|https:\/\/.+)$/i;
+const SAFE_ACCESSORY_DATA_URL_RE =
+  /^data:image\/(png|webp);base64,[A-Za-z0-9+/=]+$/i;
 
 export function isValidAccessoryAnchor(val: unknown): val is AvatarAccessoryAnchor {
   return typeof val === 'string' && AVATAR_ACCESSORY_ANCHOR_IDS.has(val as AvatarAccessoryAnchor);
 }
 
+export function isValidAccessoryDataUrl(val: unknown): boolean {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (trimmed.length <= 32 || trimmed.length > CUSTOM_ACCESSORY_DATA_URL_MAX_CHARS) return false;
+  if (!SAFE_ACCESSORY_DATA_URL_RE.test(trimmed)) return false;
+  return estimateDataUrlBytes(trimmed) <= CUSTOM_ACCESSORY_FIRESTORE_MAX_BYTES;
+}
+
 export function isSafeAccessoryUrl(val: unknown): val is string {
   if (typeof val !== 'string') return false;
   const trimmed = val.trim();
-  if (!trimmed || trimmed.length > 600) return false;
+  if (!trimmed) return false;
+  if (isValidAccessoryDataUrl(trimmed)) return true;
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return false;
+  if (trimmed.length > 600) return false;
   if (UNSAFE_PHOTO_MARKUP_RE.test(trimmed)) return false;
   return SAFE_ACCESSORY_URL_RE.test(trimmed);
 }
@@ -977,4 +994,103 @@ export async function prepareCustomAccessoryUpload(file: File): Promise<Prepared
     hasTransparency: true,
   };
 }
+
+/**
+ * Compresses a transparent PNG/WebP accessory to fit reliably inside a Firestore document
+ * as a Base64 data URL (max 256x256, alpha preserved, <= 260 KB binary / <= 360,000 chars).
+ * Used automatically when server disk upload is unavailable (e.g. static deployments).
+ */
+export async function compactAccessoryDataUrlForFirestore(
+  dataUrl: string
+): Promise<Omit<PreparedCustomAccessory, 'hasTransparency'>> {
+  const img = await loadImage(dataUrl);
+  const natW = img.naturalWidth || CUSTOM_ACCESSORY_FIRESTORE_MAX_DIM;
+  const natH = img.naturalHeight || CUSTOM_ACCESSORY_FIRESTORE_MAX_DIM;
+
+  const targetDims = [CUSTOM_ACCESSORY_FIRESTORE_MAX_DIM, 192, 128];
+  let bestBlob: Blob | null = null;
+  let bestMime: 'image/png' | 'image/webp' = 'image/webp';
+  let bestW = CUSTOM_ACCESSORY_FIRESTORE_MAX_DIM;
+  let bestH = CUSTOM_ACCESSORY_FIRESTORE_MAX_DIM;
+
+  for (const maxDim of targetDims) {
+    const scale = Math.min(1, maxDim / Math.max(natW, natH));
+    const width = Math.max(CUSTOM_ACCESSORY_MIN_DIM, Math.min(CUSTOM_ACCESSORY_MAX_DIM, Math.round(natW * scale)));
+    const height = Math.max(CUSTOM_ACCESSORY_MIN_DIM, Math.min(CUSTOM_ACCESSORY_MAX_DIM, Math.round(natH * scale)));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) continue;
+    ctx.clearRect(0, 0, width, height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, width, height);
+
+    // 1) Try transparent WebP first (smallest crisp output with alpha)
+    for (const q of [0.88, 0.78, 0.68, 0.56, 0.45]) {
+      const webpBlob = await canvasToBlob(canvas, 'image/webp', q);
+      if (webpBlob && webpBlob.type === 'image/webp') {
+        if (!bestBlob || webpBlob.size < bestBlob.size) {
+          bestBlob = webpBlob;
+          bestMime = 'image/webp';
+          bestW = width;
+          bestH = height;
+        }
+        if (webpBlob.size <= CUSTOM_ACCESSORY_FIRESTORE_MAX_BYTES) {
+          const outUrl = await blobToDataUrl(webpBlob);
+          if (isValidAccessoryDataUrl(outUrl)) {
+            return {
+              dataUrl: outUrl,
+              mimeType: 'image/webp',
+              width,
+              height,
+              sizeBytes: webpBlob.size,
+            };
+          }
+        }
+      }
+    }
+
+    // 2) Fallback transparent PNG
+    const pngBlob = await canvasToBlob(canvas, 'image/png');
+    if (pngBlob) {
+      if (!bestBlob || pngBlob.size < bestBlob.size) {
+        bestBlob = pngBlob;
+        bestMime = 'image/png';
+        bestW = width;
+        bestH = height;
+      }
+      if (pngBlob.size <= CUSTOM_ACCESSORY_FIRESTORE_MAX_BYTES) {
+        const outUrl = await blobToDataUrl(pngBlob);
+        if (isValidAccessoryDataUrl(outUrl)) {
+          return {
+            dataUrl: outUrl,
+            mimeType: 'image/png',
+            width,
+            height,
+            sizeBytes: pngBlob.size,
+          };
+        }
+      }
+    }
+  }
+
+  if (bestBlob && bestBlob.size <= CUSTOM_ACCESSORY_FIRESTORE_MAX_BYTES) {
+    const outUrl = await blobToDataUrl(bestBlob);
+    if (isValidAccessoryDataUrl(outUrl)) {
+      return {
+        dataUrl: outUrl,
+        mimeType: bestMime,
+        width: bestW,
+        height: bestH,
+        sizeBytes: bestBlob.size,
+      };
+    }
+  }
+
+  throw new Error('حجم الإكسسوار بعد الضغط لا يزال يتجاوز الحد المسموح للحفظ المباشر (260 KB).');
+}
+
 

@@ -210,11 +210,15 @@ test('computeAccessoryPositionPercent and computeOffsetFromPointer are scale-inv
   assert.deepEqual(offSmall, { offsetX: 10, offsetY: -10 });
 });
 
-test('isSafeAccessoryUrl accepts server accessory path and https only', () => {
+test('isSafeAccessoryUrl accepts server path, https, and compact transparent PNG/WebP data URLs', () => {
   assert.equal(isSafeAccessoryUrl('/api/accessories/file/12345678-abcd-ef01-2345-6789abcdef01.png'), true);
   assert.equal(isSafeAccessoryUrl('/api/accessories/file/12345678-abcd-ef01-2345-6789abcdef01.webp'), true);
   assert.equal(isSafeAccessoryUrl('https://cdn.example.com/hat.png'), true);
-  assert.equal(isSafeAccessoryUrl('data:image/png;base64,AAAA'), false);
+  assert.equal(isSafeAccessoryUrl(`data:image/png;base64,${'A'.repeat(2000)}`), true);
+  assert.equal(isSafeAccessoryUrl(`data:image/webp;base64,${'A'.repeat(2000)}`), true);
+  assert.equal(isSafeAccessoryUrl(`data:image/png;base64,${'A'.repeat(370_000)}`), false);
+  assert.equal(isSafeAccessoryUrl(`data:image/jpeg;base64,${'A'.repeat(2000)}`), false);
+  assert.equal(isSafeAccessoryUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='), false);
   assert.equal(isSafeAccessoryUrl('http://insecure.example.com/hat.png'), false);
   assert.equal(isSafeAccessoryUrl('javascript:alert(1)'), false);
 });
@@ -222,6 +226,7 @@ test('isSafeAccessoryUrl accepts server accessory path and https only', () => {
 test('firestore.rules validates avatar data URLs, custom avatar_accessories, and positioning while locking privileged fields', () => {
   const rules = readFileSync(resolve(process.cwd(), 'firestore.rules'), 'utf8');
   assert.match(rules, /data:image\/\(webp\|jpeg\|png\);base64,\[A-Za-z0-9\+\/=\]\+\$/);
+  assert.match(rules, /data:image\/\(png\|webp\);base64,\[A-Za-z0-9\+\/=\]\+\$/);
   assert.match(rules, /data\.photoURL\.size\(\)\s*<=\s*100000/);
   assert.match(rules, /data\.avatarAccessory in \['none', 'medal', 'necktie', 'hair-clip'\]/);
   assert.match(rules, /match \/avatar_accessories\/\{accessoryId\}/);

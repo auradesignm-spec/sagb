@@ -473,7 +473,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 60 },
-        "url": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 360000 },
         "mimeType": { "type": "string", "enum": ["image/png", "image/webp"] },
         "width": { "type": "integer", "minimum": 32, "maximum": 512 },
         "height": { "type": "integer", "minimum": 32, "maximum": 512 },
