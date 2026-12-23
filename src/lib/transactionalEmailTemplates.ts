@@ -129,6 +129,7 @@ export const transactionalBroadcastBodySchema = z
 
 export const generalAnnouncementBodySchema = z
   .object({
+    eventType: z.literal('general_announcement').optional().default('general_announcement'),
     channelId: z.literal('general').default('general'),
     messageId: z.string().trim().min(1).max(128).optional(),
     messageText: z

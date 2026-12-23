@@ -1,0 +1,1143 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  formatRoleLabelArabic,
+  generalAnnouncementBodySchema,
+  sanitizeSafeAppUrl,
+  sendTransactionalBroadcastViaResend,
+  sendTransactionalEmailViaResend,
+  transactionalBroadcastBodySchema,
+  transactionalEmailBodySchema,
+} from '../../src/lib/transactionalEmailTemplates.ts';
+
+interface FirebasePublicConfig {
+  projectId: string;
+  apiKey: string;
+  firestoreDatabaseId: string;
+}
+
+type NodeRequest = IncomingMessage & {
+  body?: unknown;
+  ip?: string;
+};
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const BOOTSTRAP_ADMIN_EMAILS = new Set([
+  'auradesignm@gmail.com',
+  'mysteriousblackbearblake@gmail.com',
+  'ceosagb@gmail.com',
+]);
+
+const ADMIN_ONLY_EMAIL_EVENTS = new Set([
+  'leave_status',
+  'points_updated',
+  'warning_issued',
+  'join_status',
+  'account_moderation',
+  'announcement_created',
+]);
+
+const ALLOWED_EXACT_ORIGINS = new Set([
+  'https://sagb-ten.vercel.app',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+]);
+
+let cachedFirebaseConfig: FirebasePublicConfig | null = null;
+
+function loadFirebaseConfig(): FirebasePublicConfig {
+  if (cachedFirebaseConfig) return cachedFirebaseConfig;
+
+  const envProjectId = (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    ''
+  ).trim();
+  const envApiKey = (
+    process.env.FIREBASE_API_KEY ||
+    process.env.VITE_FIREBASE_API_KEY ||
+    ''
+  ).trim();
+  const envDatabaseId = (
+    process.env.FIREBASE_DATABASE_ID ||
+    process.env.VITE_FIREBASE_DATABASE_ID ||
+    ''
+  ).trim();
+
+  if (envProjectId && envApiKey && envDatabaseId) {
+    cachedFirebaseConfig = {
+      projectId: envProjectId,
+      apiKey: envApiKey,
+      firestoreDatabaseId: envDatabaseId,
+    };
+    return cachedFirebaseConfig;
+  }
+
+  const candidatePaths = [
+    path.join(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(__dirname, '..', '..', 'firebase-applet-config.json'),
+  ];
+
+  for (const filePath of candidatePaths) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<FirebasePublicConfig>;
+        if (parsed.projectId && parsed.apiKey && parsed.firestoreDatabaseId) {
+          cachedFirebaseConfig = {
+            projectId: envProjectId || parsed.projectId,
+            apiKey: envApiKey || parsed.apiKey,
+            firestoreDatabaseId: envDatabaseId || parsed.firestoreDatabaseId,
+          };
+          return cachedFirebaseConfig;
+        }
+      }
+    } catch (err) {
+      console.warn('[SAGB Email API] Could not read firebase config candidate:', filePath, err);
+    }
+  }
+
+  throw new Error(
+    'Firebase configuration missing. Ensure firebase-applet-config.json is bundled or set FIREBASE_PROJECT_ID, FIREBASE_API_KEY, and FIREBASE_DATABASE_ID.'
+  );
+}
+
+interface RateLimitBucket {
+  hits: number[];
+}
+
+class SlidingWindowRateLimiter {
+  private buckets = new Map<string, RateLimitBucket>();
+  private readonly maxEntries: number;
+  private readonly windowMs: number;
+  private readonly maxHits: number;
+
+  constructor(maxHits: number, windowMs: number, maxEntries = 2000) {
+    this.maxHits = maxHits;
+    this.windowMs = windowMs;
+    this.maxEntries = maxEntries;
+  }
+
+  check(key: string): { allowed: boolean; retryAfterSec: number } {
+    const now = Date.now();
+    const cutoff = now - this.windowMs;
+    const entry = this.buckets.get(key) || { hits: [] };
+    entry.hits = entry.hits.filter((ts) => ts > cutoff);
+
+    if (entry.hits.length >= this.maxHits) {
+      const oldest = entry.hits[0] ?? now;
+      const retryAfterSec = Math.max(1, Math.ceil((oldest + this.windowMs - now) / 1000));
+      this.buckets.set(key, entry);
+      return { allowed: false, retryAfterSec };
+    }
+
+    entry.hits.push(now);
+    this.buckets.delete(key);
+    this.buckets.set(key, entry);
+
+    if (this.buckets.size > this.maxEntries) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey) this.buckets.delete(oldestKey);
+    }
+    return { allowed: true, retryAfterSec: 0 };
+  }
+}
+
+class BoundedTtlCache<T> {
+  private store = new Map<string, { value: T; expiresAt: number }>();
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+
+  constructor(ttlMs: number, maxEntries: number) {
+    this.ttlMs = ttlMs;
+    this.maxEntries = maxEntries;
+  }
+
+  get(key: string): T | undefined {
+    const entry = this.store.get(key);
+    if (!entry) return undefined;
+    if (Date.now() > entry.expiresAt) {
+      this.store.delete(key);
+      return undefined;
+    }
+    this.store.delete(key);
+    this.store.set(key, entry);
+    return entry.value;
+  }
+
+  set(key: string, value: T): void {
+    this.store.delete(key);
+    this.store.set(key, { value, expiresAt: Date.now() + this.ttlMs });
+    if (this.store.size > this.maxEntries) {
+      const oldestKey = this.store.keys().next().value;
+      if (oldestKey) this.store.delete(oldestKey);
+    }
+  }
+}
+
+interface VerifiedAuthUser {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+}
+
+const emailIpLimiter = new SlidingWindowRateLimiter(20, 60_000, 1000);
+const emailUserLimiter = new SlidingWindowRateLimiter(15, 60_000, 1000);
+const announcementIpLimiter = new SlidingWindowRateLimiter(12, 10 * 60_000, 1000);
+const announcementUserLimiter = new SlidingWindowRateLimiter(3, 10 * 60_000, 1000);
+
+const authTokenCache = new BoundedTtlCache<VerifiedAuthUser>(30_000, 200);
+const memberDocCache = new BoundedTtlCache<Record<string, unknown> | null>(15_000, 200);
+
+// In-memory-only server directory (never returned to clients or persisted to disk).
+const serverMemberEmailDirectory = new Map<string, string>();
+
+function sha256Hex(input: string | Buffer): string {
+  return crypto.createHash('sha256').update(input).digest('hex');
+}
+
+function getHeaderString(req: IncomingMessage, name: string): string {
+  const value = req.headers[name.toLowerCase()];
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value[0] || '';
+  return '';
+}
+
+function getClientIp(req: NodeRequest): string {
+  const fwd = getHeaderString(req, 'x-forwarded-for');
+  if (fwd.trim()) return fwd.split(',')[0].trim();
+  const realIp = getHeaderString(req, 'x-real-ip');
+  if (realIp.trim()) return realIp.trim();
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function extractBearerToken(req: IncomingMessage): string {
+  const authHeader = getHeaderString(req, 'authorization');
+  return authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+}
+
+function resolveAllowedOrigin(origin: string): string {
+  const trimmed = origin.trim();
+  if (!trimmed) return '';
+  if (ALLOWED_EXACT_ORIGINS.has(trimmed)) return trimmed;
+
+  const configuredAppUrl = (process.env.APP_URL || '').trim();
+  if (configuredAppUrl) {
+    try {
+      if (new URL(configuredAppUrl).origin === trimmed) return trimmed;
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol === 'https:' &&
+      (host === 'sagb-ten.vercel.app' || host.endsWith('.vercel.app') || host.endsWith('.run.app'))
+    ) {
+      return parsed.origin;
+    }
+    if (parsed.protocol === 'http:' && (host === 'localhost' || host === '127.0.0.1')) {
+      return parsed.origin;
+    }
+  } catch {
+    return '';
+  }
+
+  return '';
+}
+
+export function applyApiCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
+  const origin = getHeaderString(req, 'origin');
+  const allowedOrigin = resolveAllowedOrigin(origin);
+  if (allowedOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Max-Age', '86400');
+  res.setHeader('Cache-Control', 'no-store');
+}
+
+export function sendJsonResponse(res: ServerResponse, statusCode: number, payload: unknown): void {
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(payload));
+}
+
+export function handleOptionsOrMethodGuard(
+  req: IncomingMessage,
+  res: ServerResponse,
+  allowedMethods: string[] = ['POST']
+): boolean {
+  applyApiCorsHeaders(req, res);
+  res.setHeader('Access-Control-Allow-Methods', [...allowedMethods, 'OPTIONS'].join(', '));
+  const method = (req.method || '').toUpperCase();
+
+  if (method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.end();
+    return true;
+  }
+
+  if (!allowedMethods.includes(method)) {
+    res.setHeader('Allow', [...allowedMethods, 'OPTIONS'].join(', '));
+    sendJsonResponse(res, 405, {
+      ok: false,
+      error: `الطريقة ${method || 'UNKNOWN'} غير مدعومة لهذا المسار.`,
+    });
+    return true;
+  }
+
+  return false;
+}
+
+const MAX_JSON_BODY_BYTES = 64 * 1024;
+
+export async function readJsonBody(req: NodeRequest): Promise<{ ok: true; data: unknown } | { ok: false; status: number; error: string }> {
+  if (req.body !== undefined) {
+    if (typeof req.body === 'string') {
+      if (Buffer.byteLength(req.body, 'utf8') > MAX_JSON_BODY_BYTES) {
+        return { ok: false, status: 413, error: 'حجم الطلب يتجاوز الحد المسموح (64 KB).' };
+      }
+      try {
+        return { ok: true, data: JSON.parse(req.body) };
+      } catch {
+        return { ok: false, status: 400, error: 'صيغة JSON في الطلب غير صالحة.' };
+      }
+    }
+    if (req.body && typeof req.body === 'object') {
+      return { ok: true, data: req.body };
+    }
+  }
+
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    req.on('data', (chunk: Buffer | string) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.byteLength;
+      if (totalBytes > MAX_JSON_BODY_BYTES) {
+        settled = true;
+        resolve({ ok: false, status: 413, error: 'حجم الطلب يتجاوز الحد المسموح (64 KB).' });
+        return;
+      }
+      chunks.push(buf);
+    });
+
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) {
+        resolve({ ok: true, data: {} });
+        return;
+      }
+      try {
+        resolve({ ok: true, data: JSON.parse(raw) });
+      } catch {
+        resolve({ ok: false, status: 400, error: 'صيغة JSON في الطلب غير صالحة.' });
+      }
+    });
+
+    req.on('error', () => {
+      if (settled) return;
+      settled = true;
+      resolve({ ok: false, status: 400, error: 'تعذّر قراءة بيانات الطلب.' });
+    });
+  });
+}
+
+async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedAuthUser | null> {
+  const cacheKey = sha256Hex(idToken);
+  const cached = authTokenCache.get(cacheKey);
+  if (cached) return cached;
+
+  const firebaseConfig = loadFirebaseConfig();
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>;
+    };
+    const u = data.users?.[0];
+    if (!u?.localId) return null;
+    const verified: VerifiedAuthUser = {
+      uid: u.localId,
+      email: (u.email || '').trim().toLowerCase(),
+      emailVerified: Boolean(u.emailVerified),
+    };
+    authTokenCache.set(cacheKey, verified);
+    return verified;
+  } catch {
+    return null;
+  }
+}
+
+function parseFirestoreFields(fields?: Record<string, Record<string, unknown>>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!fields) return out;
+  for (const [key, val] of Object.entries(fields)) {
+    if ('stringValue' in val) out[key] = val.stringValue;
+    else if ('booleanValue' in val) out[key] = val.booleanValue;
+    else if ('integerValue' in val) out[key] = Number(val.integerValue);
+    else if ('timestampValue' in val) out[key] = String(val.timestampValue);
+    else if ('arrayValue' in val) {
+      const arr = val.arrayValue as { values?: Array<{ stringValue?: string }> };
+      out[key] = (arr.values || []).map((v) => v.stringValue).filter(Boolean);
+    }
+  }
+  return out;
+}
+
+async function fetchFirestoreDoc(docPath: string, idToken: string): Promise<Record<string, unknown> | null> {
+  const firebaseConfig = loadFirebaseConfig();
+  const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${docPath}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
+  if (!json.fields) return null;
+  return parseFirestoreFields(json.fields);
+}
+
+async function listFirestoreCollection(
+  collectionPath: string,
+  idToken: string,
+  maxDocs = 300
+): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
+  const firebaseConfig = loadFirebaseConfig();
+  const docs: Array<{ id: string; data: Record<string, unknown> }> = [];
+  let pageToken = '';
+  while (docs.length < maxDocs) {
+    const pageSize = Math.min(100, maxDocs - docs.length);
+    const params = new URLSearchParams({ pageSize: String(pageSize) });
+    if (pageToken) params.set('pageToken', pageToken);
+    const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${collectionPath}?${params.toString()}`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!res.ok) break;
+    const json = (await res.json()) as {
+      documents?: Array<{ name?: string; fields?: Record<string, Record<string, unknown>> }>;
+      nextPageToken?: string;
+    };
+    for (const docItem of json.documents || []) {
+      const id = docItem.name?.split('/').pop() || '';
+      if (!id) continue;
+      docs.push({ id, data: parseFirestoreFields(docItem.fields) });
+    }
+    if (!json.nextPageToken) break;
+    pageToken = json.nextPageToken;
+  }
+  return docs;
+}
+
+async function getCachedMemberDoc(uid: string, idToken: string): Promise<Record<string, unknown> | null> {
+  const cached = memberDocCache.get(uid);
+  if (cached !== undefined) return cached;
+  const docData = await fetchFirestoreDoc(`members/${uid}`, idToken);
+  if (docData !== null) memberDocCache.set(uid, docData);
+  return docData;
+}
+
+function mapBodyToGeneralAnnouncementInput(rawBody: unknown): unknown {
+  if (!rawBody || typeof rawBody !== 'object') return rawBody;
+  const body = rawBody as Record<string, unknown>;
+
+  // Direct /api/announcements/notify format
+  if (typeof body.messageText === 'string') {
+    return {
+      eventType: body.eventType ?? 'general_announcement',
+      channelId: body.channelId ?? 'general',
+      messageId: body.messageId,
+      messageText: body.messageText,
+    };
+  }
+
+  // Compatibility wrapper when called through /api/send-email with eventType: "general_announcement"
+  if (body.eventType === 'general_announcement' && body.details && typeof body.details === 'object') {
+    const details = body.details as Record<string, unknown>;
+    const textCandidate =
+      typeof details.notes === 'string' && details.notes.trim()
+        ? details.notes
+        : typeof details.title === 'string'
+        ? details.title
+        : '';
+    return {
+      eventType: 'general_announcement',
+      channelId: 'general',
+      messageId: typeof details.messageId === 'string' ? details.messageId : undefined,
+      messageText: textCandidate,
+    };
+  }
+
+  return rawBody;
+}
+
+export async function handleGeneralAnnouncementNotify(
+  req: NodeRequest,
+  res: ServerResponse,
+  preParsedBody?: unknown
+): Promise<void> {
+  if (preParsedBody === undefined && handleOptionsOrMethodGuard(req, res, ['POST'])) {
+    return;
+  }
+  applyApiCorsHeaders(req, res);
+
+  const ipCheck = announcementIpLimiter.check(getClientIp(req));
+  if (!ipCheck.allowed) {
+    res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
+    sendJsonResponse(res, 429, {
+      ok: false,
+      sent: 0,
+      failed: 0,
+      recipientCount: 0,
+      skipped: false,
+      error: 'تم تجاوز الحد المؤقت للإشعارات الجماعية. يرجى المحاولة لاحقاً.',
+    });
+    return;
+  }
+
+  const token = extractBearerToken(req);
+  if (!token) {
+    sendJsonResponse(res, 401, {
+      ok: false,
+      sent: 0,
+      failed: 0,
+      recipientCount: 0,
+      skipped: false,
+      error: 'يلزم تسجيل الدخول لإرسال إشعار بريدي جماعي.',
+    });
+    return;
+  }
+
+  let authUser: VerifiedAuthUser | null = null;
+  try {
+    authUser = await verifyFirebaseIdToken(token);
+  } catch (err) {
+    console.error('[SAGB /api/announcements/notify] Config/auth verification error:', err);
+    sendJsonResponse(res, 500, {
+      ok: false,
+      sent: 0,
+      failed: 0,
+      recipientCount: 0,
+      skipped: false,
+      error: 'تعذّر التحقق من إعدادات المصادقة على الخادم.',
+    });
+    return;
+  }
+
+  if (!authUser) {
+    sendJsonResponse(res, 401, {
+      ok: false,
+      sent: 0,
+      failed: 0,
+      recipientCount: 0,
+      skipped: false,
+      error: 'جلسة الدخول غير صالحة أو منتهية.',
+    });
+    return;
+  }
+
+  const userCheck = announcementUserLimiter.check(authUser.uid);
+  if (!userCheck.allowed) {
+    res.setHeader('Retry-After', String(userCheck.retryAfterSec));
+    sendJsonResponse(res, 429, {
+      ok: false,
+      sent: 0,
+      failed: 0,
+      recipientCount: 0,
+      skipped: false,
+      error: 'تم تجاوز حد الإشعارات الجماعية المؤقت (3 إشعارات كل 10 دقائق).',
+    });
+    return;
+  }
+
+  let rawBody: unknown = preParsedBody;
+  if (rawBody === undefined) {
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) {
+      sendJsonResponse(res, bodyResult.status, {
+        ok: false,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: false,
+        error: bodyResult.error,
+      });
+      return;
+    }
+    rawBody = bodyResult.data;
+  }
+
+  const parsed = generalAnnouncementBodySchema.safeParse(mapBodyToGeneralAnnouncementInput(rawBody));
+  if (!parsed.success) {
+    sendJsonResponse(res, 400, {
+      ok: false,
+      sent: 0,
+      failed: 0,
+      recipientCount: 0,
+      skipped: false,
+      error: parsed.error.issues[0]?.message || 'بيانات الإعلان غير صالحة.',
+    });
+    return;
+  }
+
+  const isBootstrapAdmin = authUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(authUser.email);
+  const [adminMarker, callerMember, generalChannel, callerMute] = await Promise.all([
+    isBootstrapAdmin ? Promise.resolve(null) : fetchFirestoreDoc(`admins/${authUser.uid}`, token),
+    getCachedMemberDoc(authUser.uid, token),
+    fetchFirestoreDoc('chat_channels/general', token),
+    fetchFirestoreDoc(`chat_channels/general/mutes/${authUser.uid}`, token),
+  ]);
+
+  const roleRaw = String(callerMember?.role || 'member');
+  const isAdmin = isBootstrapAdmin || Boolean(adminMarker) || roleRaw === 'admin';
+  const memberApproval = String(callerMember?.approvalStatus || '');
+  const memberStatus = String(callerMember?.status || '').toLowerCase();
+  const isApprovedMember =
+    (isAdmin || memberApproval === 'approved') &&
+    memberStatus !== 'banned' &&
+    memberStatus !== 'suspended' &&
+    memberApproval !== 'banned' &&
+    memberApproval !== 'suspended' &&
+    memberApproval !== 'rejected';
+
+  if (!isApprovedMember) {
+    sendJsonResponse(res, 403, {
+      ok: false,
+      sent: 0,
+      failed: 0,
+      recipientCount: 0,
+      skipped: false,
+      error: 'حسابك غير مصرّح له بإرسال إشعارات في قناة العام.',
+    });
+    return;
+  }
+
+  if (!isAdmin) {
+    const isLocked = Boolean(generalChannel?.locked);
+    const sendPerm = String(generalChannel?.sendPermission || 'everyone');
+    if (isLocked || sendPerm === 'admins_only') {
+      sendJsonResponse(res, 403, {
+        ok: false,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: false,
+        error: 'قناة العام مقيدة حالياً للإدارة فقط.',
+      });
+      return;
+    }
+
+    if (callerMute) {
+      const mutedUntilRaw = callerMute.mutedUntil;
+      if (!mutedUntilRaw) {
+        sendJsonResponse(res, 403, {
+          ok: false,
+          sent: 0,
+          failed: 0,
+          recipientCount: 0,
+          skipped: false,
+          error: 'حسابك مكتوم حالياً في قناة العام.',
+        });
+        return;
+      }
+      const mutedUntilMs = Date.parse(String(mutedUntilRaw));
+      if (Number.isFinite(mutedUntilMs) && mutedUntilMs > Date.now()) {
+        sendJsonResponse(res, 403, {
+          ok: false,
+          sent: 0,
+          failed: 0,
+          recipientCount: 0,
+          skipped: false,
+          error: 'حسابك مكتوم مؤقتاً في قناة العام.',
+        });
+        return;
+      }
+    }
+  }
+
+  try {
+    const allMembers = await listFirestoreCollection('members', token, 300);
+    const eligibleMembers = allMembers.filter(({ id, data }) => {
+      if (id === authUser.uid) return false;
+      const approvalStatus = String(data.approvalStatus || 'pending');
+      const status = String(data.status || '').toLowerCase();
+      const role = String(data.role || 'member');
+      if (status === 'banned' || status === 'suspended') return false;
+      if (approvalStatus === 'banned' || approvalStatus === 'suspended' || approvalStatus === 'rejected') {
+        return false;
+      }
+      const isEligible = role === 'admin' || approvalStatus === 'approved';
+      if (!isEligible) return false;
+      if (data.emailNotifications === false) return false;
+      return true;
+    });
+
+    const recipientEmails: string[] = [];
+    if (isAdmin) {
+      for (let i = 0; i < eligibleMembers.length; i += 10) {
+        const chunk = eligibleMembers.slice(i, i + 10);
+        const resolved = await Promise.all(
+          chunk.map(async ({ id, data }) => {
+            const info = await fetchFirestoreDoc(`users/${id}/private/info`, token);
+            if (info && info.emailNotifications === false) {
+              serverMemberEmailDirectory.delete(id);
+              return '';
+            }
+            const emailFromPrivate =
+              typeof info?.email === 'string' ? info.email.trim().toLowerCase() : '';
+            if (emailFromPrivate) {
+              serverMemberEmailDirectory.set(id, emailFromPrivate);
+              return emailFromPrivate;
+            }
+            const joinReq = await fetchFirestoreDoc(`join_requests/${id}`, token);
+            const emailFromJoin =
+              typeof joinReq?.email === 'string' ? joinReq.email.trim().toLowerCase() : '';
+            if (emailFromJoin) {
+              serverMemberEmailDirectory.set(id, emailFromJoin);
+              return emailFromJoin;
+            }
+            const inlineEmail =
+              typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+            if (inlineEmail) {
+              serverMemberEmailDirectory.set(id, inlineEmail);
+              return inlineEmail;
+            }
+            return '';
+          })
+        );
+        for (const email of resolved) {
+          if (email) recipientEmails.push(email);
+        }
+      }
+    } else {
+      for (const { id, data } of eligibleMembers) {
+        const inlineEmail =
+          typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+        const cachedEmail = serverMemberEmailDirectory.get(id) || '';
+        const resolved = inlineEmail || cachedEmail;
+        if (resolved) recipientEmails.push(resolved);
+      }
+
+      if (recipientEmails.length === 0 && eligibleMembers.length > 0) {
+        console.warn('[SAGB /api/announcements/notify] Non-admin caller but server email directory is empty.', {
+          callerUid: authUser.uid,
+          eligibleCount: eligibleMembers.length,
+        });
+        sendJsonResponse(res, 200, {
+          ok: true,
+          sent: 0,
+          failed: 0,
+          recipientCount: 0,
+          skipped: true,
+          skippedReason: 'RECIPIENT_DIRECTORY_UNAVAILABLE',
+        });
+        return;
+      }
+    }
+
+    const senderName = String(
+      callerMember?.displayName || authUser.email.split('@')[0] || 'عضو ساجب'
+    ).slice(0, 80);
+    const senderRole = formatRoleLabelArabic(isAdmin ? 'admin' : roleRaw);
+    const originHeader = getHeaderString(req, 'origin');
+    const appUrl = sanitizeSafeAppUrl((process.env.APP_URL || '').trim() || originHeader);
+
+    const result = await sendTransactionalBroadcastViaResend(recipientEmails, 'general_announcement', {
+      adminName: senderName,
+      senderRole,
+      notes: parsed.data.messageText,
+      appUrl,
+      messageId: parsed.data.messageId,
+      date: new Date().toISOString(),
+    });
+
+    console.info('[SAGB /api/announcements/notify] Dispatch summary:', {
+      messageId: parsed.data.messageId,
+      callerUid: authUser.uid,
+      role: isAdmin ? 'admin' : roleRaw,
+      recipientCount: result.recipientCount,
+      sent: result.sent,
+      failed: result.failed,
+      skipped: result.skipped,
+      skippedReason: result.skippedReason,
+    });
+
+    sendJsonResponse(res, result.ok || result.sent > 0 ? 200 : 502, result);
+  } catch (err) {
+    console.error('[SAGB /api/announcements/notify] Unexpected error:', err);
+    sendJsonResponse(res, 500, {
+      ok: false,
+      sent: 0,
+      failed: 0,
+      recipientCount: 0,
+      skipped: false,
+      error: 'حدث خطأ داخلي أثناء إرسال إشعار قناة العام.',
+    });
+  }
+}
+
+export async function handleSendTransactionalEmail(
+  req: NodeRequest,
+  res: ServerResponse
+): Promise<void> {
+  if (handleOptionsOrMethodGuard(req, res, ['POST'])) {
+    return;
+  }
+
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) {
+    sendJsonResponse(res, bodyResult.status, {
+      ok: false,
+      error: bodyResult.error,
+    });
+    return;
+  }
+
+  // Route general_announcement cleanly to the dedicated bulk BCC handler
+  const rawBody = bodyResult.data;
+  if (
+    rawBody &&
+    typeof rawBody === 'object' &&
+    (rawBody as Record<string, unknown>).eventType === 'general_announcement'
+  ) {
+    await handleGeneralAnnouncementNotify(req, res, rawBody);
+    return;
+  }
+
+  const ipCheck = emailIpLimiter.check(getClientIp(req));
+  if (!ipCheck.allowed) {
+    res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
+    sendJsonResponse(res, 429, {
+      ok: false,
+      error: 'تم تجاوز الحد المؤقت لإرسال الإشعارات البريدية.',
+    });
+    return;
+  }
+
+  const token = extractBearerToken(req);
+  if (!token) {
+    sendJsonResponse(res, 401, {
+      ok: false,
+      error: 'يلزم تسجيل الدخول لإرسال إشعار بريدي.',
+    });
+    return;
+  }
+
+  let authUser: VerifiedAuthUser | null = null;
+  try {
+    authUser = await verifyFirebaseIdToken(token);
+  } catch (err) {
+    console.error('[SAGB /api/send-email] Config/auth verification error:', err);
+    sendJsonResponse(res, 500, {
+      ok: false,
+      error: 'تعذّر التحقق من إعدادات المصادقة على الخادم.',
+    });
+    return;
+  }
+
+  if (!authUser) {
+    sendJsonResponse(res, 401, {
+      ok: false,
+      error: 'جلسة الدخول غير صالحة أو منتهية.',
+    });
+    return;
+  }
+
+  const userCheck = emailUserLimiter.check(authUser.uid);
+  if (!userCheck.allowed) {
+    res.setHeader('Retry-After', String(userCheck.retryAfterSec));
+    sendJsonResponse(res, 429, {
+      ok: false,
+      error: 'وصلت للحد الأقصى المؤقت لإرسال الإشعارات. انتظر دقيقة.',
+    });
+    return;
+  }
+
+  const parsed = transactionalEmailBodySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    sendJsonResponse(res, 400, {
+      ok: false,
+      error: parsed.error.issues[0]?.message || 'بيانات البريد الإلكتروني غير صالحة.',
+    });
+    return;
+  }
+
+  const isBootstrapAdmin = authUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(authUser.email);
+  const [adminMarker, callerMember] = await Promise.all([
+    isBootstrapAdmin ? Promise.resolve(null) : fetchFirestoreDoc(`admins/${authUser.uid}`, token),
+    getCachedMemberDoc(authUser.uid, token),
+  ]);
+
+  const isAdmin = isBootstrapAdmin || Boolean(adminMarker) || String(callerMember?.role || '') === 'admin';
+  const memberStatus = String(callerMember?.status || '').toLowerCase();
+  const isApprovedMember =
+    String(callerMember?.approvalStatus || '') === 'approved' &&
+    memberStatus !== 'banned' &&
+    memberStatus !== 'suspended';
+
+  if (ADMIN_ONLY_EMAIL_EVENTS.has(parsed.data.eventType)) {
+    if (!isAdmin) {
+      sendJsonResponse(res, 403, {
+        ok: false,
+        error: 'هذا النوع من الإشعارات البريدية مخصص للأدمن فقط.',
+      });
+      return;
+    }
+  } else if (!isAdmin && !isApprovedMember) {
+    sendJsonResponse(res, 403, {
+      ok: false,
+      error: 'حسابك غير مصرّح له بإرسال هذا الإشعار البريدي.',
+    });
+    return;
+  }
+
+  try {
+    const result = await sendTransactionalEmailViaResend(parsed.data);
+    if (!result.ok) {
+      sendJsonResponse(res, 502, {
+        ok: false,
+        skipped: result.skipped,
+        error: result.error || 'تعذّر إرسال البريد الإلكتروني.',
+      });
+      return;
+    }
+    sendJsonResponse(res, 200, {
+      ok: true,
+      id: result.id,
+      skipped: result.skipped,
+      skippedReason: result.skippedReason,
+    });
+  } catch (err) {
+    console.error('[SAGB /api/send-email] Unexpected error:', err);
+    sendJsonResponse(res, 500, {
+      ok: false,
+      error: 'حدث خطأ داخلي أثناء إرسال البريد الإلكتروني.',
+    });
+  }
+}
+
+export async function handleSendTransactionalEmailBroadcast(
+  req: NodeRequest,
+  res: ServerResponse
+): Promise<void> {
+  if (handleOptionsOrMethodGuard(req, res, ['POST'])) {
+    return;
+  }
+
+  const ipCheck = emailIpLimiter.check(getClientIp(req));
+  if (!ipCheck.allowed) {
+    res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
+    sendJsonResponse(res, 429, {
+      ok: false,
+      error: 'تم تجاوز الحد المؤقت لإرسال الإشعارات الجماعية.',
+    });
+    return;
+  }
+
+  const token = extractBearerToken(req);
+  if (!token) {
+    sendJsonResponse(res, 401, {
+      ok: false,
+      error: 'يلزم تسجيل الدخول لإرسال إشعار جماعي.',
+    });
+    return;
+  }
+
+  let authUser: VerifiedAuthUser | null = null;
+  try {
+    authUser = await verifyFirebaseIdToken(token);
+  } catch (err) {
+    console.error('[SAGB /api/send-email-broadcast] Config/auth verification error:', err);
+    sendJsonResponse(res, 500, {
+      ok: false,
+      error: 'تعذّر التحقق من إعدادات المصادقة على الخادم.',
+    });
+    return;
+  }
+
+  if (!authUser) {
+    sendJsonResponse(res, 401, {
+      ok: false,
+      error: 'جلسة الدخول غير صالحة أو منتهية.',
+    });
+    return;
+  }
+
+  const userCheck = emailUserLimiter.check(`bc:${authUser.uid}`);
+  if (!userCheck.allowed) {
+    res.setHeader('Retry-After', String(userCheck.retryAfterSec));
+    sendJsonResponse(res, 429, {
+      ok: false,
+      error: 'وصلت للحد الأقصى المؤقت للإرسال الجماعي. انتظر دقيقة.',
+    });
+    return;
+  }
+
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) {
+    sendJsonResponse(res, bodyResult.status, {
+      ok: false,
+      error: bodyResult.error,
+    });
+    return;
+  }
+
+  const parsed = transactionalBroadcastBodySchema.safeParse(bodyResult.data);
+  if (!parsed.success) {
+    sendJsonResponse(res, 400, {
+      ok: false,
+      error: parsed.error.issues[0]?.message || 'بيانات الإشعار الجماعي غير صالحة.',
+    });
+    return;
+  }
+
+  const isBootstrapAdmin = authUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(authUser.email);
+  const [adminMarker, callerMember] = await Promise.all([
+    isBootstrapAdmin ? Promise.resolve(null) : fetchFirestoreDoc(`admins/${authUser.uid}`, token),
+    getCachedMemberDoc(authUser.uid, token),
+  ]);
+
+  const isAdmin = isBootstrapAdmin || Boolean(adminMarker) || String(callerMember?.role || '') === 'admin';
+  const memberStatus = String(callerMember?.status || '').toLowerCase();
+  const isApprovedMember =
+    String(callerMember?.approvalStatus || '') === 'approved' &&
+    memberStatus !== 'banned' &&
+    memberStatus !== 'suspended';
+
+  const { eventType, scope, recipientUids, excludeSender, details } = parsed.data;
+  if (eventType === 'general_announcement') {
+    await handleGeneralAnnouncementNotify(req, res, {
+      eventType: 'general_announcement',
+      channelId: 'general',
+      messageId: details.messageId,
+      messageText: details.notes || details.title || '',
+    });
+    return;
+  }
+
+  const isMemberAllowedBroadcast =
+    (eventType === 'leave_submitted' && scope === 'admins') ||
+    (eventType === 'report_submitted' && scope === 'executives') ||
+    (eventType === 'chat_mention' && scope === 'specific_uids');
+
+  const callerDepts = Array.isArray(callerMember?.departmentIds)
+    ? (callerMember.departmentIds as string[])
+    : [];
+  const canBroadcastEvent =
+    eventType === 'event_created' &&
+    (isAdmin || (isApprovedMember && callerDepts.includes('management')));
+
+  if (!isAdmin) {
+    if (!(isApprovedMember && (isMemberAllowedBroadcast || canBroadcastEvent))) {
+      sendJsonResponse(res, 403, {
+        ok: false,
+        error: 'غير مصرّح لك بإرسال هذا الإشعار الجماعي.',
+      });
+      return;
+    }
+  }
+
+  try {
+    let eligibleUids: string[] = [];
+
+    if (scope === 'specific_uids') {
+      eligibleUids = Array.from(
+        new Set(recipientUids.filter((uid) => !excludeSender || uid !== authUser.uid))
+      ).slice(0, 100);
+    } else {
+      const allMembers = await listFirestoreCollection('members', token, 300);
+      eligibleUids = allMembers
+        .filter(({ id, data }) => {
+          if (excludeSender && id === authUser.uid) return false;
+          const approvalStatus = String(data.approvalStatus || 'pending');
+          const status = String(data.status || '').toLowerCase();
+          const role = String(data.role || 'member');
+          if (status === 'banned' || status === 'suspended') return false;
+          const isApproved = role === 'admin' || approvalStatus === 'approved';
+          if (!isApproved) return false;
+          if (data.emailNotifications === false) return false;
+
+          if (scope === 'all') return true;
+          if (scope === 'admins') return role === 'admin';
+          if (scope === 'executives') return role === 'admin' || role === 'executive';
+          if (role === 'admin' || role === 'executive') return true;
+          const depts = Array.isArray(data.departmentIds) ? (data.departmentIds as string[]) : [];
+          const assigned = Array.isArray(data.assignedDepartments)
+            ? (data.assignedDepartments as string[])
+            : [];
+          const heads = Array.isArray(data.headDepartmentIds)
+            ? (data.headDepartmentIds as string[])
+            : [];
+          const isDeptMgr =
+            role === 'head' || role === 'department_head' || role === 'deputy_head';
+          if (scope === 'management' && isDeptMgr) return true;
+          return depts.includes(scope) || assigned.includes(scope) || heads.includes(scope);
+        })
+        .map(({ id }) => id);
+    }
+
+    const recipientEmails: string[] = [];
+    for (let i = 0; i < eligibleUids.length; i += 10) {
+      const chunk = eligibleUids.slice(i, i + 10);
+      const resolved = await Promise.all(
+        chunk.map(async (uid) => {
+          const info = await fetchFirestoreDoc(`users/${uid}/private/info`, token);
+          if (info && info.emailNotifications === false) {
+            serverMemberEmailDirectory.delete(uid);
+            return '';
+          }
+          const emailFromPrivate = typeof info?.email === 'string' ? info.email.trim().toLowerCase() : '';
+          if (emailFromPrivate) {
+            serverMemberEmailDirectory.set(uid, emailFromPrivate);
+            return emailFromPrivate;
+          }
+          const joinReq = await fetchFirestoreDoc(`join_requests/${uid}`, token);
+          const emailFromJoin = typeof joinReq?.email === 'string' ? joinReq.email.trim().toLowerCase() : '';
+          if (emailFromJoin) {
+            serverMemberEmailDirectory.set(uid, emailFromJoin);
+            return emailFromJoin;
+          }
+          return '';
+        })
+      );
+      for (const email of resolved) {
+        if (email) recipientEmails.push(email);
+      }
+    }
+
+    const result = await sendTransactionalBroadcastViaResend(recipientEmails, eventType, details);
+    sendJsonResponse(res, result.ok ? 200 : 502, result);
+  } catch (err) {
+    console.error('[SAGB /api/send-email-broadcast] Unexpected error:', err);
+    sendJsonResponse(res, 500, {
+      ok: false,
+      sent: 0,
+      failed: 0,
+      recipientCount: 0,
+      skipped: false,
+      error: 'حدث خطأ داخلي أثناء إرسال الإشعارات الجماعية.',
+    });
+  }
+}

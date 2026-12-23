@@ -193,11 +193,30 @@ test('sendTransactionalEmailViaResend and broadcast skip gracefully when RESEND_
 test('generalAnnouncementBodySchema, role label, and safe app URL helpers work strictly', () => {
   assert.equal(
     generalAnnouncementBodySchema.safeParse({
+      eventType: 'general_announcement',
       channelId: 'general',
       messageId: 'msg_123',
       messageText: 'اجتماع الفريق الساعة 8 مساءً بتوقيت مسقط.',
     }).success,
     true
+  );
+
+  assert.equal(
+    generalAnnouncementBodySchema.safeParse({
+      channelId: 'general',
+      messageId: 'msg_124',
+      messageText: 'رسالة بدون eventType تبقى متوافقة.',
+    }).success,
+    true
+  );
+
+  assert.equal(
+    generalAnnouncementBodySchema.safeParse({
+      eventType: 'idea_status',
+      channelId: 'general',
+      messageText: 'غير صالح',
+    }).success,
+    false
   );
 
   assert.equal(
@@ -307,4 +326,81 @@ test('sendTransactionalBroadcastViaResend handles partial BCC batch failure grac
     }
   }
 });
+
+test('Vercel serverless API handlers support OPTIONS CORS, 405 guard, and 401 auth checks', async () => {
+  const { EventEmitter } = await import('node:events');
+  const notifyMod = await import('../../api/announcements/notify.ts');
+  const sendEmailMod = await import('../../api/send-email.ts');
+  const healthMod = await import('../../api/health.ts');
+
+  async function invokeHandler(
+    handler: (req: never, res: never) => unknown,
+    opts: { method: string; headers?: Record<string, string>; body?: Record<string, unknown> }
+  ) {
+    const req = Object.assign(new EventEmitter(), {
+      method: opts.method,
+      headers: opts.headers || {},
+      body: opts.body,
+      socket: { remoteAddress: '127.0.0.1' },
+    });
+    const headers = new Map<string, string>();
+    let body = '';
+    const res = {
+      statusCode: 200,
+      setHeader(k: string, v: string) {
+        headers.set(k.toLowerCase(), String(v));
+      },
+      end(chunk?: string | Buffer) {
+        if (chunk) body += chunk.toString();
+      },
+    };
+    await handler(req as never, res as never);
+    return { statusCode: res.statusCode, headers, body };
+  }
+
+  // OPTIONS preflight on /api/announcements/notify for production origin
+  const preflight = await invokeHandler(notifyMod.default, {
+    method: 'OPTIONS',
+    headers: { origin: 'https://sagb-ten.vercel.app' },
+  });
+  assert.equal(preflight.statusCode, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://sagb-ten.vercel.app');
+  assert.ok((preflight.headers.get('access-control-allow-methods') || '').includes('POST'));
+
+  // Disallowed origin must not be reflected
+  const evilPreflight = await invokeHandler(notifyMod.default, {
+    method: 'OPTIONS',
+    headers: { origin: 'https://evil.example' },
+  });
+  assert.equal(evilPreflight.statusCode, 204);
+  assert.equal(evilPreflight.headers.get('access-control-allow-origin'), undefined);
+
+  // GET rejected with 405
+  const getNotify = await invokeHandler(notifyMod.default, { method: 'GET' });
+  assert.equal(getNotify.statusCode, 405);
+
+  // Unauthenticated POST returns 401 JSON (never 404)
+  const unauthNotify = await invokeHandler(notifyMod.default, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: { eventType: 'general_announcement', channelId: 'general', messageText: 'اختبار' },
+  });
+  assert.equal(unauthNotify.statusCode, 401);
+  assert.equal(JSON.parse(unauthNotify.body).ok, false);
+
+  // /api/send-email routes eventType: general_announcement to bulk handler (401 without token)
+  const sendEmailGen = await invokeHandler(sendEmailMod.default, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: { eventType: 'general_announcement', messageText: 'اختبار عبر send-email' },
+  });
+  assert.equal(sendEmailGen.statusCode, 401);
+  assert.equal(JSON.parse(sendEmailGen.body).ok, false);
+
+  // /api/health returns 200 ok
+  const health = await invokeHandler(healthMod.default, { method: 'GET' });
+  assert.equal(health.statusCode, 200);
+  assert.equal(JSON.parse(health.body).status, 'ok');
+});
+
 

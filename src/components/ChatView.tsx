@@ -1283,7 +1283,16 @@ export const ChatView: React.FC = () => {
             }
           }
           if (result.failed > 0) {
-            console.error('[SAGB Email] General announcement partial/full delivery failure:', result);
+            console.error('[SAGB Email] General announcement partial/full delivery failure:', {
+              url: result.url,
+              method: result.method,
+              status: result.status,
+              responseText: result.responseText,
+              sent: result.sent,
+              failed: result.failed,
+              recipientCount: result.recipientCount,
+              error: result.error,
+            });
             showToast(
               pickText(
                 lang,
@@ -1305,7 +1314,17 @@ export const ChatView: React.FC = () => {
             );
             return;
           }
-          console.error('[SAGB Email] General announcement email failed:', result);
+          console.error('[SAGB Email] General announcement email failed:', {
+            ok: result.ok,
+            url: result.url,
+            method: result.method,
+            status: result.status,
+            responseText: result.responseText,
+            error: result.error,
+            sent: result.sent,
+            failed: result.failed,
+            recipientCount: result.recipientCount,
+          });
           showToast(
             pickText(
               lang,

@@ -200,7 +200,10 @@ export async function dispatchTransactionalEmailBroadcast(
 
 export interface GeneralAnnouncementNotifyResult {
   ok: boolean;
+  url: string;
+  method: 'POST';
   status: number;
+  responseText?: string;
   sent: number;
   failed: number;
   recipientCount: number;
@@ -209,6 +212,9 @@ export interface GeneralAnnouncementNotifyResult {
   retryAfterSec?: number;
   error?: string;
 }
+
+const GENERAL_ANNOUNCEMENT_API_URL = '/api/announcements/notify';
+const GENERAL_ANNOUNCEMENT_API_METHOD = 'POST' as const;
 
 /**
  * Triggers server-side bulk BCC email notification (50/batch) for a message
@@ -219,10 +225,14 @@ export async function notifyGeneralAnnouncement(input: {
   messageId?: string;
   messageText: string;
 }): Promise<GeneralAnnouncementNotifyResult> {
+  const url = GENERAL_ANNOUNCEMENT_API_URL;
+  const method = GENERAL_ANNOUNCEMENT_API_METHOD;
   const cleanText = input.messageText.trim().slice(0, 2000);
   if (!cleanText) {
     return {
       ok: false,
+      url,
+      method,
       status: 400,
       sent: 0,
       failed: 0,
@@ -237,6 +247,8 @@ export async function notifyGeneralAnnouncement(input: {
     if (!user) {
       return {
         ok: false,
+        url,
+        method,
         status: 401,
         sent: 0,
         failed: 0,
@@ -247,13 +259,14 @@ export async function notifyGeneralAnnouncement(input: {
     }
 
     const token = await user.getIdToken();
-    const response = await fetch('/api/announcements/notify', {
-      method: 'POST',
+    const response = await fetch(url, {
+      method,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
+        eventType: 'general_announcement',
         channelId: 'general',
         messageId: input.messageId,
         messageText: cleanText,
@@ -262,11 +275,26 @@ export async function notifyGeneralAnnouncement(input: {
 
     const retryHeader = response.headers.get('Retry-After');
     const retryAfterSec = retryHeader ? Number(retryHeader) || undefined : undefined;
-    const data = (await response.json().catch(() => ({}))) as Partial<GeneralAnnouncementNotifyResult>;
+    const rawResponseText = await response.text().catch(() => '');
+    const truncatedResponseText = rawResponseText.slice(0, 600);
+    let data: Partial<GeneralAnnouncementNotifyResult> = {};
+    if (rawResponseText) {
+      try {
+        const parsed = JSON.parse(rawResponseText) as unknown;
+        if (parsed && typeof parsed === 'object') {
+          data = parsed as Partial<GeneralAnnouncementNotifyResult>;
+        }
+      } catch {
+        // Preserve raw non-JSON response text (e.g., HTML 404/502 page) for diagnostics
+      }
+    }
 
     if (!response.ok || data.ok === false) {
       console.error('[SAGB Announcements Notify] Server returned error:', {
+        url,
+        method,
         status: response.status,
+        responseText: truncatedResponseText,
         messageId: input.messageId,
         sent: data.sent,
         failed: data.failed,
@@ -274,7 +302,10 @@ export async function notifyGeneralAnnouncement(input: {
       });
       return {
         ok: false,
+        url,
+        method,
         status: response.status,
+        responseText: truncatedResponseText,
         sent: Number(data.sent || 0),
         failed: Number(data.failed || 0),
         recipientCount: Number(data.recipientCount || 0),
@@ -287,6 +318,8 @@ export async function notifyGeneralAnnouncement(input: {
 
     return {
       ok: true,
+      url,
+      method,
       status: response.status,
       sent: Number(data.sent || 0),
       failed: Number(data.failed || 0),
@@ -295,15 +328,26 @@ export async function notifyGeneralAnnouncement(input: {
       skippedReason: data.skippedReason,
     };
   } catch (err) {
-    console.error('[SAGB Announcements Notify] Network failure:', err);
+    const errorMessage = err instanceof Error ? err.message : 'network_error';
+    console.error('[SAGB Announcements Notify] Network failure:', {
+      url,
+      method,
+      status: 0,
+      responseText: errorMessage,
+      messageId: input.messageId,
+      err,
+    });
     return {
       ok: false,
+      url,
+      method,
       status: 0,
+      responseText: errorMessage,
       sent: 0,
       failed: 0,
       recipientCount: 0,
       skipped: false,
-      error: err instanceof Error ? err.message : 'network_error',
+      error: errorMessage,
     };
   }
 }
