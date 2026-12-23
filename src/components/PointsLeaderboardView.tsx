@@ -1,5 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { Award, CalendarDays, Gift, Minus, Plus, Sparkles, Trophy } from 'lucide-react';
+import {
+  AlertTriangle,
+  Award,
+  CalendarDays,
+  Check,
+  CheckCircle2,
+  Gift,
+  Minus,
+  Plus,
+  Search,
+  Sparkles,
+  Trophy,
+  Users,
+  X,
+} from 'lucide-react';
 import { POINTS_CATEGORIES } from '../config/ideaFormFields';
 import { usePortal } from '../context/PortalContext';
 import {
@@ -16,6 +30,14 @@ import {
   useLang,
 } from '../lib/i18n';
 import {
+  buildBatchSubmitLabel,
+  computeSelectAllVisible,
+  extractPointsBatchTag,
+  filterMembersForPoints,
+  formatSelectedMembersCount,
+  type BatchPointsResult,
+} from '../lib/pointsBatch';
+import {
   calculateTier,
   canAwardPoints,
   formatMembersCount,
@@ -26,14 +48,14 @@ import {
   splitLeaderboardMembers,
   type LeaderboardPool,
 } from '../lib/permissions';
-import { awardPointsSchema } from '../lib/validation';
+import { batchAwardPointsSchema } from '../lib/validation';
 import { getBadgeColorClass, getMemberBadges } from '../lib/gamification';
 import { AvatarWithFlame } from './AvatarWithFlame';
 import { MaroonBadgeStrip } from './MemberIdentityRow';
 import { renderBadgeIcon } from './ExecutiveGamificationTab';
 
 export const PointsLeaderboardView: React.FC = () => {
-  const { currentUser, members, pointsLedger, ideas, featuredIdeas, awardPoints, engagementConfig } = usePortal();
+  const { currentUser, members, pointsLedger, ideas, featuredIdeas, awardPointsBatch, engagementConfig } = usePortal();
   const isAdmin = canAwardPoints(currentUser);
   const canViewManagementLeaderboard = isManagementLeader(currentUser);
   const lang = useLang();
@@ -64,13 +86,63 @@ export const PointsLeaderboardView: React.FC = () => {
     }
   };
 
-  const [targetUserId, setTargetUserId] = useState(members[0]?.uid || '');
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [memberSearch, setMemberSearch] = useState('');
   const [mode, setMode] = useState<'add' | 'deduct'>('add');
   const [amount, setAmount] = useState('100');
   const [category, setCategory] = useState<string>(POINTS_CATEGORIES[0]);
   const [reason, setReason] = useState('');
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [batchReport, setBatchReport] = useState<BatchPointsResult | null>(null);
+
+  const memberLookup = useMemo(() => {
+    const map = new Map<string, (typeof members)[number]>();
+    for (const member of members) {
+      map.set(member.uid, member);
+    }
+    return map;
+  }, [members]);
+
+  const activeSelectedIds = useMemo(
+    () => selectedUserIds.filter((uid) => memberLookup.has(uid)),
+    [selectedUserIds, memberLookup]
+  );
+
+  const selectedIdSet = useMemo(
+    () => new Set(activeSelectedIds),
+    [activeSelectedIds]
+  );
+
+  const filteredMembers = useMemo(
+    () =>
+      filterMembersForPoints(members, memberSearch, (role) =>
+        roleLabel(role as (typeof members)[number]['role'], lang)
+      ),
+    [members, memberSearch, lang]
+  );
+
+  const toggleMemberSelection = (uid: string) => {
+    setFormError('');
+    setSelectedUserIds((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  };
+
+  const handleSelectAllVisible = () => {
+    if (filteredMembers.length === 0) return;
+    setFormError('');
+    setSelectedUserIds((prev) =>
+      computeSelectAllVisible(
+        prev.filter((id) => memberLookup.has(id)),
+        filteredMembers.map((m) => m.uid)
+      )
+    );
+  };
+
+  const handleClearSelection = () => {
+    setSelectedUserIds([]);
+  };
 
   const { teamMembers, managementLeaders } = useMemo(
     () => splitLeaderboardMembers(members),
@@ -97,27 +169,63 @@ export const PointsLeaderboardView: React.FC = () => {
     e.preventDefault();
     if (submitting) return;
     setFormError('');
+    setBatchReport(null);
+
+    if (activeSelectedIds.length === 0) {
+      setFormError(
+        pickText(
+          lang,
+          'اختر عضواً واحداً على الأقل من القائمة.',
+          'Select at least one member from the list.'
+        )
+      );
+      return;
+    }
+
     const rawNum = Number.parseInt(amount, 10);
+    if (!Number.isFinite(rawNum) || rawNum <= 0) {
+      setFormError(
+        pickText(
+          lang,
+          'أدخل عدداً صحيحاً موجباً للنقاط.',
+          'Enter a valid positive integer for points.'
+        )
+      );
+      return;
+    }
     const delta = mode === 'add' ? Math.abs(rawNum) : -Math.abs(rawNum);
 
-    const parsed = awardPointsSchema.safeParse({
-      targetUserId: targetUserId || members[0]?.uid || '',
+    const parsed = batchAwardPointsSchema.safeParse({
+      targetUserIds: activeSelectedIds,
       delta,
       category,
       reason,
     });
 
     if (!parsed.success) {
-      setFormError(parsed.error.issues[0]?.message || 'تحقق من الحقول المدخلة.');
+      setFormError(
+        parsed.error.issues[0]?.message ||
+          pickText(lang, 'تحقق من الحقول المدخلة.', 'Please check your input fields.')
+      );
       return;
     }
 
     setSubmitting(true);
     try {
-      const ok = await awardPoints(parsed.data);
-      if (ok) {
+      const result = await awardPointsBatch(parsed.data);
+      if (result.globalError) {
+        setFormError(result.globalError);
+        return;
+      }
+      setBatchReport(result);
+      if (result.failed.length === 0) {
         setReason('');
         setAmount('100');
+        setSelectedUserIds([]);
+        setMemberSearch('');
+      } else if (result.succeeded.length > 0) {
+        // Keep only failed members selected so the admin can review or retry immediately
+        setSelectedUserIds(result.failed.map((f) => f.uid));
       }
     } finally {
       setSubmitting(false);
@@ -400,22 +508,172 @@ export const PointsLeaderboardView: React.FC = () => {
                 </button>
               </div>
 
-              <div>
-                <label htmlFor="pts-member" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  {pickText(lang, 'العضو المستهدف', 'Target Member')}
-                </label>
-                <select
-                  id="pts-member"
-                  value={targetUserId || members[0]?.uid || ''}
-                  onChange={(e) => setTargetUserId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#630404]"
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="pts-member-search"
+                    className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5"
+                  >
+                    <Users className="w-3.5 h-3.5 text-[#8A0B0B] shrink-0" />
+                    <span>{pickText(lang, 'الأعضاء المستهدفون', 'Target Members')}</span>
+                  </label>
+                  <span
+                    aria-live="polite"
+                    className={`text-[11px] font-bold px-2 py-0.5 rounded-md border tabular-nums ${
+                      activeSelectedIds.length > 0
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                        : 'bg-[#0F0F13] text-[#A1A1AA] border-white/[0.08]'
+                    }`}
+                  >
+                    {formatSelectedMembersCount(activeSelectedIds.length, lang)}
+                  </span>
+                </div>
+
+                {/* Selected member chips */}
+                {activeSelectedIds.length > 0 && (
+                  <div
+                    aria-label={pickText(lang, 'الأعضاء المحددون', 'Selected members')}
+                    className="flex flex-wrap gap-1.5 p-2 rounded-lg bg-[#0F0F13] border border-white/[0.08] max-h-28 overflow-y-auto"
+                  >
+                    {activeSelectedIds.map((uid) => {
+                      const member = memberLookup.get(uid);
+                      if (!member) return null;
+                      return (
+                        <span
+                          key={uid}
+                          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-white/[0.06] border border-white/[0.1] text-[11px] font-bold text-white"
+                        >
+                          <span className="max-w-[160px] truncate">{member.displayName}</span>
+                          <button
+                            type="button"
+                            onClick={() => toggleMemberSelection(uid)}
+                            aria-label={pickText(
+                              lang,
+                              `إزالة ${member.displayName}`,
+                              `Remove ${member.displayName}`
+                            )}
+                            className="p-0.5 rounded hover:bg-red-500/20 text-[#A1A1AA] hover:text-red-300 cursor-pointer transition-colors"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Search + Quick Actions */}
+                <div className="space-y-2">
+                  <div className="relative">
+                    <Search className={`w-3.5 h-3.5 text-[#A1A1AA] absolute top-1/2 -translate-y-1/2 pointer-events-none ${isEn ? 'left-3' : 'right-3'}`} />
+                    <input
+                      id="pts-member-search"
+                      type="text"
+                      value={memberSearch}
+                      onChange={(e) => setMemberSearch(e.target.value)}
+                      placeholder={pickText(
+                        lang,
+                        'ابحث بالاسم أو الدور أو المسمى...',
+                        'Search by name, role, or title...'
+                      )}
+                      className={`w-full py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-xs text-white placeholder:text-zinc-500 focus:border-[#630404] ${
+                        isEn ? 'pl-9 pr-8' : 'pr-9 pl-8'
+                      }`}
+                    />
+                    {memberSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setMemberSearch('')}
+                        aria-label={pickText(lang, 'مسح البحث', 'Clear search')}
+                        className={`p-1 rounded text-[#A1A1AA] hover:text-white absolute top-1/2 -translate-y-1/2 cursor-pointer ${
+                          isEn ? 'right-2' : 'left-2'
+                        }`}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSelectAllVisible}
+                      disabled={filteredMembers.length === 0 || submitting}
+                      className="px-2.5 py-1.5 rounded-md border border-white/[0.1] bg-[#0F0F13] hover:bg-white/[0.04] disabled:opacity-50 disabled:cursor-not-allowed text-[11px] font-bold text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                    >
+                      {pickText(
+                        lang,
+                        `تحديد الكل (الظاهر بعد البحث: ${filteredMembers.length})`,
+                        `Select all visible (${filteredMembers.length})`
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearSelection}
+                      disabled={activeSelectedIds.length === 0 || submitting}
+                      className="px-2.5 py-1.5 rounded-md border border-white/[0.1] bg-[#0F0F13] hover:bg-red-500/15 disabled:opacity-50 disabled:cursor-not-allowed text-[11px] font-bold text-zinc-300 hover:text-red-300 transition-colors cursor-pointer"
+                    >
+                      {pickText(lang, 'إلغاء التحديد', 'Clear selection')}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Checkbox list */}
+                <div
+                  role="group"
+                  aria-label={pickText(lang, 'قائمة اختيار الأعضاء', 'Members selection list')}
+                  className="max-h-60 overflow-y-auto rounded-lg bg-[#0F0F13] border border-white/[0.1] divide-y divide-white/[0.06]"
                 >
-                  {members.map((m) => (
-                    <option key={m.uid} value={m.uid}>
-                      {m.displayName} ({m.points} {pickText(lang, 'نقطة', 'pts')})
-                    </option>
-                  ))}
-                </select>
+                  {filteredMembers.length === 0 ? (
+                    <div className="py-6 px-4 text-center text-xs text-[#A1A1AA]">
+                      {pickText(
+                        lang,
+                        'لا يوجد أعضاء مطابقون لعبارة البحث.',
+                        'No members match your search query.'
+                      )}
+                    </div>
+                  ) : (
+                    filteredMembers.map((m) => {
+                      const checked = selectedIdSet.has(m.uid);
+                      return (
+                        <label
+                          key={m.uid}
+                          className={`flex items-center gap-3 px-3 py-2.5 cursor-pointer transition-colors ${
+                            checked ? 'bg-emerald-500/10' : 'hover:bg-white/[0.03]'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleMemberSelection(m.uid)}
+                            className="sr-only"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                              checked
+                                ? 'bg-emerald-500 border-emerald-500 text-white'
+                                : 'border-white/[0.14] bg-transparent'
+                            }`}
+                          >
+                            {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-bold text-white leading-snug break-words">
+                              {m.displayName} -{' '}
+                              <span className="font-mono font-semibold text-zinc-300 tabular-nums">
+                                {m.points} {pickText(lang, 'نقطة', 'pts')}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-[#A1A1AA] truncate">
+                              {m.title} · {roleLabel(m.role, lang)}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -453,39 +711,107 @@ export const PointsLeaderboardView: React.FC = () => {
               </div>
 
               <div>
-                <label htmlFor="pts-reason" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  {pickText(lang, 'السبب والملاحظة (إلزامي)', 'Reason / Note (Required)')}
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="pts-reason" className="block text-xs font-semibold text-zinc-300">
+                    {pickText(lang, 'السبب والملاحظة (إلزامي)', 'Reason / Note (Required)')}
+                  </label>
+                  <span className="text-[11px] text-[#A1A1AA] font-mono tabular-nums">
+                    {reason.trim().length}/400
+                  </span>
+                </div>
                 <textarea
                   id="pts-reason"
                   rows={3}
+                  maxLength={400}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   placeholder={pickText(
                     lang,
-                    'اكتب السبب الواضح الذي سيظهر في سجل العضو...',
-                    'Write a clear reason shown in the member log...'
+                    'اكتب السبب الواضح الذي سيظهر في سجل الأعضاء المحددين...',
+                    'Write a clear reason shown in the selected members log...'
                   )}
                   className="w-full px-3.5 py-2.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:border-[#630404] resize-none"
                 />
               </div>
 
               {formError && (
-                <div role="alert" className="text-xs text-red-400">
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-lg bg-red-500/12 border border-red-500/35 text-xs font-semibold text-red-300"
+                >
                   {formError}
+                </div>
+              )}
+
+              {batchReport && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={`p-3 rounded-lg border space-y-2 text-xs ${
+                    batchReport.failed.length === 0
+                      ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300'
+                      : batchReport.succeeded.length > 0
+                      ? 'bg-amber-500/12 border-amber-500/35 text-amber-300'
+                      : 'bg-red-500/12 border-red-500/35 text-red-300'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      {batchReport.failed.length === 0 ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-bold">
+                          {batchReport.failed.length === 0
+                            ? pickText(
+                                lang,
+                                `تم تنفيذ الدفعة بنجاح: نجح لـ ${batchReport.succeeded.length}`,
+                                `Batch completed: ${batchReport.succeeded.length} succeeded`
+                              )
+                            : pickText(
+                                lang,
+                                `نتيجة الدفعة: نجح لـ ${batchReport.succeeded.length}، فشل لـ ${batchReport.failed.length}`,
+                                `Batch result: ${batchReport.succeeded.length} succeeded, ${batchReport.failed.length} failed`
+                              )}
+                        </div>
+                        {batchReport.batchId && (
+                          <div className="text-[11px] font-mono opacity-85 mt-0.5 tabular-nums">
+                            {pickText(lang, 'مرجع الدفعة:', 'Batch ref:')} {batchReport.batchId}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setBatchReport(null)}
+                      aria-label={pickText(lang, 'إغلاق التقرير', 'Dismiss report')}
+                      className="p-0.5 rounded hover:bg-white/[0.08] cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {batchReport.failed.length > 0 && (
+                    <ul className="space-y-1 pt-1 border-t border-white/[0.08]">
+                      {batchReport.failed.map((item) => (
+                        <li key={item.uid} className="leading-snug">
+                          <span className="font-bold">{item.displayName}:</span>{' '}
+                          <span>{item.error || pickText(lang, 'تعذّر التنفيذ.', 'Failed.')}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || activeSelectedIds.length === 0}
                 className="sagb-btn-red sagb-btn-sheen sagb-cta-glow w-full py-2.5 px-5 rounded-lg disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-sm cursor-pointer"
               >
-                {submitting
-                  ? pickText(lang, 'جارٍ اعتماد الحركة...', 'Submitting...')
-                  : mode === 'add'
-                  ? pickText(lang, 'اعتماد ومنح النقاط', 'Confirm & Award Points')
-                  : pickText(lang, 'اعتماد وخصم النقاط', 'Confirm & Deduct Points')}
+                {buildBatchSubmitLabel(mode, activeSelectedIds.length, submitting, lang)}
               </button>
             </form>
           </section>
@@ -508,30 +834,42 @@ export const PointsLeaderboardView: React.FC = () => {
               {pickText(lang, 'لا توجد حركات نقاط مسجلة حتى الآن.', 'No points entries yet.')}
             </div>
           ) : (
-            pointsLedger.map((entry) => (
-              <div
-                key={entry.id}
-                className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-bold text-white">
-                    {entry.targetUserName} — <span className="font-normal text-zinc-300">{entry.reason}</span>
-                  </div>
-                  <div className="text-xs text-[#A1A1AA] mt-0.5">
-                    {pointsCategoryLabel(entry.category, lang)} · {pickText(lang, 'بواسطة', 'By')}{' '}
-                    {entry.actorName} ·{' '}
-                    <span className="tabular-nums">{formatPortalDateTime(entry.createdAt, lang)}</span>
-                  </div>
-                </div>
-                <span
-                  className={`font-mono text-base font-bold tabular-nums shrink-0 ${
-                    entry.delta >= 0 ? 'text-emerald-400' : 'text-red-400'
-                  }`}
+            pointsLedger.map((entry) => {
+              const batchRef = extractPointsBatchTag(entry.reason);
+              return (
+                <div
+                  key={entry.id}
+                  className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                 >
-                  {entry.delta > 0 ? `+${entry.delta}` : entry.delta}
-                </span>
-              </div>
-            ))
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-white">
+                      {entry.targetUserName} — <span className="font-normal text-zinc-300">{entry.reason}</span>
+                    </div>
+                    <div className="text-xs text-[#A1A1AA] mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                      <span>{pointsCategoryLabel(entry.category, lang)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {pickText(lang, 'بواسطة', 'By')} {entry.actorName}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">{formatPortalDateTime(entry.createdAt, lang)}</span>
+                      {batchRef && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-white/[0.1] bg-[#0F0F13] text-[10px] font-mono text-zinc-300 tabular-nums">
+                          {pickText(lang, 'دفعة', 'Batch')} {batchRef}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <span
+                    className={`font-mono text-base font-bold tabular-nums shrink-0 ${
+                      entry.delta >= 0 ? 'text-emerald-400' : 'text-red-400'
+                    }`}
+                  >
+                    {entry.delta > 0 ? `+${entry.delta}` : entry.delta}
+                  </span>
+                </div>
+              );
+            })
           )}
         </div>
       </section>

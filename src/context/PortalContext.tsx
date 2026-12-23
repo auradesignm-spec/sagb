@@ -146,7 +146,20 @@ import {
   parseAdminEvaluationFromFeedback,
   parseQuickIdeaDetails,
 } from '../lib/ideaForms';
-import { ideaRatingSchema, sanitizePlainText, suggestIdeaSchema } from '../lib/validation';
+import {
+  dedupeTargetUserIds,
+  formatBatchAuditSummary,
+  formatBatchFirestoreError,
+  formatBatchPointsReason,
+  type BatchPointsMemberResult,
+  type BatchPointsResult,
+} from '../lib/pointsBatch';
+import {
+  batchAwardPointsSchema,
+  ideaRatingSchema,
+  sanitizePlainText,
+  suggestIdeaSchema,
+} from '../lib/validation';
 import {
   canModerateMember,
   computeSuspendedUntilIso,
@@ -368,6 +381,12 @@ interface PortalContextValue {
     category: string;
     reason: string;
   }) => Promise<boolean>;
+  awardPointsBatch: (input: {
+    targetUserIds: string[];
+    delta: number;
+    category: string;
+    reason: string;
+  }) => Promise<BatchPointsResult>;
   submitIdea: (
     payload: Record<string, string>,
     options?: {
@@ -5095,6 +5114,293 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [currentUser, members, sendMemberTransactionalEmail, showToast]
   );
 
+  const awardPointsBatch = useCallback(
+    async (input: {
+      targetUserIds: string[];
+      delta: number;
+      category: string;
+      reason: string;
+    }): Promise<BatchPointsResult> => {
+      if (!currentUser || currentUser.role !== 'admin') {
+        const msg = 'منح أو خصم النقاط مخصص للأدمن فقط.';
+        showToast(msg, 'error');
+        return { batchId: '', delta: input.delta, succeeded: [], failed: [], globalError: msg };
+      }
+
+      const uniqueInputIds = dedupeTargetUserIds(input.targetUserIds);
+      const parsed = batchAwardPointsSchema.safeParse({
+        targetUserIds: uniqueInputIds,
+        delta: input.delta,
+        category: input.category,
+        reason: input.reason,
+      });
+
+      if (!parsed.success) {
+        const msg = parsed.error.issues[0]?.message || 'تحقق من الحقول المدخلة.';
+        return { batchId: '', delta: input.delta, succeeded: [], failed: [], globalError: msg };
+      }
+
+      const { targetUserIds, delta, category, reason } = parsed.data;
+      const lockKey = `points_batch:${[...targetUserIds].sort().join(',')}:${delta}:${reason}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return {
+          batchId: '',
+          delta,
+          succeeded: [],
+          failed: [],
+          globalError: 'جارٍ تنفيذ نفس الدفعة حالياً. انتظر قليلاً.',
+        };
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
+      const batchId = generateSafeId('ptsb');
+      const nowIso = new Date().toISOString();
+      const sign = delta > 0 ? `+${delta}` : `${delta}`;
+      const cleanCategory = sanitizePlainText(category).slice(0, 60);
+      const reasonWithBatch = formatBatchPointsReason(reason, batchId);
+      const auditSummary = formatBatchAuditSummary(sign, batchId, reasonWithBatch);
+      const notifMessage = `${sign} نقطة (${cleanCategory}): ${reasonWithBatch}`.slice(0, 400);
+
+      const memberById = new Map<string, MemberProfile>();
+      for (const m of members) {
+        memberById.set(m.uid, m);
+      }
+
+      const beforeTeamLeader = splitLeaderboardMembers(members).teamMembers[0];
+      const succeeded: BatchPointsMemberResult[] = [];
+      const failed: BatchPointsMemberResult[] = [];
+      const committedEntries: PointsLedgerEntry[] = [];
+      const committedLogs: AuditLogEntry[] = [];
+      const balanceDeltaByUid = new Map<string, number>();
+
+      try {
+        for (const uid of targetUserIds) {
+          const target = memberById.get(uid);
+          if (!target) {
+            failed.push({
+              uid,
+              displayName: uid,
+              error: 'سجل العضو غير موجود في القائمة الحالية.',
+            });
+            continue;
+          }
+
+          const entryId = generateSafeId('pts');
+          const logId = generateSafeId('log');
+          const notifId = generateSafeId('notif');
+
+          // Exact keys required by firestore.rules isValidPointsLedger (no extra top-level batchId field)
+          const entry: PointsLedgerEntry = {
+            id: entryId,
+            targetUserId: target.uid,
+            targetUserName: target.displayName.slice(0, 80),
+            delta,
+            category: cleanCategory,
+            reason: reasonWithBatch,
+            actorId: currentUser.uid,
+            actorName: currentUser.displayName.slice(0, 80),
+            createdAt: nowIso,
+          };
+
+          // Exact keys required by firestore.rules isValidAuditLog
+          const logEntry: AuditLogEntry = {
+            id: logId,
+            actorId: currentUser.uid,
+            actorName: currentUser.displayName.slice(0, 80),
+            targetId: target.uid,
+            targetName: target.displayName.slice(0, 80),
+            action: delta > 0 ? 'POINTS_AWARDED' : 'POINTS_DEDUCTED',
+            summary: auditSummary,
+            createdAt: nowIso,
+          };
+
+          try {
+            await runTransaction(db, async (tx) => {
+              const memberRef = doc(db, 'members', target.uid);
+              const mSnap = await tx.get(memberRef);
+              if (!mSnap.exists()) throw new Error('target_missing');
+              tx.set(doc(db, 'points_ledger', entry.id), {
+                ...entry,
+                createdAt: serverTimestamp(),
+              });
+              tx.update(memberRef, {
+                points: increment(delta),
+                updatedAt: serverTimestamp(),
+              });
+              tx.set(doc(db, 'audit_logs', logId), {
+                ...logEntry,
+                createdAt: serverTimestamp(),
+              });
+              tx.set(doc(db, 'notifications', notifId), {
+                id: notifId,
+                recipientId: target.uid,
+                type: 'ON_POINTS_AWARDED',
+                title: delta > 0 ? 'تم منحك نقاط جديدة' : 'تم تحديث رصيد نقاطك',
+                message: notifMessage,
+                read: false,
+                link: 'profile',
+                createdAt: serverTimestamp(),
+              });
+            });
+
+            trackRead(1, `tx_member/${target.uid}`);
+            trackWrite(4);
+
+            const newBalance = target.points + delta;
+            committedEntries.push(entry);
+            committedLogs.push(logEntry);
+            balanceDeltaByUid.set(target.uid, delta);
+            succeeded.push({
+              uid: target.uid,
+              displayName: target.displayName,
+              newBalance,
+              entryId: entry.id,
+            });
+          } catch (err) {
+            failed.push({
+              uid: target.uid,
+              displayName: target.displayName,
+              error: formatBatchFirestoreError(err, 'ar'),
+            });
+          }
+        }
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
+      }
+
+      if (committedEntries.length > 0) {
+        setPointsLedger((prev) => [...committedEntries.slice().reverse(), ...prev]);
+        setAuditLogs((prev) => [...committedLogs.slice().reverse(), ...prev]);
+        setMembers((prev) =>
+          prev.map((m) =>
+            balanceDeltaByUid.has(m.uid)
+              ? { ...m, points: m.points + (balanceDeltaByUid.get(m.uid) ?? 0), updatedAt: nowIso }
+              : m
+          )
+        );
+        if (balanceDeltaByUid.has(currentUser.uid)) {
+          const updatedSelfPoints = currentUser.points + (balanceDeltaByUid.get(currentUser.uid) ?? 0);
+          setCurrentUser((prev) => (prev ? { ...prev, points: updatedSelfPoints } : prev));
+          if (delta > 0) {
+            selfAwardedPointsRef.current = updatedSelfPoints;
+          }
+        }
+
+        const projectedMembers = members.map((m) =>
+          balanceDeltaByUid.has(m.uid)
+            ? { ...m, points: m.points + (balanceDeltaByUid.get(m.uid) ?? 0) }
+            : m
+        );
+        const afterTeamLeader = splitLeaderboardMembers(projectedMembers).teamMembers[0];
+
+        for (const item of succeeded) {
+          const target = memberById.get(item.uid);
+          if (!target) continue;
+          const newBalance = item.newBalance ?? target.points + delta;
+          void sendMemberTransactionalEmail({
+            uid: target.uid,
+            email: target.email,
+            memberName: target.displayName,
+            eventType: 'points_updated',
+            details: {
+              pointsDelta: delta,
+              newBalance,
+              reason: reasonWithBatch,
+              adminName: currentUser.displayName,
+              date: nowIso,
+            },
+          });
+          void sendPrivateEventMessage({
+            sender: currentUser,
+            recipient: {
+              uid: target.uid,
+              displayName: target.displayName,
+              photoURL: target.photoURL,
+            },
+            text: [
+              delta > 0 ? `🏆 تم منحك ${sign} نقطة جديدة!` : `📌 تم خصم ${sign} نقطة من رصيدك`,
+              `الرصيد الحالي: ${newBalance} نقطة`,
+              `السبب: ${reasonWithBatch}`,
+              `بواسطة: ${currentUser.displayName}`,
+            ].join('\n'),
+          });
+        }
+
+        const previewNames = succeeded
+          .slice(0, 5)
+          .map((s) => s.displayName)
+          .join('، ');
+        const extraCount = succeeded.length > 5 ? ` +${succeeded.length - 5}` : '';
+        void notifyTelegramEvent({
+          eventType: 'points_awarded',
+          entityId: batchId,
+          title:
+            succeeded.length === 1
+              ? `${succeeded[0].displayName} (${sign} نقطة)`
+              : `دفعة نقاط جماعية (${succeeded.length} أعضاء · ${sign} نقطة لكل عضو)`,
+          messageText: [
+            `الأعضاء: ${previewNames}${extraCount}`,
+            `السبب: ${reasonWithBatch}`,
+          ].join('\n'),
+        });
+
+        if (
+          afterTeamLeader &&
+          afterTeamLeader.points > 0 &&
+          afterTeamLeader.uid !== beforeTeamLeader?.uid
+        ) {
+          const topTeamRows = splitLeaderboardMembers(projectedMembers)
+            .teamMembers.slice(0, 3)
+            .map((m, idx) => {
+              const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉';
+              return `${medal} ${m.displayName} — ${m.points} نقطة`;
+            });
+          void notifyTelegramEvent({
+            eventType: 'leaderboard_top1',
+            entityId: `top1_${afterTeamLeader.uid}_${batchId}`,
+            title: `${afterTeamLeader.displayName} يتصدّر المركز الأول!`,
+            messageText: topTeamRows.join('\n'),
+          });
+        }
+
+        if (delta > 0) {
+          triggerCelebration({
+            kind: 'points',
+            points: delta,
+            dedupeKey: `points_batch:${batchId}`,
+            persistDedupe: 'session',
+            title: succeeded.length === 1 ? 'مبارك! نقاط جديدة' : `تم منح نقاط لـ ${succeeded.length} أعضاء`,
+            subtitle:
+              succeeded.length === 1
+                ? `${succeeded[0].displayName} — ${reasonWithBatch}`
+                : reasonWithBatch,
+            badge: `${sign}`,
+            tone: 'points',
+          });
+        }
+      }
+
+      if (failed.length === 0) {
+        showToast(
+          succeeded.length === 1
+            ? `تم تسجيل ${sign} نقطة لـ ${succeeded[0].displayName}`
+            : `تم تنفيذ الدفعة بنجاح: ${sign} نقطة لـ ${succeeded.length} أعضاء.`
+        );
+      } else if (succeeded.length > 0) {
+        showToast(
+          `تم تنفيذ الدفعة جزئياً: نجح لـ ${succeeded.length} وفشل لـ ${failed.length}. راجع التفاصيل أدناه.`,
+          'error'
+        );
+      } else {
+        showToast(`تعذّر حفظ حركة النقاط لجميع الأعضاء المحددين (${failed.length}).`, 'error');
+      }
+
+      return { batchId, delta, succeeded, failed };
+    },
+    [currentUser, members, sendMemberTransactionalEmail, showToast]
+  );
+
   const loadMoreIdeas = useCallback(async () => {
     if (!currentUser) return;
     const hasAccess = canAccessDepartment(currentUser, 'ideas');
@@ -6852,6 +7158,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     toggleDepartmentHead,
     toggleDepartmentWrite,
     awardPoints,
+    awardPointsBatch,
     submitIdea,
     loadMoreIdeas,
     loadFeaturedIdeas,

@@ -222,6 +222,25 @@ export const awardPointsSchema = z.object({
     .max(400, 'السبب يجب ألا يتجاوز 400 حرف'),
 });
 
+export const batchAwardPointsSchema = z.object({
+  targetUserIds: z
+    .array(z.string().trim().min(1, 'معرّف العضو غير صالح').max(128))
+    .min(1, 'اختر عضواً واحداً على الأقل')
+    .max(200, 'الحد الأقصى 200 عضو في الدفعة الواحدة')
+    .transform((ids) => Array.from(new Set(ids))),
+  delta: z
+    .number({ error: 'أدخل رقماً صحيحاً للنقاط' })
+    .int('النقاط يجب أن تكون رقماً صحيحاً')
+    .refine((val) => val !== 0, 'يجب أن تكون قيمة النقاط غير صفرية')
+    .refine((val) => val >= -5000 && val <= 5000, 'الحد المسموح بين -5000 و +5000 نقطة'),
+  category: z.string().trim().min(2, 'اختر تصنيف النقاط').max(60),
+  reason: z
+    .string()
+    .trim()
+    .min(3, 'يجب كتابة سبب واضح لا يقل عن 3 أحرف')
+    .max(400, 'السبب يجب ألا يتجاوز 400 حرف'),
+});
+
 export const createTaskSchema = z.object({
   title: z.string().trim().min(2, 'عنوان المهمة مطلوب').max(140),
   description: z.string().trim().max(1200),
