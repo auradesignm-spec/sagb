@@ -1260,6 +1260,25 @@ export const ChatView: React.FC = () => {
               );
               return;
             }
+            if (result.skippedReason === 'MEMBERS_READ_FORBIDDEN') {
+              console.warn(
+                '[SAGB Email] General announcement email skipped (members read forbidden).',
+                {
+                  eligibleCount,
+                  totalMembersRead: result.totalMembersRead,
+                  diagnostics: result.diagnostics,
+                }
+              );
+              showToast(
+                pickText(
+                  lang,
+                  'تم نشر الرسالة — تعذّر قراءة قائمة الأعضاء على السيرفر (تأكد من صلاحية القراءة ونشر قواعد Firestore).',
+                  'Message posted — server could not read the members list (verify read permissions and published Firestore rules).'
+                ),
+                'info'
+              );
+              return;
+            }
             if (result.skippedReason === 'RECIPIENT_DIRECTORY_UNAVAILABLE') {
               console.info(
                 '[SAGB Email] General announcement email skipped (recipient directory unavailable).',
@@ -1267,13 +1286,25 @@ export const ChatView: React.FC = () => {
                   eligibleCount,
                   totalMembersRead: result.totalMembersRead,
                   eligibilitySummary: result.eligibilitySummary,
+                  diagnostics: result.diagnostics,
                 }
               );
+              const totalReadNote =
+                typeof result.totalMembersRead === 'number' && result.totalMembersRead > 0
+                  ? pickText(
+                      lang,
+                      `تم قراءة ${result.totalMembersRead} عضو، لكن دليل البريد الخاص غير متاح لهذا الحساب — أرسل الإشعار من أحد حسابات الأدمن الرئيسي الثلاثة.`,
+                      `Read ${result.totalMembersRead} members, but private emails are restricted for this account — send from a primary admin account.`
+                    )
+                  : pickText(
+                      lang,
+                      `تم نشر الرسالة — قائمة إيميلات الأعضاء غير متاحة حالياً لهذا الحساب (المؤهلون: ${eligibleCount}).`,
+                      `Message posted — member email directory unavailable for this account (eligible: ${eligibleCount}).`
+                    );
               showToast(
-                pickText(
-                  lang,
-                  `تم نشر الرسالة — قائمة إيميلات الأعضاء غير متاحة حالياً لهذا الحساب (المؤهلون: ${eligibleCount}).`,
-                  `Message posted — member email directory unavailable for this account (eligible: ${eligibleCount}).`
+                pickText(lang, `تم نشر الرسالة — ${totalReadNote}`, totalReadNote).replace(
+                  'تم نشر الرسالة — تم نشر الرسالة — ',
+                  'تم نشر الرسالة — '
                 ),
                 'info'
               );
@@ -1285,6 +1316,7 @@ export const ChatView: React.FC = () => {
                   eligibleCount,
                   totalMembersRead: result.totalMembersRead,
                   eligibilitySummary: result.eligibilitySummary,
+                  diagnostics: result.diagnostics,
                 });
               }
               showToast(

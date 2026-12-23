@@ -411,11 +411,11 @@ function parseFirestoreFields(fields?: Record<string, Record<string, unknown>>):
   return out;
 }
 
-async function fetchFirestoreDoc(
+async function fetchFirestoreDocWithStatus(
   docPath: string,
   idToken: string,
   ignoreStatuses: number[] = [404]
-): Promise<Record<string, unknown> | null> {
+): Promise<{ status: number; data: Record<string, unknown> | null }> {
   const firebaseConfig = loadFirebaseConfig();
   const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${docPath}`;
   const res = await fetch(url, {
@@ -428,21 +428,31 @@ async function fetchFirestoreDoc(
         status: res.status,
       });
     }
-    return null;
+    return { status: res.status, data: null };
   }
   const json = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
-  if (!json.fields) return null;
-  return parseFirestoreFields(json.fields);
+  if (!json.fields) return { status: res.status, data: null };
+  return { status: res.status, data: parseFirestoreFields(json.fields) };
 }
 
-async function listFirestoreCollection(
+async function fetchFirestoreDoc(
+  docPath: string,
+  idToken: string,
+  ignoreStatuses: number[] = [404]
+): Promise<Record<string, unknown> | null> {
+  const result = await fetchFirestoreDocWithStatus(docPath, idToken, ignoreStatuses);
+  return result.data;
+}
+
+async function listFirestoreCollectionWithStatus(
   collectionPath: string,
   idToken: string,
   maxDocs = 300
-): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
+): Promise<{ ok: boolean; status: number; docs: Array<{ id: string; data: Record<string, unknown> }> }> {
   const firebaseConfig = loadFirebaseConfig();
   const docs: Array<{ id: string; data: Record<string, unknown> }> = [];
   let pageToken = '';
+  let lastStatus = 200;
   while (docs.length < maxDocs) {
     const pageSize = Math.min(100, maxDocs - docs.length);
     const params = new URLSearchParams({ pageSize: String(pageSize) });
@@ -451,12 +461,13 @@ async function listFirestoreCollection(
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${idToken}` },
     });
+    lastStatus = res.status;
     if (!res.ok) {
       console.warn('[SAGB Firestore REST] Collection list failed:', {
         collection: collectionPath,
         status: res.status,
       });
-      break;
+      return { ok: false, status: res.status, docs };
     }
     const json = (await res.json()) as {
       documents?: Array<{ name?: string; fields?: Record<string, Record<string, unknown>> }>;
@@ -470,7 +481,16 @@ async function listFirestoreCollection(
     if (!json.nextPageToken) break;
     pageToken = json.nextPageToken;
   }
-  return docs;
+  return { ok: true, status: lastStatus, docs };
+}
+
+async function listFirestoreCollection(
+  collectionPath: string,
+  idToken: string,
+  maxDocs = 300
+): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
+  const result = await listFirestoreCollectionWithStatus(collectionPath, idToken, maxDocs);
+  return result.docs;
 }
 
 async function getCachedMemberDoc(uid: string, idToken: string): Promise<Record<string, unknown> | null> {
@@ -624,6 +644,11 @@ export async function handleGeneralAnnouncementNotify(
     return;
   }
 
+  // Always register verified caller's own email in the transient in-memory directory
+  if (authUser.email && authUser.email.includes('@')) {
+    serverMemberEmailDirectory.set(authUser.uid, authUser.email);
+  }
+
   const isBootstrapAdmin = authUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(authUser.email);
   const [adminMarker, callerMember, generalChannel, callerMute] = await Promise.all([
     isBootstrapAdmin ? Promise.resolve(null) : fetchFirestoreDoc(`admins/${authUser.uid}`, token),
@@ -633,7 +658,8 @@ export async function handleGeneralAnnouncementNotify(
   ]);
 
   const roleRaw = String(callerMember?.role || 'member');
-  const isAdmin = isBootstrapAdmin || Boolean(adminMarker) || roleRaw === 'admin';
+  const canReadPrivateDirectory = isBootstrapAdmin || Boolean(adminMarker);
+  const isAdmin = canReadPrivateDirectory || roleRaw === 'admin';
   const memberApproval = String(callerMember?.approvalStatus || '');
   const memberStatus = String(callerMember?.status || '').toLowerCase();
   const isApprovedMember =
@@ -700,24 +726,70 @@ export async function handleGeneralAnnouncementNotify(
   }
 
   try {
-    const allMembers = await listFirestoreCollection('members', token, 300);
     const isDiagnosticMode =
       process.env.NODE_ENV !== 'production' ||
       process.env.DEBUG_EMAIL_ELIGIBILITY === 'true' ||
       !(process.env.RESEND_API_KEY || '').trim();
+
+    const membersListResult = await listFirestoreCollectionWithStatus('members', token, 300);
+    if (!membersListResult.ok && membersListResult.docs.length === 0) {
+      const emptyDiagnostics = {
+        totalMembers: 0,
+        withEmail: 0,
+        excludedByStatus: 0,
+        excludedByOptOut: 0,
+        excludedSelf: 0,
+        eligibleCount: 0,
+      };
+      console.warn('[SAGB /api/announcements/notify] Failed to list members collection:', {
+        status: membersListResult.status,
+        canReadPrivateDirectory,
+        diagnostics: emptyDiagnostics,
+      });
+      sendJsonResponse(res, 200, {
+        ok: true,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        eligibleCount: 0,
+        totalMembersRead: 0,
+        ...(isDiagnosticMode ? { diagnostics: emptyDiagnostics } : {}),
+        skipped: true,
+        skippedReason:
+          membersListResult.status === 401 || membersListResult.status === 403
+            ? 'MEMBERS_READ_FORBIDDEN'
+            : 'RECIPIENT_DIRECTORY_UNAVAILABLE',
+      });
+      return;
+    }
+
+    const allMembers = membersListResult.docs;
+    let privateInfoDeniedCount = 0;
 
     const resolution = await resolveEligibleAnnouncementRecipients({
       allMembers,
       callerUid: authUser.uid,
       concurrency: 10,
       resolveMemberMeta: async ({ id, data }) => {
-        if (isAdmin) {
-          const info = await fetchFirestoreDoc(`users/${id}/private/info`, token);
+        const inlineEmail = extractEmailFromRecord(data);
+        const cachedEmail = serverMemberEmailDirectory.get(id) || '';
+
+        if (canReadPrivateDirectory) {
+          const privateResult = await fetchFirestoreDocWithStatus(
+            `users/${id}/private/info`,
+            token,
+            [404]
+          );
+          if (privateResult.status === 403) {
+            privateInfoDeniedCount += 1;
+          }
+          const info = privateResult.data;
           const emailFromPrivate = extractEmailFromRecord(info);
-          const joinReq = emailFromPrivate ? null : await fetchFirestoreDoc(`join_requests/${id}`, token);
+          const joinReq = emailFromPrivate
+            ? null
+            : await fetchFirestoreDoc(`join_requests/${id}`, token);
           const emailFromJoin = extractEmailFromRecord(joinReq);
-          const inlineEmail = extractEmailFromRecord(data);
-          const resolvedEmail = emailFromPrivate || emailFromJoin || inlineEmail;
+          const resolvedEmail = emailFromPrivate || emailFromJoin || inlineEmail || cachedEmail;
 
           if (info?.emailNotifications === false || info?.emailOptIn === false) {
             serverMemberEmailDirectory.delete(id);
@@ -731,8 +803,6 @@ export async function handleGeneralAnnouncementNotify(
           };
         }
 
-        const inlineEmail = extractEmailFromRecord(data);
-        const cachedEmail = serverMemberEmailDirectory.get(id) || '';
         return {
           email: inlineEmail || cachedEmail,
           privateInfo: null,
@@ -740,27 +810,32 @@ export async function handleGeneralAnnouncementNotify(
       },
     });
 
-    if (isDiagnosticMode) {
-      console.info('[SAGB /api/announcements/notify] Eligibility diagnostics:', {
-        isAdmin,
-        totalMembersRead: resolution.summary.totalRead,
-        eligibleCount: resolution.summary.eligibleCount,
-        excludedCounts: resolution.summary.excludedCounts,
-        exclusions: resolution.exclusions,
-      });
-    }
+    console.info('[SAGB /api/announcements/notify] Eligibility diagnostics:', {
+      isAdmin,
+      canReadPrivateDirectory,
+      privateInfoDeniedCount,
+      diagnostics: resolution.diagnostics,
+      ...(isDiagnosticMode
+        ? {
+            excludedCounts: resolution.summary.excludedCounts,
+            exclusions: resolution.exclusions,
+          }
+        : {}),
+    });
 
     if (
-      !isAdmin &&
       resolution.recipientEmails.length === 0 &&
-      resolution.preEmailEligibleCount > 0
+      (privateInfoDeniedCount > 0 ||
+        (!canReadPrivateDirectory && resolution.preEmailEligibleCount > 0))
     ) {
       console.warn(
-        '[SAGB /api/announcements/notify] Non-admin caller but server email directory is empty.',
+        '[SAGB /api/announcements/notify] Private email directory unavailable for caller.',
         {
           callerUid: authUser.uid,
-          totalMembersRead: resolution.summary.totalRead,
-          preEmailEligibleCount: resolution.preEmailEligibleCount,
+          isAdmin,
+          canReadPrivateDirectory,
+          privateInfoDeniedCount,
+          diagnostics: resolution.diagnostics,
         }
       );
       sendJsonResponse(res, 200, {
@@ -771,6 +846,7 @@ export async function handleGeneralAnnouncementNotify(
         eligibleCount: 0,
         totalMembersRead: resolution.summary.totalRead,
         eligibilitySummary: resolution.summary,
+        ...(isDiagnosticMode ? { diagnostics: resolution.diagnostics } : {}),
         skipped: true,
         skippedReason: 'RECIPIENT_DIRECTORY_UNAVAILABLE',
       });
@@ -802,14 +878,14 @@ export async function handleGeneralAnnouncementNotify(
       eligibleCount: resolution.summary.eligibleCount,
       totalMembersRead: resolution.summary.totalRead,
       eligibilitySummary: resolution.summary,
+      ...(isDiagnosticMode ? { diagnostics: resolution.diagnostics } : {}),
     };
 
     console.info('[SAGB /api/announcements/notify] Dispatch summary:', {
       messageId: parsed.data.messageId,
       callerUid: authUser.uid,
       role: isAdmin ? 'admin' : roleRaw,
-      totalMembersRead: resolution.summary.totalRead,
-      eligibleCount: resolution.summary.eligibleCount,
+      diagnostics: resolution.diagnostics,
       recipientCount: result.recipientCount,
       sent: result.sent,
       failed: result.failed,
@@ -916,6 +992,10 @@ export async function handleSendTransactionalEmail(
       error: parsed.error.issues[0]?.message || 'بيانات البريد الإلكتروني غير صالحة.',
     });
     return;
+  }
+
+  if (authUser.email && authUser.email.includes('@')) {
+    serverMemberEmailDirectory.set(authUser.uid, authUser.email);
   }
 
   const isBootstrapAdmin = authUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(authUser.email);
@@ -1045,6 +1125,10 @@ export async function handleSendTransactionalEmailBroadcast(
       error: parsed.error.issues[0]?.message || 'بيانات الإشعار الجماعي غير صالحة.',
     });
     return;
+  }
+
+  if (authUser.email && authUser.email.includes('@')) {
+    serverMemberEmailDirectory.set(authUser.uid, authUser.email);
   }
 
   const isBootstrapAdmin = authUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(authUser.email);

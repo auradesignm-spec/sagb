@@ -40,7 +40,7 @@ export const MessageReceiptTicks: React.FC<MessageReceiptTicksProps> = ({
     >
       <CheckCheck
         className="w-3.5 h-3.5"
-        style={{ color: isSeen ? '#9E1B22' : '#9CA3AF' }}
+        style={{ color: isSeen ? '#38BDF8' : '#9CA3AF' }}
         strokeWidth={2.4}
         aria-hidden="true"
       />

@@ -20,10 +20,20 @@ export interface EligibilityExcludedCounts {
   duplicate_email: number;
 }
 
+export interface EligibilityDiagnostics {
+  totalMembers: number;
+  withEmail: number;
+  excludedByStatus: number;
+  excludedByOptOut: number;
+  excludedSelf: number;
+  eligibleCount: number;
+}
+
 export interface EligibilitySummary {
   totalRead: number;
   eligibleCount: number;
   excludedCounts: EligibilityExcludedCounts;
+  diagnostics: EligibilityDiagnostics;
 }
 
 export interface CandidateMemberRecord {
@@ -33,6 +43,13 @@ export interface CandidateMemberRecord {
 
 const SIMPLE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PLACEHOLDER_EMAIL_DOMAINS = new Set(['pending.local', 'example.invalid']);
+const EMAIL_CANDIDATE_KEYS = [
+  'email',
+  'userEmail',
+  'contactEmail',
+  'memberEmail',
+  'googleEmail',
+] as const;
 
 export function createEmptyExcludedCounts(): EligibilityExcludedCounts {
   return {
@@ -60,13 +77,15 @@ export function normalizeValidEmail(raw: unknown): string {
 }
 
 /**
- * Extracts the first valid email from a record checking `email` first, then `userEmail`.
+ * Extracts the first valid email from a record checking common legacy field names.
  */
 export function extractEmailFromRecord(record?: Record<string, unknown> | null): string {
   if (!record || typeof record !== 'object') return '';
-  const fromEmail = normalizeValidEmail(record.email);
-  if (fromEmail) return fromEmail;
-  return normalizeValidEmail(record.userEmail);
+  for (const key of EMAIL_CANDIDATE_KEYS) {
+    const candidate = normalizeValidEmail(record[key]);
+    if (candidate) return candidate;
+  }
+  return '';
 }
 
 /**
@@ -150,12 +169,14 @@ export async function resolveEligibleAnnouncementRecipients(input: {
 }): Promise<{
   recipientEmails: string[];
   summary: EligibilitySummary;
+  diagnostics: EligibilityDiagnostics;
   exclusions: MemberEligibilityDiagnosticEntry[];
   preEmailEligibleCount: number;
 }> {
   const excludedCounts = createEmptyExcludedCounts();
   const exclusions: MemberEligibilityDiagnosticEntry[] = [];
   const preFiltered: CandidateMemberRecord[] = [];
+  let withEmail = 0;
 
   for (const member of input.allMembers) {
     const check = evaluateMemberEligibility({
@@ -205,6 +226,8 @@ export async function resolveEligibleAnnouncementRecipients(input: {
         continue;
       }
 
+      withEmail += 1;
+
       if (seenEmails.has(normalized)) {
         excludedCounts.duplicate_email += 1;
         exclusions.push({ uid: maskUidForLogs(member.id), reason: 'duplicate_email' });
@@ -216,14 +239,25 @@ export async function resolveEligibleAnnouncementRecipients(input: {
     }
   }
 
+  const diagnostics: EligibilityDiagnostics = {
+    totalMembers: input.allMembers.length,
+    withEmail,
+    excludedByStatus: excludedCounts.inactive + excludedCounts.pending_approval,
+    excludedByOptOut: excludedCounts.opted_out,
+    excludedSelf: excludedCounts.self_excluded,
+    eligibleCount: recipientEmails.length,
+  };
+
   return {
     recipientEmails,
     preEmailEligibleCount: preFiltered.length,
     exclusions,
+    diagnostics,
     summary: {
       totalRead: input.allMembers.length,
       eligibleCount: recipientEmails.length,
       excludedCounts,
+      diagnostics,
     },
   };
 }

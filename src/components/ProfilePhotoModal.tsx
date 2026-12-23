@@ -720,11 +720,15 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
                     >
                       <div className="pointer-events-none">
                         <AvatarWithFlame
-                          member={
-                            removedExplicitly
-                              ? { ...currentUser, photoURL: undefined, photoUpdatedAt: undefined }
-                              : currentUser
-                          }
+                          key={`hero-${activePreviewSrc ? activePreviewSrc.slice(0, 48) : 'empty'}-${activePreviewSrc.length}`}
+                          member={{
+                            ...currentUser,
+                            photoURL: previewSrc,
+                            photoUpdatedAt:
+                              previewSrc && previewSrc === currentUser.photoURL
+                                ? currentUser.photoUpdatedAt
+                                : undefined,
+                          }}
                           name={currentUser.displayName}
                           src={previewSrc}
                           accessory={hasActiveCustomAccessory ? 'none' : accessory}
@@ -1266,6 +1270,7 @@ export const ProfilePhotoModal: React.FC<ProfilePhotoModalProps> = ({ open, onCl
                             className="w-full flex flex-col items-center gap-1.5 cursor-pointer"
                           >
                             <Avatar
+                              key={`custom-${acc.id}-${activePreviewSrc ? activePreviewSrc.slice(0, 48) : 'empty'}-${activePreviewSrc.length}`}
                               name={currentUser.displayName}
                               src={previewSrc}
                               accessory="none"

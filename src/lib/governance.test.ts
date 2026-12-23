@@ -232,6 +232,9 @@ test('dm_threads rules and DirectMessagesView guard against permission-denied on
   assert.match(dmView, /lastReadAt\.\$\{uid\}/);
   assert.doesNotMatch(dmView, /تفعيل Firebase Storage/);
   assert.match(rules, /affectedKeys\(\)\.hasOnly\(\['readBy'\]\)/);
+
+  const ticks = readFileSync(resolve(process.cwd(), 'src/components/MessageReceiptTicks.tsx'), 'utf8');
+  assert.match(ticks, /#38BDF8/);
 });
 
 test('resolveDmMessageReceipt marks delivered vs seen via readBy and lastReadAt fallback', () => {

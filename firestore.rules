@@ -235,6 +235,16 @@ service cloud.firestore {
       );
     }
 
+    function canVoteOnIdeasRule() {
+      return isAdmin() || (
+        isApprovedMember() &&
+        isNotBanned(request.auth.uid) &&
+        isNotSuspendedMember() &&
+        !hasModuleExplicitNone('ideas') &&
+        (canAccessIdeas() || canCreateIdeaRule() || canManageIdeasRule())
+      );
+    }
+
     function canAccessPlanning() {
       return isAdmin() || (
         isApprovedMember() &&
@@ -615,7 +625,7 @@ service cloud.firestore {
       let votePath = /databases/$(database)/documents/ideas/$(ideaId)/votes/$(request.auth.uid);
       let oldSum = 'ratingSum' in existing() ? existing().ratingSum : 0;
       let oldCount = 'ratingCount' in existing() ? existing().ratingCount : 0;
-      return canCreateIdeaRule() &&
+      return canVoteOnIdeasRule() &&
         incoming().diff(existing()).affectedKeys().hasOnly(['ratingSum', 'ratingCount', 'ratingAvg', 'updatedAt']) &&
         existsAfter(votePath) &&
         getAfter(votePath).data.uid == request.auth.uid &&
@@ -632,8 +642,8 @@ service cloud.firestore {
             incoming().ratingSum == oldSum - get(votePath).data.score + getAfter(votePath).data.score)
         ) &&
         incoming().ratingCount > 0 &&
-        incoming().ratingAvg >= (incoming().ratingSum / incoming().ratingCount) - 0.11 &&
-        incoming().ratingAvg <= (incoming().ratingSum / incoming().ratingCount) + 0.11;
+        incoming().ratingAvg >= (incoming().ratingSum / incoming().ratingCount) - 0.15 &&
+        incoming().ratingAvg <= (incoming().ratingSum / incoming().ratingCount) + 0.15;
     }
 
     function isValidTask(data) {
@@ -1090,33 +1100,37 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
       allow update: if isVerified() && isValidId(ideaId) && isValidIdea(incoming()) &&
         incoming().id == existing().id &&
-        (isAdmin() || incoming().authorId == existing().authorId) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
+          isValidIdeaVoteUpdate(ideaId) ||
           (
-            canManageIdeasRule() &&
-            !incoming().diff(existing()).affectedKeys().hasAny(['id', 'authorId', 'createdAt']) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'goal', 'category', 'status', 'feedback', 'reviewedBy', 'isFeatured', 'featuredAt', 'featuredBy', 'updatedAt']) &&
+            (isAdmin() || incoming().authorId == existing().authorId) &&
             (
-              !incoming().diff(existing()).affectedKeys().hasAny(['category']) ||
-              incoming().category in ['marketing', 'entertainment', 'advertising', 'educational']
-            ) &&
-            (
-              !incoming().diff(existing()).affectedKeys().hasAny(['isFeatured', 'featuredAt', 'featuredBy']) ||
-              (incoming().isFeatured == true && incoming().featuredAt == request.time && incoming().featuredBy == request.auth.uid) ||
-              (incoming().isFeatured == false && incoming().featuredAt == null && incoming().featuredBy == null)
+              isAdmin() ||
+              (
+                canManageIdeasRule() &&
+                !incoming().diff(existing()).affectedKeys().hasAny(['id', 'authorId', 'createdAt']) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'goal', 'category', 'status', 'feedback', 'reviewedBy', 'isFeatured', 'featuredAt', 'featuredBy', 'updatedAt']) &&
+                (
+                  !incoming().diff(existing()).affectedKeys().hasAny(['category']) ||
+                  incoming().category in ['marketing', 'entertainment', 'advertising', 'educational']
+                ) &&
+                (
+                  !incoming().diff(existing()).affectedKeys().hasAny(['isFeatured', 'featuredAt', 'featuredBy']) ||
+                  (incoming().isFeatured == true && incoming().featuredAt == request.time && incoming().featuredBy == request.auth.uid) ||
+                  (incoming().isFeatured == false && incoming().featuredAt == null && incoming().featuredBy == null)
+                )
+              ) ||
+              (
+                existing().authorId == request.auth.uid &&
+                canCreateIdeaRule() &&
+                !incoming().diff(existing()).affectedKeys().hasAny(['id', 'authorId', 'createdAt']) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'goal', 'category', 'updatedAt']) &&
+                incoming().category in ['marketing', 'entertainment', 'advertising', 'educational']
+              )
             )
-          ) ||
-          (
-            existing().authorId == request.auth.uid &&
-            canCreateIdeaRule() &&
-            !incoming().diff(existing()).affectedKeys().hasAny(['id', 'authorId', 'createdAt']) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'goal', 'category', 'updatedAt']) &&
-            incoming().category in ['marketing', 'entertainment', 'advertising', 'educational']
-          ) ||
-          isValidIdeaVoteUpdate(ideaId)
+          )
         );
       allow delete: if isAdmin() && isValidId(ideaId);
 
@@ -1124,11 +1138,11 @@ service cloud.firestore {
       match /votes/{uid} {
         allow get: if isValidId(ideaId) && isValidId(uid) && canAccessIdeas() && (isOwner(uid) || canManageIdeasRule());
         allow list: if isValidId(ideaId) && canManageIdeasRule();
-        allow create: if isVerified() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && canCreateIdeaRule() &&
+        allow create: if isVerified() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && canVoteOnIdeasRule() &&
           isValidIdeaVote(incoming()) &&
           incoming().uid == uid &&
           incoming().updatedAt == request.time;
-        allow update: if isVerified() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && canCreateIdeaRule() &&
+        allow update: if isVerified() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && canVoteOnIdeasRule() &&
           isValidIdeaVote(incoming()) &&
           incoming().uid == existing().uid &&
           incoming().updatedAt == request.time;

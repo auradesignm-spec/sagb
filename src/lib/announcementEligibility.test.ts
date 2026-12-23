@@ -145,5 +145,16 @@ test('resolveEligibleAnnouncementRecipients reports exact eligibleCount and excl
     missing_email: 1,
     duplicate_email: 1,
   });
+  assert.deepEqual(resolved.diagnostics, {
+    totalMembers: 8,
+    withEmail: 3,
+    excludedByStatus: 2,
+    excludedByOptOut: 1,
+    excludedSelf: 1,
+    eligibleCount: 2,
+  });
+  assert.equal(extractEmailFromRecord({ contactEmail: ' Contact@Sagb.Agency ' }), 'contact@sagb.agency');
+  assert.equal(extractEmailFromRecord({ memberEmail: ' Member@Sagb.Agency ' }), 'member@sagb.agency');
+  assert.equal(extractEmailFromRecord({ googleEmail: ' Google@Sagb.Agency ' }), 'google@sagb.agency');
   assert.equal(maskUidForLogs('abcdefghij'), 'abcd...ij');
 });

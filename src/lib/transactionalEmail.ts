@@ -198,6 +198,15 @@ export async function dispatchTransactionalEmailBroadcast(
   }
 }
 
+export interface GeneralAnnouncementDiagnostics {
+  totalMembers: number;
+  withEmail: number;
+  excludedByStatus: number;
+  excludedByOptOut: number;
+  excludedSelf: number;
+  eligibleCount: number;
+}
+
 export interface GeneralAnnouncementEligibilitySummary {
   totalRead: number;
   eligibleCount: number;
@@ -209,6 +218,7 @@ export interface GeneralAnnouncementEligibilitySummary {
     missing_email: number;
     duplicate_email: number;
   };
+  diagnostics?: GeneralAnnouncementDiagnostics;
 }
 
 export interface GeneralAnnouncementNotifyResult {
@@ -223,6 +233,7 @@ export interface GeneralAnnouncementNotifyResult {
   eligibleCount: number;
   totalMembersRead?: number;
   eligibilitySummary?: GeneralAnnouncementEligibilitySummary;
+  diagnostics?: GeneralAnnouncementDiagnostics;
   skipped: boolean;
   skippedReason?: string;
   retryAfterSec?: number;
@@ -324,6 +335,7 @@ export async function notifyGeneralAnnouncement(input: {
         failed: data.failed,
         eligibleCount: resolvedEligibleCount,
         eligibilitySummary: data.eligibilitySummary,
+        diagnostics: data.diagnostics,
         error: data.error,
       });
       return {
@@ -338,6 +350,7 @@ export async function notifyGeneralAnnouncement(input: {
         eligibleCount: resolvedEligibleCount,
         totalMembersRead: data.totalMembersRead,
         eligibilitySummary: data.eligibilitySummary,
+        diagnostics: data.diagnostics,
         skipped: Boolean(data.skipped),
         skippedReason: data.skippedReason,
         retryAfterSec,
@@ -345,8 +358,11 @@ export async function notifyGeneralAnnouncement(input: {
       };
     }
 
-    if (import.meta.env.DEV && data.eligibilitySummary) {
-      console.info('[SAGB Announcements Notify] Eligibility summary:', data.eligibilitySummary);
+    if (import.meta.env.DEV && (data.eligibilitySummary || data.diagnostics)) {
+      console.info('[SAGB Announcements Notify] Eligibility summary:', {
+        eligibilitySummary: data.eligibilitySummary,
+        diagnostics: data.diagnostics,
+      });
     }
 
     return {
@@ -360,6 +376,7 @@ export async function notifyGeneralAnnouncement(input: {
       eligibleCount: resolvedEligibleCount,
       totalMembersRead: data.totalMembersRead,
       eligibilitySummary: data.eligibilitySummary,
+      diagnostics: data.diagnostics,
       skipped: Boolean(data.skipped),
       skippedReason: data.skippedReason,
     };
