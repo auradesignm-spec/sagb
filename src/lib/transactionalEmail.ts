@@ -328,10 +328,16 @@ export async function notifyGeneralAnnouncement(input: {
         : resolvedRecipientCount;
 
     if (!response.ok || data.ok === false) {
+      const normalizedReadMode = data.readMode || 'bearer_rest_api';
+      const normalizedServerStatus =
+        typeof data.serverStatus === 'number' ? data.serverStatus : response.status;
       console.error('[SAGB Announcements Notify] Server returned error:', {
         url,
         method,
         status: response.status,
+        serverStatus: normalizedServerStatus,
+        readMode: normalizedReadMode,
+        errorCode: data.errorCode,
         responseText: truncatedResponseText,
         messageId: input.messageId,
         sent: data.sent,
@@ -357,18 +363,22 @@ export async function notifyGeneralAnnouncement(input: {
         skipped: Boolean(data.skipped),
         skippedReason: data.skippedReason,
         errorCode: data.errorCode,
-        readMode: data.readMode,
-        serverStatus: data.serverStatus,
+        readMode: normalizedReadMode,
+        serverStatus: normalizedServerStatus,
         retryAfterSec,
         error: data.error || `HTTP ${response.status}`,
       };
     }
 
+    const normalizedReadMode = data.readMode || 'bearer_rest_api';
+    const normalizedServerStatus =
+      typeof data.serverStatus === 'number' ? data.serverStatus : response.status;
+
     if (import.meta.env.DEV && (data.eligibilitySummary || data.diagnostics)) {
       console.info('[SAGB Announcements Notify] Eligibility summary:', {
-        readMode: data.readMode,
+        readMode: normalizedReadMode,
         errorCode: data.errorCode,
-        serverStatus: data.serverStatus,
+        serverStatus: normalizedServerStatus,
         eligibilitySummary: data.eligibilitySummary,
         diagnostics: data.diagnostics,
       });
@@ -389,8 +399,8 @@ export async function notifyGeneralAnnouncement(input: {
       skipped: Boolean(data.skipped),
       skippedReason: data.skippedReason,
       errorCode: data.errorCode,
-      readMode: data.readMode,
-      serverStatus: data.serverStatus,
+      readMode: normalizedReadMode,
+      serverStatus: normalizedServerStatus,
     };
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : 'network_error';
@@ -398,6 +408,8 @@ export async function notifyGeneralAnnouncement(input: {
       url,
       method,
       status: 0,
+      readMode: 'bearer_rest_api',
+      errorCode: 'MEMBERS_READ_FAILED',
       responseText: errorMessage,
       messageId: input.messageId,
       err,
@@ -412,6 +424,9 @@ export async function notifyGeneralAnnouncement(input: {
       failed: 0,
       recipientCount: 0,
       eligibleCount: 0,
+      readMode: 'bearer_rest_api',
+      errorCode: 'MEMBERS_READ_FAILED',
+      serverStatus: 0,
       skipped: false,
       error: errorMessage,
     };

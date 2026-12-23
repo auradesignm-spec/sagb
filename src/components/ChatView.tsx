@@ -1240,6 +1240,113 @@ export const ChatView: React.FC = () => {
             );
             return;
           }
+          const effectiveErrorCode = result.errorCode || '';
+          const directoryDeniedOnly =
+            result.skippedReason === 'RECIPIENT_DIRECTORY_UNAVAILABLE' ||
+            (effectiveErrorCode === 'PRIVATE_EMAIL_DIRECTORY_FORBIDDEN' &&
+              result.sent === 0 &&
+              eligibleCount === 0);
+
+          if (
+            effectiveErrorCode === 'MEMBERS_AUTH_INVALID' ||
+            result.skippedReason === 'MEMBERS_AUTH_INVALID'
+          ) {
+            const label = effectiveErrorCode || 'MEMBERS_AUTH_INVALID';
+            console.warn('[SAGB Email] General announcement auth invalid:', {
+              errorCode: label,
+              readMode: result.readMode,
+              serverStatus: result.serverStatus,
+            });
+            showToast(
+              pickText(
+                lang,
+                `تم نشر الرسالة — [${label}] جلسة الدخول غير صالحة أو منتهية لقراءة قائمة الأعضاء على السيرفر.`,
+                `Message posted — [${label}] session token is invalid or expired for reading members on the server.`
+              ),
+              'info'
+            );
+            return;
+          }
+
+          if (
+            effectiveErrorCode === 'MEMBERS_READ_FORBIDDEN' ||
+            result.skippedReason === 'MEMBERS_READ_FORBIDDEN'
+          ) {
+            console.warn('[SAGB Email] General announcement members read forbidden:', {
+              errorCode: result.errorCode,
+              skippedReason: result.skippedReason,
+              readMode: result.readMode,
+              serverStatus: result.serverStatus,
+              diagnostics: result.diagnostics,
+            });
+            showToast(
+              effectiveErrorCode
+                ? pickText(
+                    lang,
+                    `تم نشر الرسالة — [${effectiveErrorCode}] رُفضت صلاحية قراءة قائمة الأعضاء على السيرفر (HTTP ${result.serverStatus ?? result.status}).`,
+                    `Message posted — [${effectiveErrorCode}] permission denied reading members on the server (HTTP ${result.serverStatus ?? result.status}).`
+                  )
+                : pickText(
+                    lang,
+                    'تم نشر الرسالة — تعذّر قراءة قائمة الأعضاء على السيرفر (تأكد من صلاحية القراءة ونشر قواعد Firestore).',
+                    'Message posted — server could not read the members list (verify read permissions and published Firestore rules).'
+                  ),
+              'info'
+            );
+            return;
+          }
+
+          if (
+            effectiveErrorCode === 'MEMBERS_READ_FAILED' ||
+            result.skippedReason === 'MEMBERS_READ_FAILED'
+          ) {
+            const label = effectiveErrorCode || 'MEMBERS_READ_FAILED';
+            console.warn('[SAGB Email] General announcement members read failed:', {
+              errorCode: label,
+              readMode: result.readMode,
+              serverStatus: result.serverStatus,
+            });
+            showToast(
+              pickText(
+                lang,
+                `تم نشر الرسالة — [${label}] تعذّر الاتصال بقاعدة البيانات لقراءة قائمة الأعضاء على السيرفر (HTTP ${result.serverStatus ?? result.status}).`,
+                `Message posted — [${label}] server could not reach the database to read members (HTTP ${result.serverStatus ?? result.status}).`
+              ),
+              'info'
+            );
+            return;
+          }
+
+          if (directoryDeniedOnly) {
+            const label = effectiveErrorCode || 'RECIPIENT_DIRECTORY_UNAVAILABLE';
+            console.info(
+              '[SAGB Email] General announcement email skipped (recipient directory unavailable).',
+              {
+                eligibleCount,
+                totalMembersRead: result.totalMembersRead,
+                errorCode: label,
+                readMode: result.readMode,
+                serverStatus: result.serverStatus,
+                eligibilitySummary: result.eligibilitySummary,
+                diagnostics: result.diagnostics,
+              }
+            );
+            const totalReadNote =
+              typeof result.totalMembersRead === 'number' && result.totalMembersRead > 0
+                ? pickText(
+                    lang,
+                    `تم نشر الرسالة — [${label}] تم قراءة ${result.totalMembersRead} عضو، لكن دليل البريد الخاص غير متاح لهذا الحساب — أرسل الإشعار من أحد حسابات الأدمن الرئيسي الثلاثة.`,
+                    `Message posted — [${label}] read ${result.totalMembersRead} members, but private emails are restricted for this account — send from a primary admin account.`
+                  )
+                : pickText(
+                    lang,
+                    `تم نشر الرسالة — [${label}] قائمة إيميلات الأعضاء غير متاحة حالياً لهذا الحساب (المؤهلون: ${eligibleCount}).`,
+                    `Message posted — [${label}] member email directory unavailable for this account (eligible: ${eligibleCount}).`
+                  );
+            showToast(totalReadNote, 'info');
+            return;
+          }
+
           if (result.skipped) {
             if (result.skippedReason === 'RESEND_API_KEY_NOT_CONFIGURED') {
               console.info(
@@ -1258,72 +1365,6 @@ export const ChatView: React.FC = () => {
                 ),
                 'info'
               );
-              return;
-            }
-            if (
-              result.skippedReason === 'MEMBERS_READ_FORBIDDEN' ||
-              result.skippedReason === 'MEMBERS_AUTH_INVALID' ||
-              result.skippedReason === 'MEMBERS_READ_FAILED'
-            ) {
-              const codeTag = result.errorCode ? ` [${result.errorCode}]` : '';
-              console.warn(
-                '[SAGB Email] General announcement email skipped (server members read failed).',
-                {
-                  skippedReason: result.skippedReason,
-                  errorCode: result.errorCode,
-                  readMode: result.readMode,
-                  serverStatus: result.serverStatus,
-                  eligibleCount,
-                  totalMembersRead: result.totalMembersRead,
-                  diagnostics: result.diagnostics,
-                }
-              );
-              const readFailMsg =
-                result.skippedReason === 'MEMBERS_AUTH_INVALID'
-                  ? pickText(
-                      lang,
-                      `تم نشر الرسالة — جلسة الدخول منتهية أو غير صالحة لقراءة قائمة الأعضاء على السيرفر${codeTag}.`,
-                      `Message posted — session token expired or invalid for reading members on the server${codeTag}.`
-                    )
-                  : result.skippedReason === 'MEMBERS_READ_FORBIDDEN'
-                  ? pickText(
-                      lang,
-                      `تم نشر الرسالة — رُفضت صلاحية قراءة قائمة الأعضاء على السيرفر${codeTag} (تأكد من اعتماد الحساب ونشر أحدث قواعد Firestore).`,
-                      `Message posted — server permission denied reading members list${codeTag} (verify account approval and published Firestore rules).`
-                    )
-                  : pickText(
-                      lang,
-                      `تم نشر الرسالة — تعذّر الاتصال بقاعدة البيانات لقراءة قائمة الأعضاء على السيرفر${codeTag}.`,
-                      `Message posted — server could not reach the database to read members${codeTag}.`
-                    );
-              showToast(readFailMsg, 'info');
-              return;
-            }
-            if (result.skippedReason === 'RECIPIENT_DIRECTORY_UNAVAILABLE') {
-              console.info(
-                '[SAGB Email] General announcement email skipped (recipient directory unavailable).',
-                {
-                  eligibleCount,
-                  totalMembersRead: result.totalMembersRead,
-                  errorCode: result.errorCode,
-                  readMode: result.readMode,
-                  eligibilitySummary: result.eligibilitySummary,
-                  diagnostics: result.diagnostics,
-                }
-              );
-              const totalReadNote =
-                typeof result.totalMembersRead === 'number' && result.totalMembersRead > 0
-                  ? pickText(
-                      lang,
-                      `تم نشر الرسالة — تم قراءة ${result.totalMembersRead} عضو، لكن دليل البريد الخاص غير متاح لهذا الحساب — أرسل الإشعار من أحد حسابات الأدمن الرئيسي الثلاثة.`,
-                      `Message posted — read ${result.totalMembersRead} members, but private emails are restricted for this account — send from a primary admin account.`
-                    )
-                  : pickText(
-                      lang,
-                      `تم نشر الرسالة — قائمة إيميلات الأعضاء غير متاحة حالياً لهذا الحساب (المؤهلون: ${eligibleCount}).`,
-                      `Message posted — member email directory unavailable for this account (eligible: ${eligibleCount}).`
-                    );
-              showToast(totalReadNote, 'info');
               return;
             }
             if (eligibleCount === 0) {

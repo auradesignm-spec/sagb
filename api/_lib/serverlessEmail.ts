@@ -649,11 +649,16 @@ export async function handleGeneralAnnouncementNotify(
   }
   applyApiCorsHeaders(req, res);
 
+  const readMode = 'bearer_rest_api' as const;
+
   const ipCheck = announcementIpLimiter.check(getClientIp(req));
   if (!ipCheck.allowed) {
     res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
     sendJsonResponse(res, 429, {
       ok: false,
+      readMode,
+      errorCode: 'RATE_LIMITED_IP',
+      serverStatus: 429,
       sent: 0,
       failed: 0,
       recipientCount: 0,
@@ -667,6 +672,9 @@ export async function handleGeneralAnnouncementNotify(
   if (!token) {
     sendJsonResponse(res, 401, {
       ok: false,
+      readMode,
+      errorCode: 'MEMBERS_AUTH_INVALID',
+      serverStatus: 401,
       sent: 0,
       failed: 0,
       recipientCount: 0,
@@ -683,6 +691,9 @@ export async function handleGeneralAnnouncementNotify(
     console.error('[SAGB /api/announcements/notify] Config/auth verification error:', err);
     sendJsonResponse(res, 500, {
       ok: false,
+      readMode,
+      errorCode: 'AUTH_CONFIG_ERROR',
+      serverStatus: 500,
       sent: 0,
       failed: 0,
       recipientCount: 0,
@@ -695,6 +706,9 @@ export async function handleGeneralAnnouncementNotify(
   if (!authUser) {
     sendJsonResponse(res, 401, {
       ok: false,
+      readMode,
+      errorCode: 'MEMBERS_AUTH_INVALID',
+      serverStatus: 401,
       sent: 0,
       failed: 0,
       recipientCount: 0,
@@ -709,6 +723,9 @@ export async function handleGeneralAnnouncementNotify(
     res.setHeader('Retry-After', String(userCheck.retryAfterSec));
     sendJsonResponse(res, 429, {
       ok: false,
+      readMode,
+      errorCode: 'RATE_LIMITED_USER',
+      serverStatus: 429,
       sent: 0,
       failed: 0,
       recipientCount: 0,
@@ -724,6 +741,9 @@ export async function handleGeneralAnnouncementNotify(
     if (!bodyResult.ok) {
       sendJsonResponse(res, bodyResult.status, {
         ok: false,
+        readMode,
+        errorCode: 'INVALID_REQUEST_BODY',
+        serverStatus: bodyResult.status,
         sent: 0,
         failed: 0,
         recipientCount: 0,
@@ -739,6 +759,9 @@ export async function handleGeneralAnnouncementNotify(
   if (!parsed.success) {
     sendJsonResponse(res, 400, {
       ok: false,
+      readMode,
+      errorCode: 'INVALID_ANNOUNCEMENT_PAYLOAD',
+      serverStatus: 400,
       sent: 0,
       failed: 0,
       recipientCount: 0,
@@ -777,6 +800,9 @@ export async function handleGeneralAnnouncementNotify(
   if (!isApprovedMember) {
     sendJsonResponse(res, 403, {
       ok: false,
+      readMode,
+      errorCode: 'MEMBERS_READ_FORBIDDEN',
+      serverStatus: 403,
       sent: 0,
       failed: 0,
       recipientCount: 0,
@@ -792,6 +818,9 @@ export async function handleGeneralAnnouncementNotify(
     if (isLocked || sendPerm === 'admins_only') {
       sendJsonResponse(res, 403, {
         ok: false,
+        readMode,
+        errorCode: 'CHANNEL_LOCKED',
+        serverStatus: 403,
         sent: 0,
         failed: 0,
         recipientCount: 0,
@@ -806,6 +835,9 @@ export async function handleGeneralAnnouncementNotify(
       if (!mutedUntilRaw) {
         sendJsonResponse(res, 403, {
           ok: false,
+          readMode,
+          errorCode: 'CALLER_MUTED',
+          serverStatus: 403,
           sent: 0,
           failed: 0,
           recipientCount: 0,
@@ -818,6 +850,9 @@ export async function handleGeneralAnnouncementNotify(
       if (Number.isFinite(mutedUntilMs) && mutedUntilMs > Date.now()) {
         sendJsonResponse(res, 403, {
           ok: false,
+          readMode,
+          errorCode: 'CALLER_MUTED',
+          serverStatus: 403,
           sent: 0,
           failed: 0,
           recipientCount: 0,
@@ -835,7 +870,6 @@ export async function handleGeneralAnnouncementNotify(
       process.env.DEBUG_EMAIL_ELIGIBILITY === 'true' ||
       !(process.env.RESEND_API_KEY || '').trim();
 
-    const readMode = 'bearer_rest_api';
     const membersListResult = await listFirestoreCollectionWithStatus('members', token, 300);
     if (!membersListResult.ok && membersListResult.docs.length === 0) {
       const emptyDiagnostics = {
@@ -950,13 +984,13 @@ export async function handleGeneralAnnouncementNotify(
         : {}),
     });
 
-    if (
-      resolution.recipientEmails.length === 0 &&
-      (privateInfoDeniedCount > 0 ||
-        (!canReadPrivateDirectory && resolution.preEmailEligibleCount > 0))
-    ) {
+    const hasPrivateDirectoryRestriction =
+      privateInfoDeniedCount > 0 ||
+      (!canReadPrivateDirectory && resolution.summary.excludedCounts.missing_email > 0);
+
+    if (hasPrivateDirectoryRestriction) {
       console.warn(
-        '[SAGB /api/announcements/notify] Private email directory unavailable for caller.',
+        '[SAGB /api/announcements/notify] PRIVATE_EMAIL_DIRECTORY_FORBIDDEN while resolving member emails.',
         {
           readMode,
           callerUid: authUser.uid,
@@ -965,10 +999,18 @@ export async function handleGeneralAnnouncementNotify(
           hasAdminMarker: Boolean(adminMarker),
           canReadPrivateDirectory,
           privateInfoDeniedCount,
+          availableRecipientsCount: resolution.recipientEmails.length,
           errorCode: 'PRIVATE_EMAIL_DIRECTORY_FORBIDDEN',
           diagnostics: resolution.diagnostics,
         }
       );
+    }
+
+    if (
+      resolution.recipientEmails.length === 0 &&
+      (privateInfoDeniedCount > 0 ||
+        (!canReadPrivateDirectory && resolution.preEmailEligibleCount > 0))
+    ) {
       sendJsonResponse(res, 200, {
         ok: true,
         sent: 0,
@@ -978,6 +1020,7 @@ export async function handleGeneralAnnouncementNotify(
         totalMembersRead: resolution.summary.totalRead,
         readMode,
         errorCode: 'PRIVATE_EMAIL_DIRECTORY_FORBIDDEN',
+        serverStatus: privateInfoDeniedCount > 0 ? 403 : 200,
         eligibilitySummary: resolution.summary,
         ...(isDiagnosticMode ? { diagnostics: resolution.diagnostics } : {}),
         skipped: true,
@@ -1006,9 +1049,18 @@ export async function handleGeneralAnnouncementNotify(
       }
     );
 
+    const httpStatus = result.ok || result.sent > 0 ? 200 : 502;
     const responsePayload = {
       ...result,
       readMode,
+      serverStatus: httpStatus,
+      ...(hasPrivateDirectoryRestriction
+        ? { errorCode: 'PRIVATE_EMAIL_DIRECTORY_FORBIDDEN' }
+        : result.skipped && result.skippedReason === 'RESEND_API_KEY_NOT_CONFIGURED'
+        ? { errorCode: 'RESEND_API_KEY_NOT_CONFIGURED' }
+        : !result.ok && result.sent === 0
+        ? { errorCode: 'EMAIL_DISPATCH_FAILED' }
+        : {}),
       eligibleCount: resolution.summary.eligibleCount,
       totalMembersRead: resolution.summary.totalRead,
       eligibilitySummary: resolution.summary,
@@ -1020,6 +1072,7 @@ export async function handleGeneralAnnouncementNotify(
       messageId: parsed.data.messageId,
       callerUid: authUser.uid,
       role: isAdmin ? 'admin' : roleRaw,
+      errorCode: hasPrivateDirectoryRestriction ? 'PRIVATE_EMAIL_DIRECTORY_FORBIDDEN' : undefined,
       diagnostics: resolution.diagnostics,
       recipientCount: result.recipientCount,
       sent: result.sent,
@@ -1028,11 +1081,14 @@ export async function handleGeneralAnnouncementNotify(
       skippedReason: result.skippedReason,
     });
 
-    sendJsonResponse(res, result.ok || result.sent > 0 ? 200 : 502, responsePayload);
+    sendJsonResponse(res, httpStatus, responsePayload);
   } catch (err) {
     console.error('[SAGB /api/announcements/notify] Unexpected error:', err);
     sendJsonResponse(res, 500, {
       ok: false,
+      readMode,
+      errorCode: 'INTERNAL_SERVER_ERROR',
+      serverStatus: 500,
       sent: 0,
       failed: 0,
       recipientCount: 0,
