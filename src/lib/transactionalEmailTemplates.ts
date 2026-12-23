@@ -127,15 +127,31 @@ export const transactionalBroadcastBodySchema = z
   })
   .strict();
 
+export const TELEGRAM_NOTIFY_EVENTS = [
+  'general_announcement',
+  'idea_approved',
+  'idea_evaluated',
+  'task_assigned',
+  'task_completed',
+  'points_awarded',
+  'leaderboard_top1',
+] as const;
+
+export type TelegramNotifyEventType = (typeof TELEGRAM_NOTIFY_EVENTS)[number];
+
 export const generalAnnouncementBodySchema = z
   .object({
-    eventType: z.literal('general_announcement').optional().default('general_announcement'),
+    eventType: z
+      .enum(TELEGRAM_NOTIFY_EVENTS)
+      .optional()
+      .default('general_announcement'),
     channelId: z.literal('general').default('general'),
     messageId: z.string().trim().min(1).max(128).optional(),
+    title: z.string().trim().min(1).max(140).optional(),
     messageText: z
       .string()
       .trim()
-      .min(1, 'نص الرسالة مطلوب لإرسال الإشعار البريدي.')
+      .min(1, 'نص الرسالة مطلوب لإرسال الإشعار.')
       .max(2000, 'نص الرسالة طويل جداً.'),
   })
   .strict();

@@ -210,9 +210,39 @@ test('generalAnnouncementBodySchema, role label, and safe app URL helpers work s
     true
   );
 
+  for (const eventType of [
+    'idea_approved',
+    'idea_evaluated',
+    'task_assigned',
+    'task_completed',
+    'points_awarded',
+    'leaderboard_top1',
+  ] as const) {
+    assert.equal(
+      generalAnnouncementBodySchema.safeParse({
+        eventType,
+        channelId: 'general',
+        messageId: `${eventType}_101`,
+        title: 'حدث اختباري',
+        messageText: 'ملخص اختباري للحدث',
+      }).success,
+      true,
+      `Expected ${eventType} to pass validation`
+    );
+  }
+
   assert.equal(
     generalAnnouncementBodySchema.safeParse({
       eventType: 'idea_status',
+      channelId: 'general',
+      messageText: 'غير صالح',
+    }).success,
+    false
+  );
+
+  assert.equal(
+    generalAnnouncementBodySchema.safeParse({
+      eventType: 'avatar_updated',
       channelId: 'general',
       messageText: 'غير صالح',
     }).success,

@@ -1,6 +1,7 @@
 import { auth } from './firebase';
 import type {
   BroadcastScope,
+  TelegramNotifyEventType,
   TransactionalEmailDetails,
   TransactionalEmailEventType,
 } from './transactionalEmailTemplates';
@@ -300,6 +301,74 @@ export async function notifyGeneralAnnouncement(input: {
     };
   }
 
+  return sendNotifyEndpointRequest({
+    eventType: 'general_announcement',
+    messageId: input.messageId,
+    messageText: cleanText,
+  });
+}
+
+/**
+ * Sends a concise Telegram group summary for one of the approved high-signal
+ * portal events. Never throws and never blocks Firestore writes.
+ */
+export async function notifyTelegramEvent(input: {
+  eventType: Exclude<TelegramNotifyEventType, 'general_announcement'>;
+  entityId?: string;
+  title?: string;
+  messageText: string;
+}): Promise<GeneralAnnouncementNotifyResult> {
+  const cleanTitle = input.title ? input.title.trim().slice(0, 140) : undefined;
+  const cleanText = input.messageText.trim().slice(0, 600) || cleanTitle || '';
+  return sendNotifyEndpointRequest({
+    eventType: input.eventType,
+    messageId: input.entityId,
+    title: cleanTitle || undefined,
+    messageText: cleanText,
+  });
+}
+
+/**
+ * Sends a concise Telegram group summary when an idea is officially approved.
+ * Silently skips on errors so idea approval in Firestore is never blocked.
+ */
+export async function notifyIdeaApprovedTelegram(input: {
+  ideaId?: string;
+  ideaTitle: string;
+  summary?: string;
+}): Promise<GeneralAnnouncementNotifyResult> {
+  return notifyTelegramEvent({
+    eventType: 'idea_approved',
+    entityId: input.ideaId,
+    title: input.ideaTitle,
+    messageText: (input.summary || '').trim().slice(0, 400) || input.ideaTitle,
+  });
+}
+
+async function sendNotifyEndpointRequest(input: {
+  eventType: TelegramNotifyEventType;
+  messageId?: string;
+  title?: string;
+  messageText: string;
+}): Promise<GeneralAnnouncementNotifyResult> {
+  const url = GENERAL_ANNOUNCEMENT_API_URL;
+  const method = GENERAL_ANNOUNCEMENT_API_METHOD;
+  const cleanText = input.messageText.trim().slice(0, 2000);
+  if (!cleanText) {
+    return {
+      ok: false,
+      url,
+      method,
+      status: 400,
+      sent: 0,
+      failed: 0,
+      recipientCount: 0,
+      eligibleCount: 0,
+      skipped: true,
+      skippedReason: 'EMPTY_MESSAGE',
+    };
+  }
+
   try {
     const user = auth.currentUser;
     if (!user) {
@@ -325,9 +394,10 @@ export async function notifyGeneralAnnouncement(input: {
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
-        eventType: 'general_announcement',
+        eventType: input.eventType,
         channelId: 'general',
-        messageId: input.messageId,
+        ...(input.messageId ? { messageId: input.messageId } : {}),
+        ...(input.title ? { title: input.title } : {}),
         messageText: cleanText,
       }),
     });

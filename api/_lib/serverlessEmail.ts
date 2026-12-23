@@ -16,6 +16,7 @@ import {
   sendTransactionalEmailViaResend,
   transactionalBroadcastBodySchema,
   transactionalEmailBodySchema,
+  type TelegramNotifyEventType,
 } from '../../src/lib/transactionalEmailTemplates.ts';
 
 interface FirebasePublicConfig {
@@ -194,6 +195,8 @@ const emailIpLimiter = new SlidingWindowRateLimiter(20, 60_000, 1000);
 const emailUserLimiter = new SlidingWindowRateLimiter(15, 60_000, 1000);
 const announcementIpLimiter = new SlidingWindowRateLimiter(12, 10 * 60_000, 1000);
 const announcementUserLimiter = new SlidingWindowRateLimiter(3, 10 * 60_000, 1000);
+const eventAlertIpLimiter = new SlidingWindowRateLimiter(60, 10 * 60_000, 1000);
+const eventAlertUserLimiter = new SlidingWindowRateLimiter(30, 10 * 60_000, 1000);
 
 const authTokenCache = new BoundedTtlCache<VerifiedAuthUser>(30_000, 200);
 const memberDocCache = new BoundedTtlCache<Record<string, unknown> | null>(15_000, 200);
@@ -422,35 +425,122 @@ function sanitizeTelegramError(raw: unknown, botToken: string): string {
   return sanitizeServerLogMessage(withoutToken);
 }
 
+function getDefaultTelegramTitle(eventType: TelegramNotifyEventType): string {
+  switch (eventType) {
+    case 'idea_approved':
+      return 'تم اعتماد فكرة جديدة في ساجب';
+    case 'idea_evaluated':
+      return 'تم تقييم فكرة في ساجب';
+    case 'task_assigned':
+      return 'مهمة جديدة في قسم التخطيط';
+    case 'task_completed':
+      return 'تم إنجاز مهمة في ساجب';
+    case 'points_awarded':
+      return 'تحديث نقاط عضو في ساجب';
+    case 'leaderboard_top1':
+      return 'تصدّر جديد للوحة المتصدرين';
+    default:
+      return 'إعلان جديد في #عام';
+  }
+}
+
 function formatTelegramAnnouncementHtml(input: {
+  eventType?: TelegramNotifyEventType;
   title: string;
   messageText: string;
   senderName: string;
   senderRole?: string;
   appUrl: string;
 }): string {
-  const cleanTitle = input.title.trim().slice(0, 140) || 'إعلان جديد في #عام';
+  const eventType: TelegramNotifyEventType = input.eventType || 'general_announcement';
+  const cleanTitle = input.title.trim().slice(0, 140) || getDefaultTelegramTitle(eventType);
   const cleanMessageRaw = input.messageText.trim();
+  const maxExcerpt = eventType === 'general_announcement' ? 900 : 500;
   const excerpt =
-    cleanMessageRaw.length > 900
-      ? `${cleanMessageRaw.slice(0, 900).trim()}...`
+    cleanMessageRaw.length > maxExcerpt
+      ? `${cleanMessageRaw.slice(0, maxExcerpt).trim()}...`
       : cleanMessageRaw;
   const cleanSender = input.senderName.trim().slice(0, 80) || 'عضو ساجب';
   const cleanRole = (input.senderRole || '').trim().slice(0, 40);
   const safeLink = sanitizeSafeAppUrl(input.appUrl || 'https://sagb-ten.vercel.app');
+  const actorSuffix = `${escapeTelegramHtml(cleanSender)}${
+    cleanRole ? ` (${escapeTelegramHtml(cleanRole)})` : ''
+  }`;
 
-  const lines = [
-    `📢 <b>${escapeTelegramHtml(cleanTitle)}</b>`,
-    '',
-    escapeTelegramHtml(excerpt),
-    '',
-    `👤 <b>المرسل:</b> ${escapeTelegramHtml(cleanSender)}${cleanRole ? ` (${escapeTelegramHtml(cleanRole)})` : ''}`,
-    `🔗 <a href="${escapeTelegramHtml(safeLink)}">فتح منصة ساجب</a>`,
-  ];
-  return lines.join('\n');
+  switch (eventType) {
+    case 'idea_approved':
+      return [
+        `💡 <b>تم اعتماد فكرة جديدة في ساجب</b>`,
+        '',
+        `<b>العنوان:</b> ${escapeTelegramHtml(cleanTitle)}`,
+        ...(excerpt && excerpt !== cleanTitle ? [escapeTelegramHtml(excerpt)] : []),
+        '',
+        `✅ <b>اعتمدها:</b> ${actorSuffix}`,
+        `🔗 <a href="${escapeTelegramHtml(safeLink)}">عرض الفكرة في منصة ساجب</a>`,
+      ].join('\n');
+    case 'idea_evaluated':
+      return [
+        `📝 <b>تقييم فكرة في ساجب</b>`,
+        '',
+        `<b>الفكرة:</b> ${escapeTelegramHtml(cleanTitle)}`,
+        ...(excerpt && excerpt !== cleanTitle ? [escapeTelegramHtml(excerpt)] : []),
+        '',
+        `👤 <b>المُراجع:</b> ${actorSuffix}`,
+        `🔗 <a href="${escapeTelegramHtml(safeLink)}">عرض التفاصيل في ساجب</a>`,
+      ].join('\n');
+    case 'task_assigned':
+      return [
+        `📋 <b>مهمة جديدة في قسم التخطيط</b>`,
+        '',
+        `<b>المهمة:</b> ${escapeTelegramHtml(cleanTitle)}`,
+        ...(excerpt && excerpt !== cleanTitle ? [escapeTelegramHtml(excerpt)] : []),
+        '',
+        `👤 <b>بواسطة:</b> ${actorSuffix}`,
+        `🔗 <a href="${escapeTelegramHtml(safeLink)}">فتح لوحة التخطيط</a>`,
+      ].join('\n');
+    case 'task_completed':
+      return [
+        `✅ <b>تم إنجاز مهمة بنجاح</b>`,
+        '',
+        `<b>المهمة:</b> ${escapeTelegramHtml(cleanTitle)}`,
+        ...(excerpt && excerpt !== cleanTitle ? [escapeTelegramHtml(excerpt)] : []),
+        '',
+        `👤 <b>بواسطة:</b> ${actorSuffix}`,
+        `🔗 <a href="${escapeTelegramHtml(safeLink)}">متابعة المهام في ساجب</a>`,
+      ].join('\n');
+    case 'points_awarded':
+      return [
+        `🏅 <b>تحديث نقاط في ساجب</b>`,
+        '',
+        `<b>${escapeTelegramHtml(cleanTitle)}</b>`,
+        ...(excerpt && excerpt !== cleanTitle ? [escapeTelegramHtml(excerpt)] : []),
+        '',
+        `👤 <b>بواسطة:</b> ${actorSuffix}`,
+        `🔗 <a href="${escapeTelegramHtml(safeLink)}">عرض لوحة النقاط</a>`,
+      ].join('\n');
+    case 'leaderboard_top1':
+      return [
+        `🏆 <b>تصدّر جديد في لوحة المتصدرين!</b>`,
+        '',
+        `<b>${escapeTelegramHtml(cleanTitle)}</b>`,
+        ...(excerpt && excerpt !== cleanTitle ? [escapeTelegramHtml(excerpt)] : []),
+        '',
+        `🔗 <a href="${escapeTelegramHtml(safeLink)}">مشاهدة لوحة المتصدرين</a>`,
+      ].join('\n');
+    default:
+      return [
+        `📢 <b>${escapeTelegramHtml(cleanTitle)}</b>`,
+        '',
+        escapeTelegramHtml(excerpt),
+        '',
+        `👤 <b>المرسل:</b> ${actorSuffix}`,
+        `🔗 <a href="${escapeTelegramHtml(safeLink)}">فتح منصة ساجب</a>`,
+      ].join('\n');
+  }
 }
 
 async function sendGeneralAnnouncementToTelegram(input: {
+  eventType?: TelegramNotifyEventType;
   title?: string;
   messageText: string;
   senderName: string;
@@ -476,8 +566,10 @@ async function sendGeneralAnnouncementToTelegram(input: {
     };
   }
 
+  const eventType: TelegramNotifyEventType = input.eventType || 'general_announcement';
   const text = formatTelegramAnnouncementHtml({
-    title: input.title || 'إعلان جديد في #عام',
+    eventType,
+    title: input.title || getDefaultTelegramTitle(eventType),
     messageText: input.messageText,
     senderName: input.senderName,
     senderRole: input.senderRole,
@@ -851,6 +943,7 @@ function mapBodyToGeneralAnnouncementInput(rawBody: unknown): unknown {
       eventType: body.eventType ?? 'general_announcement',
       channelId: body.channelId ?? 'general',
       messageId: body.messageId,
+      ...(typeof body.title === 'string' && body.title.trim() ? { title: body.title } : {}),
       messageText: body.messageText,
     };
   }
@@ -887,9 +980,10 @@ export async function handleGeneralAnnouncementNotify(
 
   const readMode = 'bearer_rest_api' as const;
 
-  const ipCheck = announcementIpLimiter.check(getClientIp(req));
-  if (!ipCheck.allowed) {
-    res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
+  const clientIp = getClientIp(req);
+  const preAuthIpCheck = eventAlertIpLimiter.check(clientIp);
+  if (!preAuthIpCheck.allowed) {
+    res.setHeader('Retry-After', String(preAuthIpCheck.retryAfterSec));
     sendJsonResponse(res, 429, {
       ok: false,
       readMode,
@@ -899,7 +993,7 @@ export async function handleGeneralAnnouncementNotify(
       failed: 0,
       recipientCount: 0,
       skipped: false,
-      error: 'تم تجاوز الحد المؤقت للإشعارات الجماعية. يرجى المحاولة لاحقاً.',
+      error: 'تم تجاوز الحد المؤقت للإشعارات. يرجى المحاولة لاحقاً.',
     });
     return;
   }
@@ -954,23 +1048,6 @@ export async function handleGeneralAnnouncementNotify(
     return;
   }
 
-  const userCheck = announcementUserLimiter.check(authUser.uid);
-  if (!userCheck.allowed) {
-    res.setHeader('Retry-After', String(userCheck.retryAfterSec));
-    sendJsonResponse(res, 429, {
-      ok: false,
-      readMode,
-      errorCode: 'RATE_LIMITED_USER',
-      serverStatus: 429,
-      sent: 0,
-      failed: 0,
-      recipientCount: 0,
-      skipped: false,
-      error: 'تم تجاوز حد الإشعارات الجماعية المؤقت (3 إشعارات كل 10 دقائق).',
-    });
-    return;
-  }
-
   let rawBody: unknown = preParsedBody;
   if (rawBody === undefined) {
     const bodyResult = await readJsonBody(req);
@@ -1005,6 +1082,61 @@ export async function handleGeneralAnnouncementNotify(
       error: parsed.error.issues[0]?.message || 'بيانات الإعلان غير صالحة.',
     });
     return;
+  }
+
+  const eventType = parsed.data.eventType;
+  const isGeneralAnnouncement = eventType === 'general_announcement';
+
+  if (isGeneralAnnouncement) {
+    const ipCheck = announcementIpLimiter.check(clientIp);
+    if (!ipCheck.allowed) {
+      res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
+      sendJsonResponse(res, 429, {
+        ok: false,
+        readMode,
+        errorCode: 'RATE_LIMITED_IP',
+        serverStatus: 429,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: false,
+        error: 'تم تجاوز الحد المؤقت للإشعارات الجماعية. يرجى المحاولة لاحقاً.',
+      });
+      return;
+    }
+    const userCheck = announcementUserLimiter.check(authUser.uid);
+    if (!userCheck.allowed) {
+      res.setHeader('Retry-After', String(userCheck.retryAfterSec));
+      sendJsonResponse(res, 429, {
+        ok: false,
+        readMode,
+        errorCode: 'RATE_LIMITED_USER',
+        serverStatus: 429,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: false,
+        error: 'تم تجاوز حد الإشعارات الجماعية المؤقت (3 إشعارات كل 10 دقائق).',
+      });
+      return;
+    }
+  } else {
+    const eventUserCheck = eventAlertUserLimiter.check(authUser.uid);
+    if (!eventUserCheck.allowed) {
+      res.setHeader('Retry-After', String(eventUserCheck.retryAfterSec));
+      sendJsonResponse(res, 429, {
+        ok: false,
+        readMode,
+        errorCode: 'RATE_LIMITED_USER',
+        serverStatus: 429,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: false,
+        error: 'تم تجاوز حد إشعارات الأحداث المؤقت. يرجى المحاولة لاحقاً.',
+      });
+      return;
+    }
   }
 
   // Always register verified caller's own email in the transient in-memory directory
@@ -1114,7 +1246,85 @@ export async function handleGeneralAnnouncementNotify(
     return;
   }
 
-  if (!isAdmin) {
+  const headDeptIds = Array.isArray(callerMember?.headDepartmentIds)
+    ? callerMember.headDepartmentIds.map((d) => String(d))
+    : [];
+  const deptIds = Array.isArray(callerMember?.departmentIds)
+    ? callerMember.departmentIds.map((d) => String(d))
+    : [];
+  const assignedDepts = Array.isArray(callerMember?.assignedDepartments)
+    ? callerMember.assignedDepartments.map((d) => String(d))
+    : [];
+  const allDepts = new Set([...deptIds, ...assignedDepts, ...headDeptIds]);
+  const memberPermissions =
+    callerMember?.permissions && typeof callerMember.permissions === 'object'
+      ? (callerMember.permissions as Record<string, unknown>)
+      : {};
+  const isManagerRole =
+    roleRaw === 'department_head' || roleRaw === 'deputy_head' || roleRaw === 'head';
+
+  if (eventType === 'idea_approved' || eventType === 'idea_evaluated') {
+    const canNotifyIdea =
+      isAdmin ||
+      memberPermissions.ideas === 'edit' ||
+      headDeptIds.includes('ideas') ||
+      (isManagerRole && allDepts.has('ideas'));
+    if (!canNotifyIdea) {
+      sendJsonResponse(res, 403, {
+        ok: false,
+        readMode,
+        errorCode: 'FORBIDDEN',
+        serverStatus: 403,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: true,
+        skippedReason: 'FORBIDDEN',
+        error: 'إشعار الأفكار متاح للإدارة أو مسؤولي قسم الأفكار فقط.',
+      });
+      return;
+    }
+  } else if (eventType === 'task_assigned') {
+    const canNotifyTaskAssign =
+      isAdmin ||
+      memberPermissions.planning === 'edit' ||
+      headDeptIds.includes('planning') ||
+      headDeptIds.includes('management') ||
+      (isManagerRole && (allDepts.has('planning') || allDepts.has('management')));
+    if (!canNotifyTaskAssign) {
+      sendJsonResponse(res, 403, {
+        ok: false,
+        readMode,
+        errorCode: 'FORBIDDEN',
+        serverStatus: 403,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: true,
+        skippedReason: 'FORBIDDEN',
+        error: 'إشعار إسناد المهام متاح للإدارة أو مسؤولي قسم التخطيط فقط.',
+      });
+      return;
+    }
+  } else if (eventType === 'points_awarded' || eventType === 'leaderboard_top1') {
+    if (!isAdmin) {
+      sendJsonResponse(res, 403, {
+        ok: false,
+        readMode,
+        errorCode: 'FORBIDDEN',
+        serverStatus: 403,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: true,
+        skippedReason: 'FORBIDDEN',
+        error: 'إشعار النقاط والتصدر متاح للأدمن فقط.',
+      });
+      return;
+    }
+  } else if (eventType === 'task_completed') {
+    // Approved members are permitted to notify when completing an assigned task
+  } else if (!isAdmin) {
     const isLocked = Boolean(generalChannel?.locked);
     const sendPerm = String(generalChannel?.sendPermission || 'everyone');
     if (isLocked || sendPerm === 'admins_only') {
@@ -1178,14 +1388,14 @@ export async function handleGeneralAnnouncementNotify(
     const telegramAppUrl = sanitizeSafeAppUrl(
       (process.env.APP_URL || '').trim() || 'https://sagb-ten.vercel.app'
     );
-    const rawTitleCandidate =
-      rawBody && typeof rawBody === 'object' && typeof (rawBody as Record<string, unknown>).title === 'string'
-        ? String((rawBody as Record<string, unknown>).title).trim().slice(0, 140)
-        : '';
+    const eventTitle =
+      parsed.data.title ||
+      (isGeneralAnnouncement ? 'إعلان جديد في #عام' : getDefaultTelegramTitle(eventType));
 
     if (telegramConfigured) {
       const tgResult = await sendGeneralAnnouncementToTelegram({
-        title: rawTitleCandidate || 'إعلان جديد في #عام',
+        eventType: parsed.data.eventType,
+        title: eventTitle,
         messageText: parsed.data.messageText,
         senderName,
         senderRole,
@@ -1195,6 +1405,7 @@ export async function handleGeneralAnnouncementNotify(
       if (tgResult.ok) {
         console.info('[SAGB /api/announcements/notify] Telegram dispatch succeeded:', {
           channel: 'telegram',
+          eventType: parsed.data.eventType,
           messageId: parsed.data.messageId,
           telegramMessageId: tgResult.messageId,
           callerUid: authUser.uid,
@@ -1203,6 +1414,7 @@ export async function handleGeneralAnnouncementNotify(
         sendJsonResponse(res, 200, {
           ok: true,
           channel: 'telegram',
+          eventType: parsed.data.eventType,
           readMode,
           serverStatus: 200,
           sent: 1,
@@ -1240,9 +1452,27 @@ export async function handleGeneralAnnouncementNotify(
     }
 
     console.info('[SAGB /api/announcements/notify] Telegram env missing, falling back:', {
+      eventType: parsed.data.eventType,
       hasTelegramBotToken: Boolean(rawTelegramToken),
       hasTelegramChatId: Boolean(rawTelegramChatId),
     });
+
+    if (!isGeneralAnnouncement) {
+      sendJsonResponse(res, 200, {
+        ok: true,
+        channel: 'telegram',
+        eventType,
+        readMode,
+        serverStatus: 200,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        eligibleCount: 0,
+        skipped: true,
+        skippedReason: 'TELEGRAM_NOT_CONFIGURED',
+      });
+      return;
+    }
 
     const isDiagnosticMode =
       process.env.NODE_ENV !== 'production' ||

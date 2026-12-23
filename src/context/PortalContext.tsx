@@ -61,6 +61,8 @@ import {
   TRANSACTIONAL_EMAIL_SENT_TOAST_AR,
   dispatchTransactionalEmailBroadcast,
   dispatchTransactionalEmailNotification,
+  notifyIdeaApprovedTelegram,
+  notifyTelegramEvent,
 } from '../lib/transactionalEmail';
 import { postPublicEventMessage, sendPrivateEventMessage } from '../lib/eventDispatch';
 import type {
@@ -78,6 +80,7 @@ import {
   filterDepartmentMembers,
   isAdmin as isAdminPermission,
   sanitizePermissionsOverride,
+  splitLeaderboardMembers,
 } from '../lib/permissions';
 import {
   extractFirestoreErrorDetails,
@@ -4984,6 +4987,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
 
+      const newBalance = target.points + input.delta;
+      const beforeTeamLeader = splitLeaderboardMembers(members).teamMembers[0];
+      const projectedMembers = members.map((m) =>
+        m.uid === target.uid ? { ...m, points: newBalance } : m
+      );
+      const afterTeamLeader = splitLeaderboardMembers(projectedMembers).teamMembers[0];
+
       showToast(`تم تسجيل ${sign} نقطة لـ ${target.displayName}`);
       void sendMemberTransactionalEmail({
         uid: target.uid,
@@ -4992,7 +5002,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         eventType: 'points_updated',
         details: {
           pointsDelta: input.delta,
-          newBalance: target.points + input.delta,
+          newBalance,
           reason: entry.reason || entry.category,
           adminName: currentUser.displayName,
           date: nowIso,
@@ -5003,14 +5013,37 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         recipient: { uid: target.uid, displayName: target.displayName, photoURL: target.photoURL },
         text: [
           input.delta > 0 ? `🏆 تم منحك ${sign} نقطة جديدة!` : `📌 تم خصم ${sign} نقطة من رصيدك`,
-          `الرصيد الحالي: ${target.points + input.delta} نقطة`,
+          `الرصيد الحالي: ${newBalance} نقطة`,
           `السبب: ${entry.reason || entry.category}`,
           `بواسطة: ${currentUser.displayName}`,
         ].join('\n'),
       });
+      void notifyTelegramEvent({
+        eventType: 'points_awarded',
+        entityId: entry.id,
+        title: `${target.displayName} (${sign} نقطة)`,
+        messageText: [
+          `الرصيد الجديد: ${newBalance} نقطة`,
+          entry.reason || entry.category ? `السبب: ${entry.reason || entry.category}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      });
+      if (
+        afterTeamLeader &&
+        afterTeamLeader.points > 0 &&
+        afterTeamLeader.uid !== beforeTeamLeader?.uid
+      ) {
+        void notifyTelegramEvent({
+          eventType: 'leaderboard_top1',
+          entityId: `top1_${afterTeamLeader.uid}_${entry.id}`,
+          title: `${afterTeamLeader.displayName} يتصدّر المركز الأول!`,
+          messageText: `الرصيد الحالي: ${afterTeamLeader.points} نقطة`,
+        });
+      }
       if (input.delta > 0) {
         if (currentUser.uid === target.uid) {
-          selfAwardedPointsRef.current = target.points + input.delta;
+          selfAwardedPointsRef.current = newBalance;
         }
         triggerCelebration({
           kind: 'points',
@@ -5767,6 +5800,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           .join('\n'),
       });
       if (status === 'approved' && targetIdea.status !== 'approved') {
+        void notifyIdeaApprovedTelegram({
+          ideaId,
+          ideaTitle: targetIdea.title,
+          summary: parsedEval
+            ? `التقييم الإداري: ${parsedEval.totalScore}/25`
+            : cleanFeedback
+            ? cleanFeedback.slice(0, 220)
+            : targetIdea.description.slice(0, 220),
+        });
         triggerCelebration({
           kind: 'task-completed',
           dedupeKey: `idea-approved:${ideaId}`,
@@ -5775,6 +5817,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           subtitle: targetIdea.title,
           badge: 'معتمدة',
           tone: 'success',
+        });
+      } else if (parsedEval || status !== targetIdea.status) {
+        void notifyTelegramEvent({
+          eventType: 'idea_evaluated',
+          entityId: ideaId,
+          title: targetIdea.title,
+          messageText: [
+            `الحالة: ${statusText}`,
+            parsedEval ? `التقييم الإداري: ${parsedEval.totalScore}/25` : '',
+            cleanFeedback ? `ملاحظات: ${cleanFeedback.slice(0, 200)}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
         });
       }
       return true;
@@ -5908,6 +5963,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             targetName: parsed.data.title.slice(0, 80),
             action: 'IDEA_UPDATED',
             summary: `تعديل إداري للفكرة (${changedKeys})`,
+          });
+        }
+        if (isManager && input.status === 'approved' && targetIdea.status !== 'approved') {
+          void notifyIdeaApprovedTelegram({
+            ideaId,
+            ideaTitle: parsed.data.title,
+            summary: parsed.data.description.slice(0, 220),
           });
         }
         showToast('تم حفظ تعديلات الفكرة بنجاح.');
@@ -6218,6 +6280,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
 
+      const assignedNamesSummary = newTasks.map((t) => t.assigneeName).join('، ');
+      void notifyTelegramEvent({
+        eventType: 'task_assigned',
+        entityId: newTasks[0].id,
+        title: newTasks[0].title,
+        messageText: [
+          `المكلفون: ${assignedNamesSummary}`,
+          `الأولوية: ${priorityLabel}${newTasks[0].dueDate ? ` · الموعد: ${newTasks[0].dueDate}` : ''}`,
+        ].join('\n'),
+      });
+
       triggerCelebration({
         kind: 'publish',
         dedupeKey: `task-create:${newTasks[0].id}`,
@@ -6287,6 +6360,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }).catch(() => {});
         }
         if (status === 'done' && previous) {
+          void notifyTelegramEvent({
+            eventType: 'task_completed',
+            entityId: taskId,
+            title: previous.title,
+            messageText: previous.assigneeName
+              ? `المنجز: ${previous.assigneeName}`
+              : 'تم نقل المهمة إلى مكتملة.',
+          });
           triggerCelebration({
             kind: 'task-completed',
             dedupeKey: `task-done:${taskId}`,
