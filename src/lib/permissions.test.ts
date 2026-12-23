@@ -10,6 +10,7 @@ import {
   canEditPlan,
   canManageDepartment,
   canManagePermissions,
+  filterDepartmentMembers,
   getAssignedDepartments,
   isAdmin,
   isDepartmentManagerRole,
@@ -347,6 +348,83 @@ test('firestore.rules enforces single-source ideas & planning rules with immutab
   ]) {
     assert.ok(rulesSrc.includes(snippet), `Missing expected rule snippet: ${snippet}`);
   }
+});
+
+test('filterDepartmentMembers strictly returns active members assigned to the department with heads first', () => {
+  const sample = [
+    {
+      uid: 'p-member',
+      displayName: 'خالد',
+      role: 'member' as const,
+      departmentIds: ['planning' as const],
+      headDepartmentIds: [],
+      approvalStatus: 'approved',
+    },
+    {
+      uid: 'p-head',
+      displayName: 'يعرب',
+      role: 'department_head' as const,
+      departmentIds: ['planning' as const],
+      headDepartmentIds: ['planning' as const],
+      approvalStatus: 'approved',
+    },
+    {
+      uid: 'p-canonical',
+      displayName: 'أحمد',
+      role: 'member' as const,
+      departmentIds: [],
+      assignedDepartments: ['planning' as const],
+      headDepartmentIds: [],
+      approvalStatus: 'approved',
+    },
+    {
+      uid: 'ideas-only',
+      displayName: 'سارة',
+      role: 'member' as const,
+      departmentIds: ['ideas' as const],
+      headDepartmentIds: [],
+      approvalStatus: 'approved',
+    },
+    {
+      uid: 'mgmt-only',
+      displayName: 'ريم',
+      role: 'executive' as const,
+      departmentIds: ['management' as const],
+      headDepartmentIds: [],
+      approvalStatus: 'approved',
+    },
+    {
+      uid: 'p-revoked',
+      displayName: 'علي',
+      role: 'member' as const,
+      departmentIds: ['planning' as const],
+      headDepartmentIds: [],
+      approvalStatus: 'approved',
+      permissions: { planning: 'none' as const },
+    },
+    {
+      uid: 'p-banned',
+      displayName: 'ماجد',
+      role: 'member' as const,
+      departmentIds: ['planning' as const],
+      headDepartmentIds: [],
+      approvalStatus: 'banned',
+    },
+    {
+      uid: 'p-pending',
+      displayName: 'فهد',
+      role: 'member' as const,
+      departmentIds: ['planning' as const],
+      headDepartmentIds: [],
+      approvalStatus: 'pending',
+    },
+  ];
+
+  const result = filterDepartmentMembers(sample, 'planning');
+  assert.deepEqual(
+    result.map((m) => m.uid),
+    ['p-head', 'p-canonical', 'p-member']
+  );
 });
 
 

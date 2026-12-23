@@ -75,6 +75,7 @@ import {
   canEditIdea,
   canEditPlan,
   canManageDepartment,
+  filterDepartmentMembers,
   isAdmin as isAdminPermission,
   sanitizePermissionsOverride,
 } from '../lib/permissions';
@@ -391,7 +392,8 @@ interface PortalContextValue {
     title: string;
     description: string;
     priority: TaskPriority;
-    assigneeId: string;
+    assigneeId?: string;
+    assigneeIds?: string[];
     dueDate: string;
     departmentId: DepartmentSlug;
   }) => Promise<boolean>;
@@ -5991,7 +5993,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       title: string;
       description: string;
       priority: TaskPriority;
-      assigneeId: string;
+      assigneeId?: string;
+      assigneeIds?: string[];
       dueDate: string;
       departmentId: DepartmentSlug;
     }): Promise<boolean> => {
@@ -6031,18 +6034,49 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
         return false;
       }
-      const assignee = members.find((m) => m.uid === input.assigneeId);
-      if (!assignee) {
+
+      const requestedIds = Array.from(
+        new Set(
+          (Array.isArray(input.assigneeIds) && input.assigneeIds.length > 0
+            ? input.assigneeIds
+            : input.assigneeId
+            ? [input.assigneeId]
+            : []
+          )
+            .map((id) => String(id || '').trim())
+            .filter(Boolean)
+        )
+      ).slice(0, 50);
+
+      if (requestedIds.length === 0) {
         showToast(
-          isEn ? 'Selected assignee was not found.' : 'تعذّر العثور على العضو المكلف.',
+          isEn
+            ? 'Select at least one department member.'
+            : 'اختر عضواً واحداً على الأقل من أعضاء القسم.',
+          'error'
+        );
+        return false;
+      }
+
+      const eligibleDeptMembers = filterDepartmentMembers(members, input.departmentId);
+      const eligibleUidSet = new Set(eligibleDeptMembers.map((m) => m.uid));
+      const assignees = requestedIds
+        .map((uid) => members.find((m) => m.uid === uid))
+        .filter((m): m is MemberProfile => Boolean(m && eligibleUidSet.has(m.uid)));
+
+      if (assignees.length === 0) {
+        showToast(
+          isEn
+            ? 'Selected assignee(s) must belong to this department.'
+            : 'يجب أن يكون المكلفون من أعضاء القسم المحدد فقط.',
           'error'
         );
         return false;
       }
 
       const cleanTitle = sanitizePlainText(input.title).slice(0, 140);
-      const cleanAssigneeName = sanitizePlainText(assignee.displayName || '').slice(0, 80);
-      const resolvedAssigneeName = cleanAssigneeName.length >= 2 ? cleanAssigneeName : 'عضو ساجب';
+      const cleanDescription = sanitizePlainText(input.description).slice(0, 1200);
+      const cleanDueDate = (input.dueDate || '').slice(0, 32);
       const lockKey = `task:${input.departmentId}:${cleanTitle.slice(0, 60)}`;
       if (inFlightMutationsRef.current.has(lockKey)) {
         trackDeduped();
@@ -6051,41 +6085,54 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       inFlightMutationsRef.current.add(lockKey);
 
       const now = new Date().toISOString();
-      const newTask: DepartmentTask = {
-        id: generateSafeId('task'),
-        title: cleanTitle,
-        description: sanitizePlainText(input.description).slice(0, 1200),
-        status: 'todo',
-        priority: input.priority,
-        departmentId: input.departmentId,
-        assigneeId: assignee.uid,
-        assigneeName: resolvedAssigneeName,
-        dueDate: (input.dueDate || '').slice(0, 32),
-        createdBy: activeAuthUser.uid,
-        createdAt: now,
-        updatedAt: now,
+      const newTasks: DepartmentTask[] = assignees.map((assignee) => {
+        const cleanAssigneeName = sanitizePlainText(assignee.displayName || '').slice(0, 80);
+        const resolvedAssigneeName = cleanAssigneeName.length >= 2 ? cleanAssigneeName : 'عضو ساجب';
+        return {
+          id: generateSafeId('task'),
+          title: cleanTitle,
+          description: cleanDescription,
+          status: 'todo',
+          priority: input.priority,
+          departmentId: input.departmentId,
+          assigneeId: assignee.uid,
+          assigneeName: resolvedAssigneeName,
+          dueDate: cleanDueDate,
+          createdBy: activeAuthUser.uid,
+          createdAt: now,
+          updatedAt: now,
+        };
+      });
+      const newTaskIds = new Set(newTasks.map((t) => t.id));
+
+      const commitTaskBatch = async () => {
+        const batch = writeBatch(db);
+        for (const task of newTasks) {
+          batch.set(doc(db, 'tasks', task.id), {
+            ...task,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
       };
-      const writePayload = {
-        ...newTask,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      setTasks((prev) => [newTask, ...prev]);
+
+      setTasks((prev) => [...newTasks, ...prev]);
 
       try {
         try {
-          await setDoc(doc(db, 'tasks', newTask.id), writePayload);
+          await commitTaskBatch();
         } catch (firstErr) {
           const firstDetails = extractFirestoreErrorDetails(firstErr);
           if (firstDetails.code === 'permission-denied') {
             await activeAuthUser.getIdToken(true);
-            await setDoc(doc(db, 'tasks', newTask.id), writePayload);
+            await commitTaskBatch();
           } else {
             throw firstErr;
           }
         }
-        trackWrite(1);
-        void incrementMonthlyRollup({ tasksByStatus: { todo: increment(1) } });
+        trackWrite(newTasks.length);
+        void incrementMonthlyRollup({ tasksByStatus: { todo: increment(newTasks.length) } });
       } catch (err) {
         const details = extractFirestoreErrorDetails(err);
         console.error('[createTask] Firestore write failed', {
@@ -6096,12 +6143,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           email: activeAuthUser.email,
           role: currentUser.role,
           departmentId: input.departmentId,
+          assigneesCount: assignees.length,
           departmentIds: currentUser.departmentIds,
           assignedDepartments: currentUser.assignedDepartments,
           headDepartmentIds: currentUser.headDepartmentIds,
           permissions: currentUser.permissions,
         });
-        setTasks((prev) => prev.filter((t) => t.id !== newTask.id));
+        setTasks((prev) => prev.filter((t) => !newTaskIds.has(t.id)));
         showToast(
           formatFirestoreOperationError(err, {
             lang: isEn ? 'en' : 'ar',
@@ -6116,25 +6164,39 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } finally {
         inFlightMutationsRef.current.delete(lockKey);
       }
-      showToast('تمت إضافة المهمة إلى لوحة التخطيط');
-      if (assignee.uid && assignee.uid !== currentUser.uid) {
-        const priorityLabel =
-          input.priority === 'high'
-            ? 'عالية'
-            : input.priority === 'medium'
-            ? 'متوسطة'
-            : 'منخفضة';
+
+      showToast(
+        newTasks.length === 1
+          ? isEn
+            ? 'Task added to the Planning board'
+            : 'تمت إضافة المهمة إلى لوحة التخطيط'
+          : isEn
+          ? `Task created and assigned to ${newTasks.length} members`
+          : `تمت إضافة المهمة وإسنادها إلى ${newTasks.length} أعضاء`
+      );
+
+      const priorityLabel =
+        input.priority === 'high'
+          ? 'عالية'
+          : input.priority === 'medium'
+          ? 'متوسطة'
+          : 'منخفضة';
+
+      for (let i = 0; i < assignees.length; i += 1) {
+        const assignee = assignees[i];
+        const task = newTasks[i];
+        if (!assignee.uid || assignee.uid === currentUser.uid) continue;
         void sendPrivateEventMessage({
           sender: currentUser,
           recipient: {
             uid: assignee.uid,
-            displayName: resolvedAssigneeName,
+            displayName: task.assigneeName,
             photoURL: assignee.photoURL,
           },
           text: [
-            `📋 تم إسناد مهمة جديدة إليك: "${newTask.title}"`,
-            `الأولوية: ${priorityLabel}${newTask.dueDate ? ` · الموعد: ${newTask.dueDate}` : ''}`,
-            newTask.description ? `التفاصيل: ${newTask.description.slice(0, 240)}` : '',
+            `📋 تم إسناد مهمة جديدة إليك: "${task.title}"`,
+            `الأولوية: ${priorityLabel}${task.dueDate ? ` · الموعد: ${task.dueDate}` : ''}`,
+            task.description ? `التفاصيل: ${task.description.slice(0, 240)}` : '',
             `المُكلِّف: ${currentUser.displayName}`,
           ]
             .filter(Boolean)
@@ -6143,24 +6205,28 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         void sendMemberTransactionalEmail({
           uid: assignee.uid,
           email: assignee.email,
-          memberName: resolvedAssigneeName,
+          memberName: task.assigneeName,
           eventType: 'task_assigned',
           details: {
-            title: newTask.title,
+            title: task.title,
             priority: priorityLabel,
-            dateRange: newTask.dueDate || undefined,
-            notes: newTask.description || undefined,
+            dateRange: task.dueDate || undefined,
+            notes: task.description || undefined,
             adminName: currentUser.displayName,
             date: now,
           },
         });
       }
+
       triggerCelebration({
         kind: 'publish',
-        dedupeKey: `task-create:${newTask.id}`,
+        dedupeKey: `task-create:${newTasks[0].id}`,
         persistDedupe: 'session',
-        title: 'تمت إضافة مهمة جديدة!',
-        subtitle: newTask.title,
+        title:
+          newTasks.length === 1
+            ? 'تمت إضافة مهمة جديدة!'
+            : `تمت إضافة مهمة لـ ${newTasks.length} أعضاء!`,
+        subtitle: newTasks[0].title,
         tone: 'publish',
       });
       return true;

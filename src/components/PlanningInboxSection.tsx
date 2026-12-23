@@ -37,9 +37,9 @@ import {
   useLang,
 } from '../lib/i18n';
 import { parseQuickIdeaDetails } from '../lib/ideaForms';
-import { canCreatePlan } from '../lib/permissions';
+import { canCreatePlan, filterDepartmentMembers } from '../lib/permissions';
 import { isAdminUser, isDepartmentHead } from '../lib/rbac';
-import { createTaskSchema } from '../lib/validation';
+import { createMultiTaskSchema } from '../lib/validation';
 import type {
   DepartmentTask,
   IdeaSubmission,
@@ -48,6 +48,7 @@ import type {
   TaskStatus,
 } from '../types/sagb';
 import { AvatarWithFlame } from './AvatarWithFlame';
+import { DepartmentAssigneeMultiSelect } from './DepartmentAssigneeMultiSelect';
 import { EditIdeaModal, type EditIdeaSaveInput } from './EditIdeaModal';
 import { MaroonBadgeStrip } from './MemberIdentityRow';
 
@@ -122,7 +123,7 @@ interface LinkTaskModalProps {
     title: string;
     description: string;
     priority: TaskPriority;
-    assigneeId: string;
+    assigneeIds: string[];
     dueDate: string;
   }) => Promise<boolean>;
 }
@@ -164,7 +165,7 @@ const LinkTaskModal: React.FC<LinkTaskModalProps> = ({
       : targetItems.map((i) => `• ${i.title}`).join('\n').slice(0, 500)
   );
   const [priority, setPriority] = useState<TaskPriority>('medium');
-  const [assigneeId, setAssigneeId] = useState(members[0]?.uid || '');
+  const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   const [dueDate, setDueDate] = useState(() =>
     new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)
   );
@@ -178,11 +179,21 @@ const LinkTaskModal: React.FC<LinkTaskModalProps> = ({
     e.preventDefault();
     if (busy) return;
     setError('');
-    const parsed = createTaskSchema.safeParse({
+    if (members.length === 0) {
+      setError(
+        pickText(
+          lang,
+          'لا يوجد أعضاء مضافون لقسم التخطيط حالياً. أضف أعضاء القسم من لوحة الإدارة والأدوار أولاً.',
+          'No members are currently assigned to the Planning department.'
+        )
+      );
+      return;
+    }
+    const parsed = createMultiTaskSchema.safeParse({
       title,
       description,
       priority,
-      assigneeId: assigneeId || members[0]?.uid || '',
+      assigneeIds,
       dueDate,
     });
     if (!parsed.success) {
@@ -226,9 +237,9 @@ const LinkTaskModal: React.FC<LinkTaskModalProps> = ({
         initial={{ opacity: 0, scale: 0.95, y: 14 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 8 }}
-        className="relative z-10 w-full max-w-xl rounded-2xl sagb-modal-surface shadow-2xl overflow-hidden"
+        className="relative z-10 w-full max-w-xl max-h-[90vh] flex flex-col rounded-2xl sagb-modal-surface shadow-2xl overflow-hidden"
       >
-        <div className="h-1.5 bg-gradient-to-l from-[#8A0B0B] via-[#630404] to-[#3F0202]" />
+        <div className="h-1.5 bg-gradient-to-l from-[#8A0B0B] via-[#630404] to-[#3F0202] shrink-0" />
         <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-[#630404] text-white flex items-center justify-center shrink-0">
@@ -263,7 +274,7 @@ const LinkTaskModal: React.FC<LinkTaskModalProps> = ({
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-5 space-y-4 overflow-y-auto flex-1">
           {/* Tabs */}
           <div className="grid grid-cols-2 gap-2">
             {canCreateNewTask && (
@@ -314,37 +325,29 @@ const LinkTaskModal: React.FC<LinkTaskModalProps> = ({
                   className={inputClass}
                 />
               </div>
-              <div className="grid sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-extrabold text-[var(--text)] mb-1">
-                    {pickText(lang, 'المكلف', 'Assignee')}
-                  </label>
-                  <select
-                    value={assigneeId}
-                    onChange={(e) => setAssigneeId(e.target.value)}
-                    className={inputClass}
-                  >
-                    {members.map((m) => (
-                      <option key={m.uid} value={m.uid}>
-                        {m.displayName}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-extrabold text-[var(--text)] mb-1">
-                    {pickText(lang, 'الأولوية', 'Priority')}
-                  </label>
-                  <select
-                    value={priority}
-                    onChange={(e) => setPriority(e.target.value as TaskPriority)}
-                    className={inputClass}
-                  >
-                    <option value="high">{priorityLabel('high', lang)}</option>
-                    <option value="medium">{priorityLabel('medium', lang)}</option>
-                    <option value="low">{priorityLabel('low', lang)}</option>
-                  </select>
-                </div>
+              <DepartmentAssigneeMultiSelect
+                departmentId="planning"
+                members={members}
+                selectedIds={assigneeIds}
+                onChange={setAssigneeIds}
+                variant="adaptive"
+                idPrefix="link-task-assignee"
+                emptyMessageAr="لا يوجد أعضاء مضافون لقسم التخطيط حالياً. أضف أعضاء القسم من لوحة الإدارة والأدوار أولاً."
+                emptyMessageEn="No active members are currently assigned to Planning. Assign members in Roles & Permissions."
+              />
+              <div>
+                <label className="block text-xs font-extrabold text-[var(--text)] mb-1">
+                  {pickText(lang, 'الأولوية', 'Priority')}
+                </label>
+                <select
+                  value={priority}
+                  onChange={(e) => setPriority(e.target.value as TaskPriority)}
+                  className={inputClass}
+                >
+                  <option value="high">{priorityLabel('high', lang)}</option>
+                  <option value="medium">{priorityLabel('medium', lang)}</option>
+                  <option value="low">{priorityLabel('low', lang)}</option>
+                </select>
               </div>
               <div className="grid sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
@@ -459,6 +462,7 @@ const HandoffIdeaCard: React.FC<{
   item: IdeaHandoffItem;
   isSelected: boolean;
   linkedTask: DepartmentTask | null;
+  linkedAssigneeNames: string[];
   canManage: boolean;
   memberByName: Map<string, MemberProfile>;
   onToggleSelect: () => void;
@@ -470,6 +474,7 @@ const HandoffIdeaCard: React.FC<{
   item,
   isSelected,
   linkedTask,
+  linkedAssigneeNames,
   canManage,
   memberByName,
   onToggleSelect,
@@ -586,9 +591,9 @@ const HandoffIdeaCard: React.FC<{
                 {isEn ? TASK_STATUS_EN[linkedTask.status] : TASK_STATUS_AR[linkedTask.status]}
               </span>
             )}
-            {linkedTask?.assigneeName && (
+            {linkedAssigneeNames.length > 0 && (
               <span className="text-[11px] font-semibold text-[var(--text)] opacity-70">
-                ({linkedTask.assigneeName})
+                ({linkedAssigneeNames.join('، ')})
               </span>
             )}
           </div>
@@ -762,6 +767,11 @@ export const PlanningInboxSection: React.FC = () => {
     [tasks]
   );
 
+  const planningMembers = useMemo(
+    () => filterDepartmentMembers(members, 'planning'),
+    [members]
+  );
+
   const memberByName = useMemo(() => {
     const map = new Map<string, MemberProfile>();
     for (const m of members) {
@@ -893,15 +903,16 @@ export const PlanningInboxSection: React.FC = () => {
     }
   };
 
-  const resolveLinkedTask = (item: IdeaHandoffItem): DepartmentTask | null => {
+  const resolveLinkedTasks = (item: IdeaHandoffItem): DepartmentTask[] => {
+    if (item.linkedTaskTitle) {
+      const byTitle = planningTasks.filter((t) => t.title === item.linkedTaskTitle);
+      if (byTitle.length > 0) return byTitle;
+    }
     if (item.linkedTaskId) {
       const byId = planningTasks.find((t) => t.id === item.linkedTaskId);
-      if (byId) return byId;
+      if (byId) return [byId];
     }
-    if (item.linkedTaskTitle) {
-      return planningTasks.find((t) => t.title === item.linkedTaskTitle) || null;
-    }
-    return null;
+    return [];
   };
 
   const selectedItems = latest.items.filter((item) => selectedIds.has(item.id));
@@ -1016,12 +1027,18 @@ export const PlanningInboxSection: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {latest.items.map((item) => (
+              {latest.items.map((item) => {
+                const matchedTasks = resolveLinkedTasks(item);
+                const assigneeNames = Array.from(
+                  new Set(matchedTasks.map((t) => t.assigneeName).filter(Boolean))
+                );
+                return (
                 <HandoffIdeaCard
                   key={item.id}
                   item={item}
                   isSelected={selectedIds.has(item.id)}
-                  linkedTask={resolveLinkedTask(item)}
+                  linkedTask={matchedTasks[0] || null}
+                  linkedAssigneeNames={assigneeNames}
                   canManage={canManageInbox}
                   memberByName={memberByName}
                   onToggleSelect={() => toggleSelect(item.id)}
@@ -1036,7 +1053,8 @@ export const PlanningInboxSection: React.FC = () => {
                     showToast(pickText(lang, 'تم فك ارتباط المهمة.', 'Task unlinked.'));
                   }}
                 />
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -1056,7 +1074,7 @@ export const PlanningInboxSection: React.FC = () => {
           <LinkTaskModal
             targetItems={linkTargets}
             planningTasks={planningTasks}
-            members={members}
+            members={planningMembers}
             canCreateNewTask={canCreateNewTask}
             onClose={() => setLinkTargets(null)}
             onLinkExisting={(task) => {

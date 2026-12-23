@@ -186,6 +186,44 @@ export function getAssignedDepartments(
 }
 
 /**
+ * Filters members strictly to active users assigned to the specified department,
+ * excluding non-approved/suspended/banned users and explicit module `none` overrides.
+ * Department heads appear first, then sorted alphabetically in Arabic locale.
+ */
+export function filterDepartmentMembers<
+  T extends Partial<PermissionSubject> & {
+    displayName?: string;
+    approvalStatus?: string;
+    status?: string;
+  },
+>(members: T[], departmentId: DepartmentSlug): T[] {
+  const blockedStatuses = new Set(['pending', 'rejected', 'suspended', 'banned', 'deleted', 'disabled']);
+  const filtered = members.filter((member) => {
+    const approval = String(member.approvalStatus || '').trim().toLowerCase();
+    const status = String(member.status || '').trim().toLowerCase();
+    if (blockedStatuses.has(approval) || blockedStatuses.has(status)) return false;
+
+    if (
+      (departmentId === 'planning' || departmentId === 'ideas') &&
+      member.permissions?.[departmentId] === 'none'
+    ) {
+      return false;
+    }
+
+    return getAssignedDepartments(member).includes(departmentId);
+  });
+
+  const isHeadInDept = (member: Partial<PermissionSubject>): boolean =>
+    Array.isArray(member.headDepartmentIds) && member.headDepartmentIds.includes(departmentId);
+
+  return filtered.sort((a, b) => {
+    const headDiff = Number(isHeadInDept(b)) - Number(isHeadInDept(a));
+    if (headDiff !== 0) return headDiff;
+    return String(a.displayName || '').localeCompare(String(b.displayName || ''), 'ar');
+  });
+}
+
+/**
  * Sanitizes a raw permissions object into a clean UserPermissions map
  * containing only valid enum/boolean values.
  */

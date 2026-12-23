@@ -4,11 +4,12 @@ import { AccessLockedView } from './AccessLockedView';
 import { PlanningInboxSection } from './PlanningInboxSection';
 import { usePortal } from '../context/PortalContext';
 import { pickText, priorityLabel, useLang } from '../lib/i18n';
-import { canCreatePlan, canEditPlan } from '../lib/permissions';
+import { canCreatePlan, canEditPlan, filterDepartmentMembers } from '../lib/permissions';
 import { canAccessDepartment, isAdminUser, isDepartmentHead } from '../lib/rbac';
 import { buildMemberByUidMap } from '../lib/memberIdentity';
+import { DepartmentAssigneeMultiSelect } from './DepartmentAssigneeMultiSelect';
 import { MemberIdentityRow } from './MemberIdentityRow';
-import { createTaskSchema } from '../lib/validation';
+import { createMultiTaskSchema } from '../lib/validation';
 import type { TaskPriority, TaskStatus } from '../types/sagb';
 
 const COLUMNS: Array<{ status: TaskStatus; ar: string; en: string }> = [
@@ -29,7 +30,7 @@ export const PlanningDeptView: React.FC = () => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('medium');
-  const [assigneeId, setAssigneeId] = useState(members[0]?.uid || '');
+  const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   const defaultDueDate = useMemo(
     () => new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
     []
@@ -40,6 +41,10 @@ export const PlanningDeptView: React.FC = () => {
   const lang = useLang();
   const isEn = lang === 'en';
   const memberByUid = useMemo(() => buildMemberByUidMap(members), [members]);
+  const planningMembers = useMemo(
+    () => filterDepartmentMembers(members, 'planning'),
+    [members]
+  );
   if (!canAccessDepartment(currentUser, 'planning')) {
     return <AccessLockedView variant="planning" />;
   }
@@ -52,11 +57,21 @@ export const PlanningDeptView: React.FC = () => {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    const parsed = createTaskSchema.safeParse({
+    if (planningMembers.length === 0) {
+      setError(
+        pickText(
+          lang,
+          'لا يوجد أعضاء مضافون لقسم التخطيط حالياً. أضف أعضاء القسم من لوحة الإدارة والأدوار أولاً.',
+          'No members are currently assigned to the Planning department.'
+        )
+      );
+      return;
+    }
+    const parsed = createMultiTaskSchema.safeParse({
       title,
       description,
       priority,
-      assigneeId: assigneeId || members[0]?.uid || '',
+      assigneeIds,
       dueDate,
     });
     if (!parsed.success) {
@@ -67,6 +82,7 @@ export const PlanningDeptView: React.FC = () => {
     if (ok) {
       setTitle('');
       setDescription('');
+      setAssigneeIds([]);
       setShowForm(false);
     }
   };
@@ -133,41 +149,33 @@ export const PlanningDeptView: React.FC = () => {
                 className="w-full px-3.5 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white focus:border-[#630404]"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="task-assignee" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  {pickText(lang, 'المكلف', 'Assignee')}
-                </label>
-                <select
-                  id="task-assignee"
-                  value={assigneeId || members[0]?.uid || ''}
-                  onChange={(e) => setAssigneeId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white"
-                >
-                  {members.map((m) => (
-                    <option key={m.uid} value={m.uid}>
-                      {m.displayName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="task-priority" className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  {pickText(lang, 'الأولوية', 'Priority')}
-                </label>
-                <select
-                  id="task-priority"
-                  value={priority}
-                  onChange={(e) => setPriority(e.target.value as TaskPriority)}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white"
-                >
-                  <option value="high">{priorityLabel('high', lang)}</option>
-                  <option value="medium">{priorityLabel('medium', lang)}</option>
-                  <option value="low">{priorityLabel('low', lang)}</option>
-                </select>
-              </div>
+            <div>
+              <label htmlFor="task-priority" className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                {pickText(lang, 'الأولوية', 'Priority')}
+              </label>
+              <select
+                id="task-priority"
+                value={priority}
+                onChange={(e) => setPriority(e.target.value as TaskPriority)}
+                className="w-full px-3 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-sm text-white"
+              >
+                <option value="high">{priorityLabel('high', lang)}</option>
+                <option value="medium">{priorityLabel('medium', lang)}</option>
+                <option value="low">{priorityLabel('low', lang)}</option>
+              </select>
             </div>
           </div>
+
+          <DepartmentAssigneeMultiSelect
+            departmentId="planning"
+            members={planningMembers}
+            selectedIds={assigneeIds}
+            onChange={setAssigneeIds}
+            variant="dark"
+            idPrefix="planning-task-assignee"
+            emptyMessageAr="لا يوجد أعضاء مضافون لقسم التخطيط حالياً. أضف أعضاء القسم من لوحة الإدارة والأدوار أولاً."
+            emptyMessageEn="No active members are currently assigned to Planning. Assign members in Roles & Permissions."
+          />
 
           <div className="grid sm:grid-cols-3 gap-4">
             <div className="sm:col-span-2">

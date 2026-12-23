@@ -230,6 +230,17 @@ export const createTaskSchema = z.object({
   dueDate: z.string().trim().max(32),
 });
 
+export const createMultiTaskSchema = z.object({
+  title: z.string().trim().min(2, 'عنوان المهمة مطلوب').max(140),
+  description: z.string().trim().max(1200),
+  priority: z.enum(['high', 'medium', 'low']),
+  assigneeIds: z
+    .array(z.string().trim().min(1).max(128))
+    .min(1, 'اختر عضواً واحداً على الأقل من أعضاء القسم')
+    .max(50, 'الحد الأقصى 50 عضواً في المهمة الواحدة'),
+  dueDate: z.string().trim().max(32),
+});
+
 export const createAnnouncementSchema = z.object({
   title: z.string().trim().min(3, 'عنوان الإعلان مطلوب').max(140),
   body: z.string().trim().min(5, 'نص الإعلان قصير جداً').max(1500),
