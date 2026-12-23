@@ -229,6 +229,17 @@ export interface GeneralAnnouncementDiagnostic {
   firestoreStatus: string;
 }
 
+export interface GeneralAnnouncementRestDiagnostics {
+  projectId: string;
+  callerUidMasked: string;
+  adminDocStatus: number;
+  memberDocStatus: number;
+  bannedDocStatus: number;
+  listStatus: number;
+  runQueryStatus: number;
+  hint: string;
+}
+
 export interface GeneralAnnouncementNotifyResult {
   ok: boolean;
   url: string;
@@ -243,6 +254,7 @@ export interface GeneralAnnouncementNotifyResult {
   eligibilitySummary?: GeneralAnnouncementEligibilitySummary;
   diagnostics?: GeneralAnnouncementDiagnostics;
   diagnostic?: GeneralAnnouncementDiagnostic;
+  restDiagnostics?: GeneralAnnouncementRestDiagnostics;
   skipped: boolean;
   skippedReason?: string;
   errorCode?: string;
@@ -354,6 +366,8 @@ export async function notifyGeneralAnnouncement(input: {
         eligibleCount: resolvedEligibleCount,
         eligibilitySummary: data.eligibilitySummary,
         diagnostics: data.diagnostics,
+        diagnostic: data.diagnostic,
+        restDiagnostics: data.restDiagnostics,
         error: data.error,
       });
       return {
@@ -370,6 +384,7 @@ export async function notifyGeneralAnnouncement(input: {
         eligibilitySummary: data.eligibilitySummary,
         diagnostics: data.diagnostics,
         diagnostic: data.diagnostic,
+        restDiagnostics: data.restDiagnostics,
         skipped: Boolean(data.skipped),
         skippedReason: data.skippedReason,
         errorCode: data.errorCode,
@@ -384,12 +399,16 @@ export async function notifyGeneralAnnouncement(input: {
     const normalizedServerStatus =
       typeof data.serverStatus === 'number' ? data.serverStatus : response.status;
 
-    if (import.meta.env.DEV && (data.eligibilitySummary || data.diagnostics || data.diagnostic)) {
+    if (
+      import.meta.env.DEV &&
+      (data.eligibilitySummary || data.diagnostics || data.diagnostic || data.restDiagnostics)
+    ) {
       console.info('[SAGB Announcements Notify] Eligibility summary:', {
         readMode: normalizedReadMode,
         errorCode: data.errorCode,
         serverStatus: normalizedServerStatus,
         diagnostic: data.diagnostic,
+        restDiagnostics: data.restDiagnostics,
         eligibilitySummary: data.eligibilitySummary,
         diagnostics: data.diagnostics,
       });
@@ -408,6 +427,7 @@ export async function notifyGeneralAnnouncement(input: {
       eligibilitySummary: data.eligibilitySummary,
       diagnostics: data.diagnostics,
       diagnostic: data.diagnostic,
+      restDiagnostics: data.restDiagnostics,
       skipped: Boolean(data.skipped),
       skippedReason: data.skippedReason,
       errorCode: data.errorCode,

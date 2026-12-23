@@ -1273,6 +1273,7 @@ export const ChatView: React.FC = () => {
             result.skippedReason === 'MEMBERS_READ_FORBIDDEN'
           ) {
             const diag = result.diagnostic;
+            const rd = result.restDiagnostics;
             const shortReasonAr = diag
               ? diag.callerApproval === 'missing'
                 ? 'لا توجد وثيقة عضو أو حقل الاعتماد مفقود'
@@ -1301,20 +1302,25 @@ export const ChatView: React.FC = () => {
                 ? `reason: ${diag.firestoreStatus}`
                 : 'verify published Firestore rules'
               : '';
+            const restSummary = rd
+              ? `admin:${rd.adminDocStatus} member:${rd.memberDocStatus} banned:${rd.bannedDocStatus} list:${rd.listStatus} query:${rd.runQueryStatus}`
+              : '';
             console.warn('[SAGB Email] General announcement members read forbidden:', {
               errorCode: result.errorCode,
               skippedReason: result.skippedReason,
               readMode: result.readMode,
               serverStatus: result.serverStatus,
               diagnostic: result.diagnostic,
+              restDiagnostics: result.restDiagnostics,
+              restSummary: restSummary || undefined,
               diagnostics: result.diagnostics,
             });
             showToast(
               effectiveErrorCode
                 ? pickText(
                     lang,
-                    `تم نشر الرسالة — [${effectiveErrorCode}]${shortReasonAr ? ` (${shortReasonAr})` : ''} رُفضت صلاحية قراءة قائمة الأعضاء على السيرفر (HTTP ${result.serverStatus ?? result.status}).`,
-                    `Message posted — [${effectiveErrorCode}]${shortReasonEn ? ` (${shortReasonEn})` : ''} permission denied reading members on the server (HTTP ${result.serverStatus ?? result.status}).`
+                    `تم نشر الرسالة — [${effectiveErrorCode}]${shortReasonAr ? ` (${shortReasonAr})` : ''} رُفضت صلاحية قراءة قائمة الأعضاء على السيرفر (HTTP ${result.serverStatus ?? result.status})${restSummary ? ` | ${restSummary}` : ''}.`,
+                    `Message posted — [${effectiveErrorCode}]${shortReasonEn ? ` (${shortReasonEn})` : ''} permission denied reading members on the server (HTTP ${result.serverStatus ?? result.status})${restSummary ? ` | ${restSummary}` : ''}.`
                   )
                 : pickText(
                     lang,

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   extractEmailFromRecord,
+  maskUidForLogs,
   resolveEligibleAnnouncementRecipients,
 } from '../../src/lib/announcementEligibility.ts';
 import {
@@ -597,6 +598,85 @@ async function listFirestoreCollection(
   return result.docs;
 }
 
+async function runFirestoreMembersQueryWithStatus(
+  idToken: string,
+  maxDocs = 300
+): Promise<{
+  ok: boolean;
+  status: number;
+  docs: Array<{ id: string; data: Record<string, unknown> }>;
+  firestoreStatus?: string;
+  errorMessage?: string;
+}> {
+  const firebaseConfig = loadFirebaseConfig();
+  const limit = Math.max(1, Math.min(300, maxDocs));
+  const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents:runQuery`;
+  const docs: Array<{ id: string; data: Record<string, unknown> }> = [];
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'members' }],
+          limit,
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const errDetail = await parseFirestoreErrorPayload(res);
+      console.warn('[SAGB Firestore REST] runQuery on members failed:', {
+        projectId: firebaseConfig.projectId,
+        databaseId: firebaseConfig.firestoreDatabaseId,
+        status: res.status,
+        firestoreStatus: errDetail.firestoreStatus || undefined,
+        message: errDetail.message || undefined,
+      });
+      return {
+        ok: false,
+        status: res.status,
+        docs,
+        firestoreStatus: errDetail.firestoreStatus,
+        errorMessage: errDetail.message,
+      };
+    }
+
+    const rows = (await res.json()) as Array<{
+      document?: { name?: string; fields?: Record<string, Record<string, unknown>> };
+    }>;
+
+    if (Array.isArray(rows)) {
+      for (const row of rows) {
+        const docItem = row?.document;
+        if (!docItem?.name) continue;
+        const id = docItem.name.split('/').pop() || '';
+        if (!id) continue;
+        docs.push({ id, data: parseFirestoreFields(docItem.fields) });
+      }
+    }
+
+    return { ok: true, status: res.status, docs };
+  } catch (err) {
+    const msg = sanitizeServerLogMessage(err instanceof Error ? err.message : String(err));
+    console.warn('[SAGB Firestore REST] runQuery on members network error:', {
+      projectId: firebaseConfig.projectId,
+      databaseId: firebaseConfig.firestoreDatabaseId,
+      message: msg,
+    });
+    return {
+      ok: false,
+      status: 0,
+      docs,
+      firestoreStatus: 'NETWORK_ERROR',
+      errorMessage: msg,
+    };
+  }
+}
+
 async function getCachedMemberDoc(uid: string, idToken: string): Promise<Record<string, unknown> | null> {
   const cached = memberDocCache.get(uid);
   if (cached !== undefined) return cached;
@@ -776,13 +856,34 @@ export async function handleGeneralAnnouncementNotify(
     serverMemberEmailDirectory.set(authUser.uid, authUser.email);
   }
 
+  const firebaseConfig = loadFirebaseConfig();
   const isBootstrapAdmin = authUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(authUser.email);
-  const [adminMarker, callerMember, generalChannel, callerMute] = await Promise.all([
-    isBootstrapAdmin ? Promise.resolve(null) : fetchFirestoreDoc(`admins/${authUser.uid}`, token),
-    getCachedMemberDoc(authUser.uid, token),
+  const [adminMarkerRes, callerMemberRes, bannedRes, generalChannel, callerMute] = await Promise.all([
+    fetchFirestoreDocWithStatus(`admins/${authUser.uid}`, token, [404]),
+    fetchFirestoreDocWithStatus(`members/${authUser.uid}`, token, [404]),
+    fetchFirestoreDocWithStatus(`banned_users/${authUser.uid}`, token, [404]),
     fetchFirestoreDoc('chat_channels/general', token),
     fetchFirestoreDoc(`chat_channels/general/mutes/${authUser.uid}`, token),
   ]);
+
+  const adminMarker = adminMarkerRes.data;
+  const callerMember = callerMemberRes.data;
+  const adminDocStatus = adminMarkerRes.status;
+  const memberDocStatus = callerMemberRes.status;
+  const bannedDocStatus = bannedRes.status;
+
+  if (callerMember !== null) {
+    memberDocCache.set(authUser.uid, callerMember);
+  }
+
+  console.info('[SAGB /api/announcements/notify] Pre-list REST diagnostics:', {
+    projectId: firebaseConfig.projectId,
+    databaseId: firebaseConfig.firestoreDatabaseId,
+    callerUid: authUser.uid,
+    adminDocStatus,
+    memberDocStatus,
+    bannedDocStatus,
+  });
 
   const roleRaw = String(callerMember?.role || 'member');
   const canReadPrivateDirectory = isBootstrapAdmin || Boolean(adminMarker);
@@ -798,38 +899,46 @@ export async function handleGeneralAnnouncementNotify(
     memberApproval !== 'rejected';
 
   if (!isApprovedMember) {
-    const freshMemberRes = await fetchFirestoreDocWithStatus(`members/${authUser.uid}`, token, [404]);
-    const bannedRes = await fetchFirestoreDocWithStatus(`banned_users/${authUser.uid}`, token, [404]);
-    const effectiveMember = freshMemberRes.data || callerMember;
-    const effectiveRole = String(effectiveMember?.role || roleRaw || 'member');
-    const effectiveApproval = String(effectiveMember?.approvalStatus || memberApproval || '');
-    const effectiveStatus = String(effectiveMember?.status || memberStatus || '').toLowerCase();
     const isBanned =
       Boolean(bannedRes.data) ||
-      effectiveStatus === 'banned' ||
-      effectiveApproval === 'banned';
+      memberStatus === 'banned' ||
+      memberApproval === 'banned';
     const hasAdminMarker = Boolean(adminMarker);
     const firestoreStatus =
-      freshMemberRes.firestoreStatus ||
-      (freshMemberRes.data === null ? 'MEMBER_DOC_NOT_FOUND' : 'CALLER_NOT_APPROVED');
+      callerMemberRes.firestoreStatus ||
+      (callerMemberRes.data === null ? 'MEMBER_DOC_NOT_FOUND' : 'CALLER_NOT_APPROVED');
     const diagnostic = {
       isBootstrapAdmin,
       hasAdminMarker,
-      callerApproval: effectiveApproval || 'missing',
-      callerRole: effectiveRole,
+      callerApproval: memberApproval || 'missing',
+      callerRole: roleRaw,
       firestoreStatus,
+    };
+    const restDiagnostics = {
+      projectId: firebaseConfig.projectId,
+      callerUidMasked: maskUidForLogs(authUser.uid),
+      adminDocStatus,
+      memberDocStatus,
+      bannedDocStatus,
+      listStatus: 0,
+      runQueryStatus: 0,
+      hint: 'verify_firebase_rules_deployed_and_token_claims',
     };
 
     console.warn('[SAGB /api/announcements/notify] Caller blocked before members list:', {
+      projectId: firebaseConfig.projectId,
       uid: authUser.uid,
       emailVerified: authUser.emailVerified,
       isBootstrapAdmin,
       hasAdminMarker,
-      approvalStatus: effectiveApproval || 'missing',
-      role: effectiveRole,
+      approvalStatus: memberApproval || 'missing',
+      role: roleRaw,
       isBanned,
-      firestoreErrorStatus: freshMemberRes.firestoreStatus || firestoreStatus,
-      firestoreErrorMessage: freshMemberRes.errorMessage || 'caller_not_approved',
+      adminDocStatus,
+      memberDocStatus,
+      bannedDocStatus,
+      firestoreErrorStatus: callerMemberRes.firestoreStatus || firestoreStatus,
+      firestoreErrorMessage: callerMemberRes.errorMessage || 'caller_not_approved',
     });
 
     sendJsonResponse(res, 403, {
@@ -838,10 +947,12 @@ export async function handleGeneralAnnouncementNotify(
       errorCode: 'MEMBERS_READ_FORBIDDEN',
       serverStatus: 403,
       diagnostic,
+      restDiagnostics,
       sent: 0,
       failed: 0,
       recipientCount: 0,
-      skipped: false,
+      skipped: true,
+      skippedReason: 'MEMBERS_READ_FORBIDDEN',
       error: 'حسابك غير مصرّح له بإرسال إشعارات في قناة العام.',
     });
     return;
@@ -906,91 +1017,128 @@ export async function handleGeneralAnnouncementNotify(
       !(process.env.RESEND_API_KEY || '').trim();
 
     const membersListResult = await listFirestoreCollectionWithStatus('members', token, 300);
+    let allMembers = membersListResult.docs;
+    let runQueryStatus = 0;
+
     if (!membersListResult.ok && membersListResult.docs.length === 0) {
-      const emptyDiagnostics = {
-        totalMembers: 0,
-        withEmail: 0,
-        excludedByStatus: 0,
-        excludedByOptOut: 0,
-        excludedSelf: 0,
-        eligibleCount: 0,
-      };
-      const isAuthInvalid = membersListResult.status === 401;
-      const isForbidden = membersListResult.status === 403;
-      const errorCode = isAuthInvalid
-        ? 'MEMBERS_AUTH_INVALID'
-        : isForbidden
-        ? 'MEMBERS_READ_FORBIDDEN'
-        : membersListResult.firestoreStatus || 'MEMBERS_READ_FAILED';
-      const skippedReason = isAuthInvalid
-        ? 'MEMBERS_AUTH_INVALID'
-        : isForbidden
-        ? 'MEMBERS_READ_FORBIDDEN'
-        : 'MEMBERS_READ_FAILED';
+      let resolvedErrorStatus = membersListResult.status;
+      let resolvedFirestoreStatus = membersListResult.firestoreStatus;
+      let resolvedErrorMessage = membersListResult.errorMessage;
+      let recoveredViaRunQuery = false;
 
-      // Fetch live caller member & banned_users status for exact diagnosis (no email/token logged)
-      const [freshMemberRes, bannedRes] = await Promise.all([
-        callerMember
-          ? Promise.resolve({
-              status: 200,
-              data: callerMember,
-              firestoreStatus: undefined,
-              errorMessage: undefined,
-            })
-          : fetchFirestoreDocWithStatus(`members/${authUser.uid}`, token, [404]),
-        fetchFirestoreDocWithStatus(`banned_users/${authUser.uid}`, token, [404]),
-      ]);
-      const effectiveMember = freshMemberRes.data || callerMember;
-      const effectiveRole = String(effectiveMember?.role || roleRaw || 'member');
-      const effectiveApproval = String(effectiveMember?.approvalStatus || memberApproval || '');
-      const effectiveStatus = String(effectiveMember?.status || memberStatus || '').toLowerCase();
-      const isBanned =
-        Boolean(bannedRes.data) ||
-        effectiveStatus === 'banned' ||
-        effectiveApproval === 'banned';
-      const hasAdminMarker = Boolean(adminMarker);
-      const firestoreErrorStatus =
-        membersListResult.firestoreStatus ||
-        (isForbidden ? 'PERMISSION_DENIED' : isAuthInvalid ? 'UNAUTHENTICATED' : '');
-      const firestoreErrorMessage = membersListResult.errorMessage || '';
-      const diagnostic = {
-        isBootstrapAdmin,
-        hasAdminMarker,
-        callerApproval: effectiveApproval || 'missing',
-        callerRole: effectiveRole,
-        firestoreStatus: firestoreErrorStatus,
-      };
+      if (membersListResult.status === 403) {
+        const runQueryResult = await runFirestoreMembersQueryWithStatus(token, 300);
+        runQueryStatus = runQueryResult.status;
+        if (runQueryResult.ok) {
+          allMembers = runQueryResult.docs;
+          recoveredViaRunQuery = true;
+          console.info('[SAGB /api/announcements/notify] runQuery fallback succeeded after list 403:', {
+            readMode,
+            projectId: firebaseConfig.projectId,
+            callerUid: authUser.uid,
+            adminDocStatus,
+            memberDocStatus,
+            bannedDocStatus,
+            listStatus: membersListResult.status,
+            runQueryStatus: runQueryResult.status,
+            docsCount: allMembers.length,
+          });
+        } else {
+          resolvedErrorStatus = runQueryResult.status || membersListResult.status;
+          resolvedFirestoreStatus = runQueryResult.firestoreStatus || membersListResult.firestoreStatus;
+          resolvedErrorMessage = runQueryResult.errorMessage || membersListResult.errorMessage;
+        }
+      }
 
-      console.warn('[SAGB /api/announcements/notify] Failed to list members collection:', {
-        uid: authUser.uid,
-        emailVerified: authUser.emailVerified,
-        isBootstrapAdmin,
-        hasAdminMarker,
-        approvalStatus: effectiveApproval || 'missing',
-        role: effectiveRole,
-        isBanned,
-        firestoreErrorStatus,
-        firestoreErrorMessage,
-      });
-      sendJsonResponse(res, 200, {
-        ok: true,
-        sent: 0,
-        failed: 0,
-        recipientCount: 0,
-        eligibleCount: 0,
-        totalMembersRead: 0,
-        readMode,
-        errorCode,
-        serverStatus: membersListResult.status,
-        diagnostic,
-        ...(isDiagnosticMode ? { diagnostics: emptyDiagnostics } : {}),
-        skipped: true,
-        skippedReason,
-      });
-      return;
+      if (!recoveredViaRunQuery) {
+        const emptyDiagnostics = {
+          totalMembers: 0,
+          withEmail: 0,
+          excludedByStatus: 0,
+          excludedByOptOut: 0,
+          excludedSelf: 0,
+          eligibleCount: 0,
+        };
+        const isAuthInvalid =
+          membersListResult.status === 401 || resolvedErrorStatus === 401;
+        const isForbidden =
+          membersListResult.status === 403 || resolvedErrorStatus === 403;
+        const errorCode = isAuthInvalid
+          ? 'MEMBERS_AUTH_INVALID'
+          : isForbidden
+          ? 'MEMBERS_READ_FORBIDDEN'
+          : resolvedFirestoreStatus || 'MEMBERS_READ_FAILED';
+        const skippedReason = isAuthInvalid
+          ? 'MEMBERS_AUTH_INVALID'
+          : isForbidden
+          ? 'MEMBERS_READ_FORBIDDEN'
+          : 'MEMBERS_READ_FAILED';
+
+        const isBanned =
+          Boolean(bannedRes.data) ||
+          memberStatus === 'banned' ||
+          memberApproval === 'banned';
+        const hasAdminMarker = Boolean(adminMarker);
+        const firestoreErrorStatus =
+          resolvedFirestoreStatus ||
+          (isForbidden ? 'PERMISSION_DENIED' : isAuthInvalid ? 'UNAUTHENTICATED' : '');
+        const firestoreErrorMessage = resolvedErrorMessage || '';
+        const diagnostic = {
+          isBootstrapAdmin,
+          hasAdminMarker,
+          callerApproval: memberApproval || 'missing',
+          callerRole: roleRaw,
+          firestoreStatus: firestoreErrorStatus,
+        };
+        const restDiagnostics = {
+          projectId: firebaseConfig.projectId,
+          callerUidMasked: maskUidForLogs(authUser.uid),
+          adminDocStatus,
+          memberDocStatus,
+          bannedDocStatus,
+          listStatus: membersListResult.status,
+          runQueryStatus,
+          hint: 'verify_firebase_rules_deployed_and_token_claims',
+        };
+        const httpResponseStatus = isForbidden ? 403 : isAuthInvalid ? 401 : 200;
+
+        console.warn('[SAGB /api/announcements/notify] Failed to list members collection:', {
+          projectId: firebaseConfig.projectId,
+          uid: authUser.uid,
+          emailVerified: authUser.emailVerified,
+          isBootstrapAdmin,
+          hasAdminMarker,
+          approvalStatus: memberApproval || 'missing',
+          role: roleRaw,
+          isBanned,
+          adminDocStatus,
+          memberDocStatus,
+          bannedDocStatus,
+          listStatus: membersListResult.status,
+          runQueryStatus,
+          firestoreErrorStatus,
+          firestoreErrorMessage,
+        });
+        sendJsonResponse(res, httpResponseStatus, {
+          ok: isForbidden || isAuthInvalid ? false : true,
+          sent: 0,
+          failed: 0,
+          recipientCount: 0,
+          eligibleCount: 0,
+          totalMembersRead: 0,
+          readMode,
+          errorCode,
+          serverStatus: isForbidden ? 403 : resolvedErrorStatus,
+          diagnostic,
+          restDiagnostics,
+          ...(isDiagnosticMode ? { diagnostics: emptyDiagnostics } : {}),
+          skipped: true,
+          skippedReason,
+        });
+        return;
+      }
     }
 
-    const allMembers = membersListResult.docs;
     let privateInfoDeniedCount = 0;
 
     const resolution = await resolveEligibleAnnouncementRecipients({
