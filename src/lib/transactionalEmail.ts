@@ -221,6 +221,14 @@ export interface GeneralAnnouncementEligibilitySummary {
   diagnostics?: GeneralAnnouncementDiagnostics;
 }
 
+export interface GeneralAnnouncementDiagnostic {
+  isBootstrapAdmin: boolean;
+  hasAdminMarker: boolean;
+  callerApproval: string;
+  callerRole: string;
+  firestoreStatus: string;
+}
+
 export interface GeneralAnnouncementNotifyResult {
   ok: boolean;
   url: string;
@@ -234,6 +242,7 @@ export interface GeneralAnnouncementNotifyResult {
   totalMembersRead?: number;
   eligibilitySummary?: GeneralAnnouncementEligibilitySummary;
   diagnostics?: GeneralAnnouncementDiagnostics;
+  diagnostic?: GeneralAnnouncementDiagnostic;
   skipped: boolean;
   skippedReason?: string;
   errorCode?: string;
@@ -360,6 +369,7 @@ export async function notifyGeneralAnnouncement(input: {
         totalMembersRead: data.totalMembersRead,
         eligibilitySummary: data.eligibilitySummary,
         diagnostics: data.diagnostics,
+        diagnostic: data.diagnostic,
         skipped: Boolean(data.skipped),
         skippedReason: data.skippedReason,
         errorCode: data.errorCode,
@@ -374,11 +384,12 @@ export async function notifyGeneralAnnouncement(input: {
     const normalizedServerStatus =
       typeof data.serverStatus === 'number' ? data.serverStatus : response.status;
 
-    if (import.meta.env.DEV && (data.eligibilitySummary || data.diagnostics)) {
+    if (import.meta.env.DEV && (data.eligibilitySummary || data.diagnostics || data.diagnostic)) {
       console.info('[SAGB Announcements Notify] Eligibility summary:', {
         readMode: normalizedReadMode,
         errorCode: data.errorCode,
         serverStatus: normalizedServerStatus,
+        diagnostic: data.diagnostic,
         eligibilitySummary: data.eligibilitySummary,
         diagnostics: data.diagnostics,
       });
@@ -396,6 +407,7 @@ export async function notifyGeneralAnnouncement(input: {
       totalMembersRead: data.totalMembersRead,
       eligibilitySummary: data.eligibilitySummary,
       diagnostics: data.diagnostics,
+      diagnostic: data.diagnostic,
       skipped: Boolean(data.skipped),
       skippedReason: data.skippedReason,
       errorCode: data.errorCode,

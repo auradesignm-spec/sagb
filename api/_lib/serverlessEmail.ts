@@ -798,11 +798,46 @@ export async function handleGeneralAnnouncementNotify(
     memberApproval !== 'rejected';
 
   if (!isApprovedMember) {
+    const freshMemberRes = await fetchFirestoreDocWithStatus(`members/${authUser.uid}`, token, [404]);
+    const bannedRes = await fetchFirestoreDocWithStatus(`banned_users/${authUser.uid}`, token, [404]);
+    const effectiveMember = freshMemberRes.data || callerMember;
+    const effectiveRole = String(effectiveMember?.role || roleRaw || 'member');
+    const effectiveApproval = String(effectiveMember?.approvalStatus || memberApproval || '');
+    const effectiveStatus = String(effectiveMember?.status || memberStatus || '').toLowerCase();
+    const isBanned =
+      Boolean(bannedRes.data) ||
+      effectiveStatus === 'banned' ||
+      effectiveApproval === 'banned';
+    const hasAdminMarker = Boolean(adminMarker);
+    const firestoreStatus =
+      freshMemberRes.firestoreStatus ||
+      (freshMemberRes.data === null ? 'MEMBER_DOC_NOT_FOUND' : 'CALLER_NOT_APPROVED');
+    const diagnostic = {
+      isBootstrapAdmin,
+      hasAdminMarker,
+      callerApproval: effectiveApproval || 'missing',
+      callerRole: effectiveRole,
+      firestoreStatus,
+    };
+
+    console.warn('[SAGB /api/announcements/notify] Caller blocked before members list:', {
+      uid: authUser.uid,
+      emailVerified: authUser.emailVerified,
+      isBootstrapAdmin,
+      hasAdminMarker,
+      approvalStatus: effectiveApproval || 'missing',
+      role: effectiveRole,
+      isBanned,
+      firestoreErrorStatus: freshMemberRes.firestoreStatus || firestoreStatus,
+      firestoreErrorMessage: freshMemberRes.errorMessage || 'caller_not_approved',
+    });
+
     sendJsonResponse(res, 403, {
       ok: false,
       readMode,
       errorCode: 'MEMBERS_READ_FORBIDDEN',
       serverStatus: 403,
+      diagnostic,
       sent: 0,
       failed: 0,
       recipientCount: 0,
@@ -893,18 +928,49 @@ export async function handleGeneralAnnouncementNotify(
         ? 'MEMBERS_READ_FORBIDDEN'
         : 'MEMBERS_READ_FAILED';
 
-      console.warn('[SAGB /api/announcements/notify] Failed to list members collection:', {
-        readMode,
-        status: membersListResult.status,
-        errorCode,
-        firestoreStatus: membersListResult.firestoreStatus || undefined,
-        message: membersListResult.errorMessage || undefined,
+      // Fetch live caller member & banned_users status for exact diagnosis (no email/token logged)
+      const [freshMemberRes, bannedRes] = await Promise.all([
+        callerMember
+          ? Promise.resolve({
+              status: 200,
+              data: callerMember,
+              firestoreStatus: undefined,
+              errorMessage: undefined,
+            })
+          : fetchFirestoreDocWithStatus(`members/${authUser.uid}`, token, [404]),
+        fetchFirestoreDocWithStatus(`banned_users/${authUser.uid}`, token, [404]),
+      ]);
+      const effectiveMember = freshMemberRes.data || callerMember;
+      const effectiveRole = String(effectiveMember?.role || roleRaw || 'member');
+      const effectiveApproval = String(effectiveMember?.approvalStatus || memberApproval || '');
+      const effectiveStatus = String(effectiveMember?.status || memberStatus || '').toLowerCase();
+      const isBanned =
+        Boolean(bannedRes.data) ||
+        effectiveStatus === 'banned' ||
+        effectiveApproval === 'banned';
+      const hasAdminMarker = Boolean(adminMarker);
+      const firestoreErrorStatus =
+        membersListResult.firestoreStatus ||
+        (isForbidden ? 'PERMISSION_DENIED' : isAuthInvalid ? 'UNAUTHENTICATED' : '');
+      const firestoreErrorMessage = membersListResult.errorMessage || '';
+      const diagnostic = {
         isBootstrapAdmin,
-        hasAdminMarker: Boolean(adminMarker),
-        callerRole: roleRaw,
-        callerApproval: memberApproval || 'missing',
-        canReadPrivateDirectory,
-        diagnostics: emptyDiagnostics,
+        hasAdminMarker,
+        callerApproval: effectiveApproval || 'missing',
+        callerRole: effectiveRole,
+        firestoreStatus: firestoreErrorStatus,
+      };
+
+      console.warn('[SAGB /api/announcements/notify] Failed to list members collection:', {
+        uid: authUser.uid,
+        emailVerified: authUser.emailVerified,
+        isBootstrapAdmin,
+        hasAdminMarker,
+        approvalStatus: effectiveApproval || 'missing',
+        role: effectiveRole,
+        isBanned,
+        firestoreErrorStatus,
+        firestoreErrorMessage,
       });
       sendJsonResponse(res, 200, {
         ok: true,
@@ -916,6 +982,7 @@ export async function handleGeneralAnnouncementNotify(
         readMode,
         errorCode,
         serverStatus: membersListResult.status,
+        diagnostic,
         ...(isDiagnosticMode ? { diagnostics: emptyDiagnostics } : {}),
         skipped: true,
         skippedReason,

@@ -1272,19 +1272,49 @@ export const ChatView: React.FC = () => {
             effectiveErrorCode === 'MEMBERS_READ_FORBIDDEN' ||
             result.skippedReason === 'MEMBERS_READ_FORBIDDEN'
           ) {
+            const diag = result.diagnostic;
+            const shortReasonAr = diag
+              ? diag.callerApproval === 'missing'
+                ? 'لا توجد وثيقة عضو أو حقل الاعتماد مفقود'
+                : !diag.isBootstrapAdmin &&
+                  !diag.hasAdminMarker &&
+                  diag.callerRole === 'admin' &&
+                  diag.callerApproval !== 'approved'
+                ? `دور admin بدون admins/${'uid'} أو اعتماد (${diag.callerApproval})`
+                : diag.callerApproval !== 'approved' && !diag.isBootstrapAdmin && !diag.hasAdminMarker
+                ? `حالة الاعتماد: ${diag.callerApproval}`
+                : diag.firestoreStatus
+                ? `السبب: ${diag.firestoreStatus}`
+                : 'تأكد من نشر أحدث قواعد Firestore'
+              : '';
+            const shortReasonEn = diag
+              ? diag.callerApproval === 'missing'
+                ? 'member doc or approvalStatus missing'
+                : !diag.isBootstrapAdmin &&
+                  !diag.hasAdminMarker &&
+                  diag.callerRole === 'admin' &&
+                  diag.callerApproval !== 'approved'
+                ? `admin role without admin marker or approval (${diag.callerApproval})`
+                : diag.callerApproval !== 'approved' && !diag.isBootstrapAdmin && !diag.hasAdminMarker
+                ? `approvalStatus: ${diag.callerApproval}`
+                : diag.firestoreStatus
+                ? `reason: ${diag.firestoreStatus}`
+                : 'verify published Firestore rules'
+              : '';
             console.warn('[SAGB Email] General announcement members read forbidden:', {
               errorCode: result.errorCode,
               skippedReason: result.skippedReason,
               readMode: result.readMode,
               serverStatus: result.serverStatus,
+              diagnostic: result.diagnostic,
               diagnostics: result.diagnostics,
             });
             showToast(
               effectiveErrorCode
                 ? pickText(
                     lang,
-                    `تم نشر الرسالة — [${effectiveErrorCode}] رُفضت صلاحية قراءة قائمة الأعضاء على السيرفر (HTTP ${result.serverStatus ?? result.status}).`,
-                    `Message posted — [${effectiveErrorCode}] permission denied reading members on the server (HTTP ${result.serverStatus ?? result.status}).`
+                    `تم نشر الرسالة — [${effectiveErrorCode}]${shortReasonAr ? ` (${shortReasonAr})` : ''} رُفضت صلاحية قراءة قائمة الأعضاء على السيرفر (HTTP ${result.serverStatus ?? result.status}).`,
+                    `Message posted — [${effectiveErrorCode}]${shortReasonEn ? ` (${shortReasonEn})` : ''} permission denied reading members on the server (HTTP ${result.serverStatus ?? result.status}).`
                   )
                 : pickText(
                     lang,
