@@ -25,6 +25,7 @@ import {
 import { pickText, useLang } from '../lib/i18n';
 import { canEditModule, canViewModule, isTopManagement } from '../lib/permissions';
 import { generateSafeId } from '../lib/rbac';
+import { sendPrivateEventMessage } from '../lib/eventDispatch';
 import {
   TRANSACTIONAL_EMAIL_SENT_TOAST_AR,
   dispatchTransactionalEmailNotification,
@@ -206,8 +207,32 @@ export const AdminIncidentsView: React.FC = () => {
       setActionTaken('');
       showToast(pickText(lang, 'تم تسجيل التنبيه الإداري بنجاح.', 'Incident alert created.'), 'success');
 
-      // Fire-and-forget transactional email notification
+      // Fire-and-forget private DM + transactional email notification (strictly private, never public)
       void (async () => {
+        const severityLabel =
+          INCIDENT_SEVERITY_META[parsed.data.severity]?.ar || parsed.data.severity;
+        const categoryLabel = INCIDENT_CATEGORY_LABELS[parsed.data.category].ar;
+        const dmLines = [
+          `⚠️ تنبيه إداري رسمي — ${categoryLabel}`,
+          `مستوى الخطورة: ${severityLabel}`,
+          parsed.data.description ? `التفاصيل: ${parsed.data.description}` : '',
+          parsed.data.actionTaken ? `الإجراء المتخذ: ${parsed.data.actionTaken}` : '',
+          `صادر عن: ${currentUser.displayName}`,
+        ]
+          .filter(Boolean)
+          .join('\n');
+        if (sessionMode === 'firebase') {
+          void sendPrivateEventMessage({
+            sender: currentUser,
+            recipient: {
+              uid: parsed.data.targetUserId,
+              displayName: targetMember?.displayName || 'عضو ساجب',
+              photoURL: targetMember?.photoURL,
+            },
+            text: dmLines,
+          });
+        }
+
         try {
           const email =
             targetMember?.email || (await resolveMemberEmail(parsed.data.targetUserId));
@@ -217,14 +242,12 @@ export const AdminIncidentsView: React.FC = () => {
             });
             return;
           }
-          const severityLabel =
-            INCIDENT_SEVERITY_META[parsed.data.severity]?.ar || parsed.data.severity;
           const res = await dispatchTransactionalEmailNotification({
             to: email,
             eventType: 'warning_issued',
             memberName: targetMember?.displayName || 'عضو ساجب',
             details: {
-              title: INCIDENT_CATEGORY_LABELS[parsed.data.category].ar,
+              title: categoryLabel,
               severity: severityLabel,
               reason: parsed.data.description,
               actionTaken: parsed.data.actionTaken,

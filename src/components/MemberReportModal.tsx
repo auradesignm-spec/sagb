@@ -23,6 +23,7 @@ import {
 import { pickText, useLang } from '../lib/i18n';
 import { isTopManagement } from '../lib/permissions';
 import { generateSafeId } from '../lib/rbac';
+import { dispatchTransactionalEmailBroadcast } from '../lib/transactionalEmail';
 import type { MemberReport, MemberReportCategory } from '../types/sagb';
 
 interface MemberReportModalProps {
@@ -156,6 +157,22 @@ export const MemberReportModal: React.FC<MemberReportModalProps> = ({ open, onCl
             });
           })
         );
+
+        // Fire-and-forget confidential email broadcast to executives/admins (strictly respects anonymity)
+        void dispatchTransactionalEmailBroadcast({
+          eventType: 'report_submitted',
+          scope: 'executives',
+          excludeSender: true,
+          details: {
+            title: MEMBER_REPORT_CATEGORY_LABELS[parsed.data.category].ar,
+            status: parsed.data.isAnonymous
+              ? 'هوية مخفية'
+              : (currentUser.displayName || 'عضو ساجب').slice(0, 80),
+            reason: parsed.data.subject || 'بلاغ للإدارة العليا',
+            notes: 'يرجى مراجعة تفاصيل البلاغ الكاملة من لوحة الإدارة العليا.',
+            date: new Date().toISOString(),
+          },
+        });
       }
 
       if (!parsed.data.isAnonymous) {

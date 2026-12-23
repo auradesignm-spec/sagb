@@ -1232,7 +1232,17 @@ service cloud.firestore {
           (incoming().type == 'ON_LEAVE_REQUEST_SUBMITTED' && isApprovedMember() && incoming().link == 'admin-leaves' && incoming().recipientId != request.auth.uid && (
             exists(/databases/$(database)/documents/admins/$(incoming().recipientId)) ||
             (exists(/databases/$(database)/documents/members/$(incoming().recipientId)) && get(/databases/$(database)/documents/members/$(incoming().recipientId)).data.role == 'admin')
-          ))
+          )) ||
+          (incoming().type == 'ON_DM_MESSAGE' && isApprovedMember() && incoming().link == 'messages' && incoming().recipientId != request.auth.uid && exists(/databases/$(database)/documents/members/$(incoming().recipientId))) ||
+          (incoming().type == 'ON_MEMBER_REPORT' && isApprovedMember() && incoming().link == 'executive' && incoming().recipientId != request.auth.uid && (
+            exists(/databases/$(database)/documents/admins/$(incoming().recipientId)) ||
+            (exists(/databases/$(database)/documents/members/$(incoming().recipientId)) && get(/databases/$(database)/documents/members/$(incoming().recipientId)).data.role in ['admin', 'executive'])
+          )) ||
+          (incoming().type == 'ON_ADMIN_INCIDENT' && isApprovedMember() && incoming().link == 'admin-incidents' && incoming().recipientId != request.auth.uid && (
+            exists(/databases/$(database)/documents/admins/$(incoming().recipientId)) ||
+            (exists(/databases/$(database)/documents/members/$(incoming().recipientId)) && get(/databases/$(database)/documents/members/$(incoming().recipientId)).data.role in ['admin', 'executive'])
+          )) ||
+          (incoming().type == 'ON_EVENT_CREATED' && isApprovedMember() && hasDeptAccess('management') && incoming().link == 'events' && incoming().recipientId != request.auth.uid && exists(/databases/$(database)/documents/members/$(incoming().recipientId)))
         );
       allow update: if isVerified() && isValidId(notifId) && isValidNotification(incoming()) &&
         existing().recipientId == request.auth.uid &&

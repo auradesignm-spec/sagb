@@ -10,6 +10,7 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   startAfter,
   where,
   writeBatch,
@@ -28,6 +29,7 @@ import {
 import { pickText, useLang } from '../lib/i18n';
 import { canUseDm } from '../lib/permissions';
 import { generateSafeId } from '../lib/rbac';
+import { dispatchTransactionalEmailNotification } from '../lib/transactionalEmail';
 import type { DmMessage } from '../types/sagb';
 import { AccessLockedView } from './AccessLockedView';
 import { AvatarWithFlame } from './AvatarWithFlame';
@@ -58,7 +60,7 @@ function normalizeLastReadAt(raw: unknown): Record<string, string> {
 }
 
 export const DirectMessagesView: React.FC = () => {
-  const { currentUser, members, sessionMode, authReady, showToast } = usePortal();
+  const { currentUser, members, sessionMode, authReady, showToast, resolveMemberEmail } = usePortal();
   const lang = useLang();
   const isEn = lang === 'en';
   const isVisible = usePageVisible();
@@ -523,6 +525,48 @@ export const DirectMessagesView: React.FC = () => {
             },
           },
         }));
+
+        // Fire-and-forget in-app ON_DM_MESSAGE notification + email notification to peer
+        const peerUid = activePeer.uid;
+        const peerName = activePeer.displayName || 'عضو ساجب';
+        const peerEmailKnown = activePeer.email;
+        const msgPreview = parsed.data.text.slice(0, 300);
+        const senderName = (currentUser.displayName || 'عضو').slice(0, 80);
+
+        void (async () => {
+          try {
+            const notifId = generateSafeId('notif');
+            await setDoc(doc(db, 'notifications', notifId), {
+              id: notifId,
+              recipientId: peerUid,
+              type: 'ON_DM_MESSAGE',
+              title: `رسالة خاصة جديدة من ${senderName}`.slice(0, 120),
+              message: msgPreview.slice(0, 400),
+              read: false,
+              link: 'messages',
+              createdAt: serverTimestamp(),
+            });
+          } catch {
+            // Non-blocking notification failure
+          }
+
+          try {
+            const email = peerEmailKnown || (await resolveMemberEmail(peerUid));
+            if (!email) return;
+            await dispatchTransactionalEmailNotification({
+              to: email,
+              eventType: 'dm_message',
+              memberName: peerName,
+              details: {
+                adminName: senderName,
+                notes: msgPreview,
+                date: nowIso,
+              },
+            });
+          } catch (emailErr) {
+            console.error('[SAGB Email] Failed to send DM email:', emailErr);
+          }
+        })();
       } else {
         setMessages((prev) => [
           ...prev,

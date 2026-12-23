@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { escapeHtml, formatMuscatDateTime } from './email.ts';
+import { EMAIL_BATCH_SIZE, chunkRecipients, escapeHtml, formatMuscatDateTime } from './email.ts';
 
 export const TRANSACTIONAL_EMAIL_EVENTS = [
   'idea_status',
@@ -8,6 +8,16 @@ export const TRANSACTIONAL_EMAIL_EVENTS = [
   'points_updated',
   'warning_issued',
   'join_status',
+  'dm_message',
+  'chat_mention',
+  'chat_announcement',
+  'announcement_created',
+  'event_created',
+  'idea_featured',
+  'task_assigned',
+  'leave_submitted',
+  'report_submitted',
+  'account_moderation',
 ] as const;
 
 export type TransactionalEmailEventType = (typeof TRANSACTIONAL_EMAIL_EVENTS)[number];
@@ -26,6 +36,9 @@ export interface TransactionalEmailDetails {
   severity?: string;
   actionTaken?: string;
   adminName?: string;
+  channelName?: string;
+  locationOrLink?: string;
+  priority?: string;
 }
 
 export interface TransactionalEmailPayload {
@@ -38,6 +51,16 @@ export interface TransactionalEmailPayload {
 export interface TransactionalEmailSendResult {
   ok: boolean;
   id?: string;
+  skipped: boolean;
+  skippedReason?: string;
+  error?: string;
+}
+
+export interface TransactionalBroadcastResult {
+  ok: boolean;
+  sent: number;
+  failed: number;
+  recipientCount: number;
   skipped: boolean;
   skippedReason?: string;
   error?: string;
@@ -60,6 +83,9 @@ export const transactionalEmailDetailsSchema = z
     severity: safeText(80),
     actionTaken: safeText(1000),
     adminName: safeText(120),
+    channelName: safeText(100),
+    locationOrLink: safeText(500),
+    priority: safeText(60),
   })
   .strict();
 
@@ -72,13 +98,32 @@ export const transactionalEmailBodySchema = z
   })
   .strict();
 
+export const BROADCAST_SCOPES = [
+  'all',
+  'admins',
+  'executives',
+  'management',
+  'planning',
+  'ideas',
+  'specific_uids',
+] as const;
+
+export type BroadcastScope = (typeof BROADCAST_SCOPES)[number];
+
+export const transactionalBroadcastBodySchema = z
+  .object({
+    eventType: z.enum(TRANSACTIONAL_EMAIL_EVENTS),
+    scope: z.enum(BROADCAST_SCOPES),
+    recipientUids: z.array(z.string().trim().min(1).max(128)).max(100).optional().default([]),
+    excludeSender: z.boolean().optional().default(true),
+    details: transactionalEmailDetailsSchema.default({}),
+  })
+  .strict();
+
 interface EventTheme {
   categoryLabel: string;
   headline: string;
   intro: string;
-  badgeBg: string;
-  badgeText: string;
-  badgeBorder: string;
   accentColor: string;
 }
 
@@ -89,9 +134,13 @@ function getEventTheme(eventType: TransactionalEmailEventType): EventTheme {
         categoryLabel: 'قسم الأفكار',
         headline: 'تحديث وتقييم فكرتك في ساجب',
         intro: 'تمت مراجعة فكرتك وتحديث حالتها من قبل فريق المراجعة والإدارة. إليك ملخص التفاصيل:',
-        badgeBg: '#FAF5E6',
-        badgeText: '#7C5E08',
-        badgeBorder: '#D4AF37',
+        accentColor: '#5A0A0E',
+      };
+    case 'idea_featured':
+      return {
+        categoryLabel: 'أبرز الأفكار',
+        headline: 'تم اختيار فكرتك ضمن أبرز الأفكار',
+        intro: 'تهانينا! نالت فكرتك تميزاً وتم إدراجها ضمن قائمة أبرز الأفكار المعتمدة للتقارير الرسمية في ساجب:',
         accentColor: '#5A0A0E',
       };
     case 'plan_status':
@@ -99,19 +148,27 @@ function getEventTheme(eventType: TransactionalEmailEventType): EventTheme {
         categoryLabel: 'قسم التخطيط',
         headline: 'تحديث حالة خطة / مهمة',
         intro: 'طرأ تحديث جديد على حالة إحدى الخطط أو المهام المرتبطة بك في بوابة ساجب:',
-        badgeBg: '#FDF2F2',
-        badgeText: '#5A0A0E',
-        badgeBorder: '#E9C5C7',
         accentColor: '#6E0C12',
+      };
+    case 'task_assigned':
+      return {
+        categoryLabel: 'مهمة جديدة',
+        headline: 'تم إسناد مهمة جديدة إليك',
+        intro: 'تمت إضافة مهمة جديدة وإسنادها لك ضمن لوحة التخطيط في بوابة ساجب:',
+        accentColor: '#5A0A0E',
       };
     case 'leave_status':
       return {
         categoryLabel: 'طلبات الإجازة',
         headline: 'قرار الإدارة بشأن طلب إجازتك',
         intro: 'قامت إدارة وكالة ساجب بمراجعة طلب الإجازة الخاص بك وإصدار القرار التالي:',
-        badgeBg: '#FAF5E6',
-        badgeText: '#7C5E08',
-        badgeBorder: '#D4AF37',
+        accentColor: '#5A0A0E',
+      };
+    case 'leave_submitted':
+      return {
+        categoryLabel: 'إشعار للإدارة',
+        headline: 'طلب إجازة جديد بانتظار المراجعة',
+        intro: 'قام أحد أعضاء وكالة ساجب برفع طلب إجازة جديد وهو الآن بانتظار قرار الإدارة:',
         accentColor: '#5A0A0E',
       };
     case 'points_updated':
@@ -119,9 +176,6 @@ function getEventTheme(eventType: TransactionalEmailEventType): EventTheme {
         categoryLabel: 'النقاط والترتيب',
         headline: 'تحديث رصيد نقاطك في ساجب',
         intro: 'تم تسجيل حركة جديدة على رصيد نقاطك ضمن سجل النقاط الرسمي في بوابة ساجب:',
-        badgeBg: '#FAF5E6',
-        badgeText: '#7C5E08',
-        badgeBorder: '#D4AF37',
         accentColor: '#5A0A0E',
       };
     case 'warning_issued':
@@ -129,9 +183,13 @@ function getEventTheme(eventType: TransactionalEmailEventType): EventTheme {
         categoryLabel: 'التنبيهات والمخالفات',
         headline: 'تنبيه إداري رسمي',
         intro: 'تم توثيق تنبيه أو ملاحظة إدارية بحق حسابك في ساجب. يرجى الاطلاع على التفاصيل والالتزام بالتوجيهات:',
-        badgeBg: '#FDF2F2',
-        badgeText: '#6E0C12',
-        badgeBorder: '#5A0A0E',
+        accentColor: '#6E0C12',
+      };
+    case 'report_submitted':
+      return {
+        categoryLabel: 'بلاغ للإدارة العليا',
+        headline: 'بلاغ إداري جديد يتطلب الاطلاع',
+        intro: 'ورد بلاغ جديد إلى لوحة الإدارة العليا في وكالة ساجب. إليك الملخص السري:',
         accentColor: '#6E0C12',
       };
     case 'join_status':
@@ -139,9 +197,48 @@ function getEventTheme(eventType: TransactionalEmailEventType): EventTheme {
         categoryLabel: 'طلبات الانضمام',
         headline: 'تحديث حالة طلب انضمامك إلى ساجب',
         intro: 'شكراً لتواصلك مع وكالة ساجب. نحيطك علماً بالقرار النهائي بشأن طلب الانضمام:',
-        badgeBg: '#FAF5E6',
-        badgeText: '#7C5E08',
-        badgeBorder: '#D4AF37',
+        accentColor: '#5A0A0E',
+      };
+    case 'account_moderation':
+      return {
+        categoryLabel: 'حالة الحساب',
+        headline: 'تحديث إداري مهم لحالة حسابك',
+        intro: 'نحيطك علماً بتحديث حالة صلاحية الدخول إلى حسابك في بوابة وكالة ساجب:',
+        accentColor: '#6E0C12',
+      };
+    case 'dm_message':
+      return {
+        categoryLabel: 'المراسلات الخاصة',
+        headline: 'وصلتك رسالة خاصة جديدة',
+        intro: 'لديك رسالة خاصة جديدة من أحد أعضاء وكالة ساجب داخل قسم الرسائل الخاصة:',
+        accentColor: '#5A0A0E',
+      };
+    case 'chat_mention':
+      return {
+        categoryLabel: 'المراسلات العامة',
+        headline: 'تمت الإشارة إليك في المحادثة',
+        intro: 'تمت الإشارة إلى اسمك في إحدى قنوات المراسلة داخل بوابة ساجب:',
+        accentColor: '#5A0A0E',
+      };
+    case 'chat_announcement':
+      return {
+        categoryLabel: 'إعلان في المحادثة',
+        headline: 'إعلان جديد من الإدارة في القناة العامة',
+        intro: 'نشرت إدارة وكالة ساجب إعلاناً جديداً في قنوات المراسلة الرسمية:',
+        accentColor: '#5A0A0E',
+      };
+    case 'announcement_created':
+      return {
+        categoryLabel: 'تعميم رسمي',
+        headline: 'تعميم رسمي جديد من إدارة ساجب',
+        intro: 'أصدرت إدارة وكالة ساجب تعميماً رسمياً جديداً موجهاً لجميع الأعضاء المعتمدين:',
+        accentColor: '#5A0A0E',
+      };
+    case 'event_created':
+      return {
+        categoryLabel: 'الفعاليات والمواعيد',
+        headline: 'فعالية جديدة على جدول وكالة ساجب',
+        intro: 'تمت إضافة فعالية أو موعد جديد إلى تقويم ساجب. يمكنك تأكيد حضورك عبر البوابة:',
         accentColor: '#5A0A0E',
       };
   }
@@ -177,10 +274,16 @@ export function buildTransactionalEmailSubject(payload: TransactionalEmailPayloa
   switch (eventType) {
     case 'idea_status':
       return `تقييم فكرة${titlePart}${statusPart} — وكالة ساجب`;
+    case 'idea_featured':
+      return `تم اختيار فكرتك ضمن أبرز الأفكار${titlePart} — وكالة ساجب`;
     case 'plan_status':
       return `تحديث خطة/مهمة${titlePart}${statusPart} — وكالة ساجب`;
+    case 'task_assigned':
+      return `مهمة جديدة مسندة إليك${titlePart} — وكالة ساجب`;
     case 'leave_status':
       return `قرار طلب الإجازة${statusPart} — وكالة ساجب`;
+    case 'leave_submitted':
+      return `طلب إجازة جديد للمراجعة${titlePart} — وكالة ساجب`;
     case 'points_updated': {
       const delta = typeof details.pointsDelta === 'number' ? details.pointsDelta : 0;
       const sign = delta > 0 ? `+${formatEnglishNumber(delta)}` : formatEnglishNumber(delta);
@@ -188,8 +291,22 @@ export function buildTransactionalEmailSubject(payload: TransactionalEmailPayloa
     }
     case 'warning_issued':
       return `تنبيه إداري رسمي${titlePart} — وكالة ساجب`;
+    case 'report_submitted':
+      return `بلاغ جديد للإدارة العليا${titlePart} — وكالة ساجب`;
     case 'join_status':
       return `حالة طلب الانضمام${statusPart} — وكالة ساجب`;
+    case 'account_moderation':
+      return `تحديث حالة حسابك${statusPart} — وكالة ساجب`;
+    case 'dm_message':
+      return `رسالة خاصة جديدة${details.adminName ? ` من ${cleanSingleLine(details.adminName, 40)}` : ''} — وكالة ساجب`;
+    case 'chat_mention':
+      return `إشارة إليك في ${details.channelName ? `#${cleanSingleLine(details.channelName, 40)}` : 'المحادثة'} — وكالة ساجب`;
+    case 'chat_announcement':
+      return `إعلان جديد في ${details.channelName ? `#${cleanSingleLine(details.channelName, 40)}` : 'القناة العامة'} — وكالة ساجب`;
+    case 'announcement_created':
+      return `تعميم رسمي${titlePart} — وكالة ساجب`;
+    case 'event_created':
+      return `فعالية جديدة${titlePart} — وكالة ساجب`;
   }
 }
 
@@ -219,17 +336,33 @@ function buildDetailRows(payload: TransactionalEmailPayload): DetailRow[] {
     }
     if (details.adminName) rows.push({ label: 'اسم المراجع', value: details.adminName });
     rows.push({ label: 'التاريخ', value: formattedDate });
+  } else if (eventType === 'idea_featured') {
+    if (details.title) rows.push({ label: 'عنوان الفكرة', value: details.title, highlight: 'maroon' });
+    if (details.status) rows.push({ label: 'الحالة', value: details.status, highlight: 'gold' });
+    if (details.adminName) rows.push({ label: 'تم الاختيار بواسطة', value: details.adminName });
+    rows.push({ label: 'التاريخ', value: formattedDate });
   } else if (eventType === 'plan_status') {
     if (details.title) rows.push({ label: 'اسم الخطة / المهمة', value: details.title });
     if (details.status) rows.push({ label: 'الحالة الحالية', value: details.status, highlight: 'maroon' });
     if (details.adminName) rows.push({ label: 'تم التحديث بواسطة', value: details.adminName });
     rows.push({ label: 'التاريخ', value: formattedDate });
+  } else if (eventType === 'task_assigned') {
+    if (details.title) rows.push({ label: 'عنوان المهمة', value: details.title, highlight: 'maroon' });
+    if (details.priority) rows.push({ label: 'الأولوية', value: details.priority, highlight: 'gold' });
+    if (details.dateRange) rows.push({ label: 'موعد التسليم', value: details.dateRange });
+    if (details.adminName) rows.push({ label: 'المُكلِّف', value: details.adminName });
+    rows.push({ label: 'تاريخ الإسناد', value: formattedDate });
   } else if (eventType === 'leave_status') {
     if (details.title) rows.push({ label: 'نوع الإجازة', value: details.title });
     if (details.dateRange) rows.push({ label: 'فترة الإجازة', value: details.dateRange });
     if (details.status) rows.push({ label: 'الحالة', value: details.status, highlight: 'maroon' });
     if (details.adminName) rows.push({ label: 'اسم المسؤول / الأدمن', value: details.adminName });
     rows.push({ label: 'تاريخ القرار', value: formattedDate });
+  } else if (eventType === 'leave_submitted') {
+    if (details.title) rows.push({ label: 'مقدم الطلب', value: details.title, highlight: 'maroon' });
+    if (details.status) rows.push({ label: 'نوع الإجازة', value: details.status });
+    if (details.dateRange) rows.push({ label: 'الفترة المطلوبة', value: details.dateRange });
+    rows.push({ label: 'تاريخ التقديم', value: formattedDate });
   } else if (eventType === 'points_updated') {
     if (typeof details.pointsDelta === 'number') {
       const sign =
@@ -259,10 +392,40 @@ function buildDetailRows(payload: TransactionalEmailPayload): DetailRow[] {
     if (details.actionTaken) rows.push({ label: 'الإجراء المتخذ', value: details.actionTaken });
     if (details.adminName) rows.push({ label: 'صادر عن', value: details.adminName });
     rows.push({ label: 'التاريخ', value: formattedDate });
+  } else if (eventType === 'report_submitted') {
+    if (details.title) rows.push({ label: 'تصنيف البلاغ', value: details.title, highlight: 'maroon' });
+    if (details.status) rows.push({ label: 'مرسل البلاغ', value: details.status });
+    if (details.reason) rows.push({ label: 'ملخص البلاغ', value: details.reason });
+    rows.push({ label: 'تاريخ الاستلام', value: formattedDate });
   } else if (eventType === 'join_status') {
     if (details.status) rows.push({ label: 'قرار طلب الانضمام', value: details.status, highlight: 'maroon' });
     if (details.adminName) rows.push({ label: 'اسم الأدمن', value: details.adminName });
     rows.push({ label: 'التاريخ', value: formattedDate });
+  } else if (eventType === 'account_moderation') {
+    if (details.status) rows.push({ label: 'الحالة الجديدة', value: details.status, highlight: 'negative' });
+    if (details.dateRange) rows.push({ label: 'المدة / حتى تاريخ', value: details.dateRange });
+    if (details.reason) rows.push({ label: 'السبب', value: details.reason });
+    if (details.adminName) rows.push({ label: 'بواسطة', value: details.adminName });
+    rows.push({ label: 'التاريخ', value: formattedDate });
+  } else if (eventType === 'dm_message') {
+    if (details.adminName) rows.push({ label: 'المرسل', value: details.adminName, highlight: 'maroon' });
+    if (details.notes) rows.push({ label: 'نص الرسالة', value: details.notes });
+    rows.push({ label: 'الوقت', value: formattedDate });
+  } else if (eventType === 'chat_mention' || eventType === 'chat_announcement') {
+    if (details.channelName) rows.push({ label: 'القناة', value: `#${details.channelName}`, highlight: 'maroon' });
+    if (details.adminName) rows.push({ label: 'المرسل', value: details.adminName });
+    if (details.notes) rows.push({ label: 'محتوى الرسالة', value: details.notes });
+    rows.push({ label: 'الوقت', value: formattedDate });
+  } else if (eventType === 'announcement_created') {
+    if (details.title) rows.push({ label: 'عنوان التعميم', value: details.title, highlight: 'maroon' });
+    if (details.adminName) rows.push({ label: 'صادر عن', value: details.adminName });
+    rows.push({ label: 'تاريخ النشر', value: formattedDate });
+  } else if (eventType === 'event_created') {
+    if (details.title) rows.push({ label: 'اسم الفعالية', value: details.title, highlight: 'maroon' });
+    if (details.status) rows.push({ label: 'نوع الفعالية', value: details.status, highlight: 'gold' });
+    if (details.dateRange) rows.push({ label: 'الموعد', value: details.dateRange });
+    if (details.locationOrLink) rows.push({ label: 'المكان / الرابط', value: details.locationOrLink });
+    if (details.adminName) rows.push({ label: 'المنظم', value: details.adminName });
   }
 
   return rows;
@@ -270,18 +433,33 @@ function buildDetailRows(payload: TransactionalEmailPayload): DetailRow[] {
 
 function getNotesBlockContent(payload: TransactionalEmailPayload): { heading: string; text: string } | null {
   const { eventType, details } = payload;
+  if (
+    eventType === 'dm_message' ||
+    eventType === 'chat_mention' ||
+    eventType === 'chat_announcement'
+  ) {
+    return null;
+  }
   if (details.notes?.trim()) {
     const heading =
       eventType === 'idea_status'
         ? 'ملاحظات التقييم'
-        : eventType === 'leave_status'
+        : eventType === 'announcement_created'
+        ? 'نص التعميم الرسمي'
+        : eventType === 'event_created'
+        ? 'تفاصيل الفعالية'
+        : eventType === 'leave_status' || eventType === 'join_status'
         ? 'ملاحظة الإدارة'
-        : eventType === 'join_status'
-        ? 'ملاحظات الإدارة'
-        : 'ملاحظات';
+        : 'ملاحظات وتفاصيل';
     return { heading, text: details.notes.trim() };
   }
-  if (eventType !== 'points_updated' && eventType !== 'warning_issued' && details.reason?.trim()) {
+  if (
+    eventType !== 'points_updated' &&
+    eventType !== 'warning_issued' &&
+    eventType !== 'report_submitted' &&
+    eventType !== 'account_moderation' &&
+    details.reason?.trim()
+  ) {
     return { heading: 'السبب / الملاحظات', text: details.reason.trim() };
   }
   return null;
@@ -315,7 +493,9 @@ export function buildTransactionalEmailHtml(payload: TransactionalEmailPayload):
     .map((row, idx) => {
       const borderStyle = idx < detailRows.length - 1 ? 'border-bottom:1px solid #EAEAEA;' : '';
       const valueColor = getHighlightColor(row.highlight);
-      const dirAttr = row.ltr ? ' style="font-size:14px;font-weight:800;color:' + valueColor + ';direction:ltr;display:inline-block;"' : ' style="font-size:14px;font-weight:700;color:' + valueColor + ';line-height:1.6;"';
+      const dirAttr = row.ltr
+        ? ` style="font-size:14px;font-weight:800;color:${valueColor};direction:ltr;display:inline-block;"`
+        : ` style="font-size:14px;font-weight:700;color:${valueColor};line-height:1.6;"`;
       return `
         <tr>
           <td style="padding:13px 16px;${borderStyle}">
@@ -376,7 +556,6 @@ export function buildTransactionalEmailHtml(payload: TransactionalEmailPayload):
       <tr>
         <td align="center">
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;background-color:#FFFFFF;border:1px solid #E5DFDF;border-radius:18px;overflow:hidden;direction:rtl;text-align:right;box-shadow:0 6px 24px rgba(90,10,14,0.06);">
-            <!-- Top Brand Bar -->
             <tr>
               <td style="background-color:#5A0A0E;padding:20px 28px;border-bottom:3px solid #D4AF37;">
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
@@ -395,8 +574,6 @@ export function buildTransactionalEmailHtml(payload: TransactionalEmailPayload):
                 </table>
               </td>
             </tr>
-
-            <!-- Main Content -->
             <tr>
               <td style="padding:28px 28px 22px 28px;">
                 <div style="font-size:14px;font-weight:700;color:#5A0A0E;margin-bottom:6px;">
@@ -408,24 +585,17 @@ export function buildTransactionalEmailHtml(payload: TransactionalEmailPayload):
                 <p style="margin:0;font-size:14px;line-height:1.8;color:#3F3F46;">
                   ${safeIntro}
                 </p>
-
                 ${pointsBadgeHtml}
                 ${scoreBadgeHtml}
-
-                <!-- Details Table -->
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:20px 0 18px 0;border:1px solid #E5DFDF;border-radius:12px;background-color:#FAFAFA;overflow:hidden;">
                   ${rowsHtml}
                 </table>
-
                 ${notesHtml}
-
                 <div style="margin-top:24px;padding:12px 14px;background-color:#F8F6F6;border-radius:10px;border:1px solid #EAE4E4;font-size:12px;line-height:1.7;color:#52525B;text-align:center;">
-                  يمكنك متابعة كافة التفاصيل والتحديثات عبر الدخول إلى <strong style="color:#5A0A0E;">بوابة وكالة ساجب (SAGB)</strong>.
+                  يمكنك متابعة كافة التفاصيل والرد عبر <strong style="color:#5A0A0E;">بوابة وكالة ساجب (SAGB)</strong>.
                 </div>
               </td>
             </tr>
-
-            <!-- Footer -->
             <tr>
               <td style="padding:18px 28px;background-color:#0A0A0A;color:#D4D4D8;border-top:2px solid #D4AF37;text-align:center;">
                 <div style="font-size:12px;font-weight:800;color:#D4AF37;margin-bottom:4px;">
@@ -478,8 +648,6 @@ export function buildTransactionalEmailText(payload: TransactionalEmailPayload):
 
 /**
  * Server-side Resend sender for individual transactional member emails.
- * Reads RESEND_API_KEY and EMAIL_FROM strictly from server environment variables.
- * Never logs or leaks the API key. Gracefully skips if unset in dev.
  */
 export async function sendTransactionalEmailViaResend(
   payload: TransactionalEmailPayload
@@ -555,4 +723,104 @@ export async function sendTransactionalEmailViaResend(
       error: err instanceof Error ? err.message : 'network_error',
     };
   }
+}
+
+/**
+ * Privacy-safe BCC batch broadcaster (max 50 recipients per batch) for multi-recipient events
+ * (announcements, events, chat mentions, admin alerts).
+ */
+export async function sendTransactionalBroadcastViaResend(
+  recipients: string[],
+  eventType: TransactionalEmailEventType,
+  details: TransactionalEmailDetails
+): Promise<TransactionalBroadcastResult> {
+  const batches = chunkRecipients(recipients, EMAIL_BATCH_SIZE);
+  const recipientCount = batches.reduce((acc, b) => acc + b.length, 0);
+  if (recipientCount === 0) {
+    return {
+      ok: true,
+      sent: 0,
+      failed: 0,
+      recipientCount: 0,
+      skipped: true,
+      skippedReason: 'no_eligible_recipients',
+    };
+  }
+
+  const templatePayload: TransactionalEmailPayload = {
+    to: 'noreply@sagb.agency',
+    eventType,
+    memberName: 'فريق ساجب',
+    details,
+  };
+  const subject = buildTransactionalEmailSubject(templatePayload);
+  const apiKey = (process.env.RESEND_API_KEY || '').trim();
+  const fromAddress =
+    (process.env.EMAIL_FROM || '').trim() || 'SAGB Agency <noreply@sagb.agency>';
+
+  if (!apiKey) {
+    console.info('[SAGB Broadcast Email] RESEND_API_KEY missing; skipping send (dev fallback).', {
+      eventType,
+      recipientCount,
+      batchCount: batches.length,
+      subject,
+    });
+    return {
+      ok: true,
+      sent: 0,
+      failed: 0,
+      recipientCount,
+      skipped: true,
+      skippedReason: 'RESEND_API_KEY_NOT_CONFIGURED',
+    };
+  }
+
+  const html = buildTransactionalEmailHtml(templatePayload);
+  const text = buildTransactionalEmailText(templatePayload);
+  const envelopeToMatch = fromAddress.match(/<([^>]+)>/);
+  const envelopeTo = envelopeToMatch?.[1]?.trim() || fromAddress;
+
+  const results = await Promise.allSettled(
+    batches.map(async (batch) => {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [envelopeTo],
+          bcc: batch,
+          subject,
+          html,
+          text,
+        }),
+      });
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => 'unknown');
+        throw new Error(`Resend HTTP ${response.status}: ${errorText.slice(0, 200)}`);
+      }
+      return batch.length;
+    })
+  );
+
+  let sent = 0;
+  let failed = 0;
+  results.forEach((result, idx) => {
+    if (result.status === 'fulfilled') {
+      sent += result.value;
+    } else {
+      failed += batches[idx].length;
+      console.error('[SAGB Broadcast Email] Batch delivery failed:', result.reason);
+    }
+  });
+
+  return {
+    ok: failed === 0 || sent > 0,
+    sent,
+    failed,
+    recipientCount,
+    skipped: false,
+  };
 }

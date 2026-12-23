@@ -36,6 +36,7 @@ import {
 } from '../lib/leaves';
 import { canApproveLeaves } from '../lib/permissions';
 import { generateSafeId } from '../lib/rbac';
+import { sendPrivateEventMessage } from '../lib/eventDispatch';
 import {
   TRANSACTIONAL_EMAIL_SENT_TOAST_AR,
   dispatchTransactionalEmailNotification,
@@ -254,15 +255,32 @@ export const AdminLeavesView: React.FC = () => {
         'success'
       );
 
-      // Fire-and-forget transactional email notification
+      // Fire-and-forget private DM + transactional email notification
       void (async () => {
+        const rangeText = formatLeaveRange(req.startDate, req.endDate, req.daysCount, 'ar');
+        const statusAr = decision === 'approved' ? 'تمت الموافقة' : 'مرفوض';
+        const dmLines = [
+          decision === 'approved'
+            ? `✅ تمت الموافقة على طلب إجازتك (${leaveTypeLabel(req.type, 'ar')})`
+            : `⚠️ تم رفض طلب إجازتك (${leaveTypeLabel(req.type, 'ar')})`,
+          `الفترة: ${rangeText}`,
+          parsed.data.adminNote ? `ملاحظة الإدارة: ${parsed.data.adminNote}` : '',
+          `القرار بواسطة: ${reviewerName}`,
+        ]
+          .filter(Boolean)
+          .join('\n');
+        void sendPrivateEventMessage({
+          sender: currentUser,
+          recipient: { uid: req.uid, displayName: req.memberName, photoURL: req.memberPhotoURL },
+          text: dmLines,
+        });
+
         try {
           const email = await resolveMemberEmail(req.uid);
           if (!email) {
             console.warn('[SAGB Email] Leave member email not found; skipping.', { uid: req.uid });
             return;
           }
-          const rangeText = formatLeaveRange(req.startDate, req.endDate, req.daysCount, 'ar');
           const res = await dispatchTransactionalEmailNotification({
             to: email,
             eventType: 'leave_status',
@@ -270,7 +288,7 @@ export const AdminLeavesView: React.FC = () => {
             details: {
               title: leaveTypeLabel(req.type, 'ar'),
               dateRange: rangeText,
-              status: decision === 'approved' ? 'تمت الموافقة' : 'مرفوض',
+              status: statusAr,
               notes: parsed.data.adminNote || undefined,
               adminName: reviewerName,
               date: new Date().toISOString(),

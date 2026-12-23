@@ -70,6 +70,7 @@ import {
 import { createEphemeralTypingBus } from '../lib/ephemeralPresence';
 import { usePageVisible } from '../hooks/useQuotaGuards';
 import { dispatchNotificationEvent } from '../lib/notifications';
+import { dispatchTransactionalEmailBroadcast } from '../lib/transactionalEmail';
 import { getCached, invalidateCache, setCached } from '../lib/queryCache';
 import {
   registerListener,
@@ -954,6 +955,20 @@ export const ChatView: React.FC = () => {
             }
           }
         );
+
+        // Fire-and-forget email notification to mentioned members
+        void dispatchTransactionalEmailBroadcast({
+          eventType: 'chat_mention',
+          scope: 'specific_uids',
+          recipientUids: mentionRecipients,
+          excludeSender: true,
+          details: {
+            channelName: activeChannel.name,
+            adminName: currentUser.displayName,
+            notes: snippet,
+            date: new Date().toISOString(),
+          },
+        });
       }
 
       // 2. Announcement notifications (Admin posting inside admins_only channel)
@@ -987,6 +1002,27 @@ export const ChatView: React.FC = () => {
               }
             }
           );
+
+          // Fire-and-forget BCC email broadcast for admin channel announcements
+          const broadcastScope =
+            activeChannelId === 'general'
+              ? 'all'
+              : activeChannelId === 'management' ||
+                activeChannelId === 'planning' ||
+                activeChannelId === 'ideas'
+              ? activeChannelId
+              : 'all';
+          void dispatchTransactionalEmailBroadcast({
+            eventType: 'chat_announcement',
+            scope: broadcastScope,
+            excludeSender: true,
+            details: {
+              channelName: activeChannel.name,
+              adminName: currentUser.displayName,
+              notes: snippet,
+              date: new Date().toISOString(),
+            },
+          });
         }
       }
     },

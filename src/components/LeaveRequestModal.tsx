@@ -29,6 +29,7 @@ import {
   todayIsoDate,
 } from '../lib/leaves';
 import { generateSafeId } from '../lib/rbac';
+import { dispatchTransactionalEmailBroadcast } from '../lib/transactionalEmail';
 import type { LeaveRequest, LeaveType } from '../types/sagb';
 
 interface LeaveRequestModalProps {
@@ -266,6 +267,20 @@ export const LeaveRequestModal: React.FC<LeaveRequestModalProps> = ({
               });
             })
           );
+
+          // Fire-and-forget email broadcast to Admins
+          void dispatchTransactionalEmailBroadcast({
+            eventType: 'leave_submitted',
+            scope: 'admins',
+            excludeSender: true,
+            details: {
+              title: safeMemberName,
+              status: leaveTypeLabel(parsed.data.type, 'ar'),
+              dateRange: formatLeaveRange(parsed.data.startDate, parsed.data.endDate, computedDays, 'ar'),
+              notes: parsed.data.reason || undefined,
+              date: new Date().toISOString(),
+            },
+          });
         }
       }
 

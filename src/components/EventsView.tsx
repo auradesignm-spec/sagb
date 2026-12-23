@@ -23,6 +23,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import { usePortal } from '../context/PortalContext';
 import { db } from '../lib/firebase';
@@ -36,11 +37,13 @@ import {
 import { pickText, useLang } from '../lib/i18n';
 import { canEditModule, canViewModule } from '../lib/permissions';
 import { generateSafeId } from '../lib/rbac';
+import { postPublicEventMessage } from '../lib/eventDispatch';
+import { dispatchTransactionalEmailBroadcast } from '../lib/transactionalEmail';
 import type { AgencyEvent, DepartmentSlug, EventRsvpStatus, EventType } from '../types/sagb';
 import { AccessLockedView } from './AccessLockedView';
 
 export const EventsView: React.FC = () => {
-  const { currentUser, sessionMode, showToast } = usePortal();
+  const { currentUser, members, sessionMode, showToast } = usePortal();
   const lang = useLang();
   const isEn = lang === 'en';
 
@@ -258,6 +261,87 @@ export const EventsView: React.FC = () => {
       setDescription('');
       setLocationOrLink('');
       showToast(pickText(lang, 'تم إضافة الفعالية بنجاح.', 'Event created successfully.'), 'success');
+
+      // Multi-channel broadcast: Email + Public General Chat + In-App Notification
+      if (sessionMode === 'firebase') {
+        const eventTypeLabel = EVENT_TYPE_META[parsed.data.type]?.ar || parsed.data.type;
+        const whenText = formatMuscatDateTime(startIso, 'ar');
+        const targetScope =
+          parsed.data.targetDepartments.includes('management') ||
+          parsed.data.targetDepartments.includes('planning') ||
+          parsed.data.targetDepartments.includes('ideas')
+            ? parsed.data.targetDepartments[0]
+            : 'all';
+
+        // 1. Public Chat announcement (#general or target department)
+        const chatText = [
+          `📅 فعالية جديدة: ${parsed.data.title}`,
+          `النوع: ${eventTypeLabel} · الموعد: ${whenText}`,
+          parsed.data.locationOrLink ? `المكان/الرابط: ${parsed.data.locationOrLink}` : '',
+          parsed.data.description ? parsed.data.description.slice(0, 220) : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+        void postPublicEventMessage({
+          sender: currentUser,
+          channelId:
+            targetScope === 'planning' || targetScope === 'ideas' || targetScope === 'management'
+              ? targetScope
+              : 'general',
+          text: chatText,
+        });
+
+        // 2. Email BCC broadcast
+        void dispatchTransactionalEmailBroadcast({
+          eventType: 'event_created',
+          scope: targetScope,
+          excludeSender: true,
+          details: {
+            title: parsed.data.title,
+            status: eventTypeLabel,
+            dateRange: whenText,
+            locationOrLink: parsed.data.locationOrLink || undefined,
+            notes: parsed.data.description || undefined,
+            adminName: currentUser.displayName,
+            date: startIso,
+          },
+        });
+
+        // 3. In-App notifications (bounded batch)
+        const recipients = members
+          .filter(
+            (m) =>
+              m.uid !== currentUser.uid &&
+              m.approvalStatus === 'approved' &&
+              (targetScope === 'all' ||
+                m.role === 'admin' ||
+                m.departmentIds.includes(targetScope))
+          )
+          .slice(0, 35);
+        if (recipients.length > 0) {
+          void (async () => {
+            try {
+              const batch = writeBatch(db);
+              for (const m of recipients) {
+                const notifId = generateSafeId('notif');
+                batch.set(doc(db, 'notifications', notifId), {
+                  id: notifId,
+                  recipientId: m.uid,
+                  type: 'ON_EVENT_CREATED',
+                  title: `فعالية جديدة: ${parsed.data.title}`.slice(0, 120),
+                  message: `${eventTypeLabel} — ${whenText}`.slice(0, 400),
+                  read: false,
+                  link: 'events',
+                  createdAt: serverTimestamp(),
+                });
+              }
+              await batch.commit();
+            } catch {
+              // Non-blocking notification failure
+            }
+          })();
+        }
+      }
     } catch (err) {
       setFormError(mapGovernanceErrorMessage(err, lang));
     } finally {

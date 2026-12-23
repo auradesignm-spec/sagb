@@ -59,8 +59,10 @@ import {
 import { dispatchNotificationEvent } from '../lib/notifications';
 import {
   TRANSACTIONAL_EMAIL_SENT_TOAST_AR,
+  dispatchTransactionalEmailBroadcast,
   dispatchTransactionalEmailNotification,
 } from '../lib/transactionalEmail';
+import { postPublicEventMessage, sendPrivateEventMessage } from '../lib/eventDispatch';
 import type {
   TransactionalEmailDetails,
   TransactionalEmailEventType,
@@ -3898,6 +3900,22 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             date: nowIso,
           },
         });
+        void sendPrivateEventMessage({
+          sender: currentUser,
+          recipient: { uid: req.uid, displayName: req.displayName, photoURL: req.photoURL },
+          text: [
+            `🎉 أهلاً بك في وكالة ساجب يا ${req.displayName}!`,
+            'تم قبول طلب انضمامك وتفعيل حسابك بنجاح.',
+            cleanAdminNote ? `ملاحظة الإدارة: ${cleanAdminNote}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        });
+        void postPublicEventMessage({
+          sender: currentUser,
+          channelId: 'general',
+          text: `🎉 نرحّب بانضمام ${req.displayName} إلى فريق وكالة ساجب (SAGB)!`,
+        });
         return true;
       } catch {
         showToast('تعذّر اعتماد طلب الانضمام. تحقق من الصلاحيات وحاول مجدداً.', 'error');
@@ -4062,6 +4080,31 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             : 'توقيف مؤقت للحساب',
         });
         showToast(`تم توقيف حساب ${targetName} مؤقتاً.`, 'info');
+        void sendPrivateEventMessage({
+          sender: currentUser,
+          recipient: { uid: targetUid, displayName: targetName, photoURL: targetMember?.photoURL },
+          text: [
+            '⚠️ تم توقيف حسابك في ساجب مؤقتاً.',
+            cleanReason ? `السبب: ${cleanReason}` : '',
+            suspendedUntilIso ? `حتى تاريخ: ${suspendedUntilIso}` : '',
+            `بواسطة: ${currentUser.displayName}`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        });
+        void sendMemberTransactionalEmail({
+          uid: targetUid,
+          email: targetEmail,
+          memberName: targetName,
+          eventType: 'account_moderation',
+          details: {
+            status: 'توقيف مؤقت للحساب',
+            dateRange: suspendedUntilIso || undefined,
+            reason: cleanReason || undefined,
+            adminName: currentUser.displayName,
+            date: nowIso,
+          },
+        });
         return { ok: true };
       } catch (err) {
         console.error('suspendMember failed:', err);
@@ -4070,7 +4113,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
     },
-    [appendAuditLog, currentUser, fbUser, joinRequests, members, resolveTargetEmailForGuard, showToast]
+    [appendAuditLog, currentUser, fbUser, joinRequests, members, resolveTargetEmailForGuard, sendMemberTransactionalEmail, showToast]
   );
 
   const banMember = useCallback(
@@ -4213,6 +4256,29 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             : 'حظر نهائي وإلغاء كافة الصلاحيات',
         });
         showToast(`تم حظر حساب ${targetName} نهائياً وسحب صلاحياته.`, 'info');
+        void sendPrivateEventMessage({
+          sender: currentUser,
+          recipient: { uid: targetUid, displayName: targetName, photoURL: targetMember?.photoURL },
+          text: [
+            '⛔ تم حظر حسابك في ساجب وسحب صلاحيات الدخول.',
+            cleanReason ? `السبب: ${cleanReason}` : '',
+            `بواسطة: ${currentUser.displayName}`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        });
+        void sendMemberTransactionalEmail({
+          uid: targetUid,
+          email: targetEmail,
+          memberName: targetName,
+          eventType: 'account_moderation',
+          details: {
+            status: 'حظر نهائي للحساب',
+            reason: cleanReason || undefined,
+            adminName: currentUser.displayName,
+            date: nowIso,
+          },
+        });
         return { ok: true };
       } catch (err) {
         console.error('banMember failed:', err);
@@ -4221,7 +4287,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
     },
-    [appendAuditLog, currentUser, departments, fbUser, joinRequests, members, resolveTargetEmailForGuard, showToast]
+    [appendAuditLog, currentUser, departments, fbUser, joinRequests, members, resolveTargetEmailForGuard, sendMemberTransactionalEmail, showToast]
   );
 
   const restoreMember = useCallback(
@@ -4317,6 +4383,23 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           summary: wasBanned ? 'فك الحظر وإعادة تفعيل العضو' : 'رفع التوقيف وإعادة تفعيل العضو',
         });
         showToast(`تمت إعادة تفعيل حساب ${targetName} بنجاح.`, 'success');
+        void sendPrivateEventMessage({
+          sender: currentUser,
+          recipient: { uid: targetUid, displayName: targetName, photoURL: targetMember?.photoURL },
+          text: `✅ تمت إعادة تفعيل حسابك في بوابة ساجب بواسطة ${currentUser.displayName}. مرحباً بعودتك!`,
+        });
+        void sendMemberTransactionalEmail({
+          uid: targetUid,
+          email: targetEmail,
+          memberName: targetName,
+          eventType: 'account_moderation',
+          details: {
+            status: wasBanned ? 'فك الحظر وإعادة التفعيل' : 'رفع التوقيف وإعادة التفعيل',
+            reason: 'تمت استعادة صلاحية دخولك إلى بوابة وكالة ساجب بنجاح.',
+            adminName: currentUser.displayName,
+            date: nowIso,
+          },
+        });
         return { ok: true };
       } catch (err) {
         console.error('restoreMember failed:', err);
@@ -4325,7 +4408,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
     },
-    [appendAuditLog, currentUser, fbUser, joinRequests, members, resolveTargetEmailForGuard, showToast]
+    [appendAuditLog, currentUser, fbUser, joinRequests, members, resolveTargetEmailForGuard, sendMemberTransactionalEmail, showToast]
   );
 
   const deleteMemberAccount = useCallback(
@@ -4913,6 +4996,16 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           date: nowIso,
         },
       });
+      void sendPrivateEventMessage({
+        sender: currentUser,
+        recipient: { uid: target.uid, displayName: target.displayName, photoURL: target.photoURL },
+        text: [
+          input.delta > 0 ? `🏆 تم منحك ${sign} نقطة جديدة!` : `📌 تم خصم ${sign} نقطة من رصيدك`,
+          `الرصيد الحالي: ${target.points + input.delta} نقطة`,
+          `السبب: ${entry.reason || entry.category}`,
+          `بواسطة: ${currentUser.displayName}`,
+        ].join('\n'),
+      });
       if (input.delta > 0) {
         if (currentUser.uid === target.uid) {
           selfAwardedPointsRef.current = target.points + input.delta;
@@ -5449,6 +5542,38 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             'dept-ideas'
           );
         }
+        if (nextFeatured && !target.isFeatured) {
+          const authorMember = members.find((m) => m.uid === target.authorId);
+          void postPublicEventMessage({
+            sender: currentUser,
+            channelId: 'general',
+            text: `⭐ فكرة مميزة جديدة: "${target.title}" (${target.authorName || authorMember?.displayName || 'عضو ساجب'}) أُدرجت ضمن أبرز الأفكار المعتمدة في ساجب!`,
+          });
+          if (target.authorId) {
+            void sendPrivateEventMessage({
+              sender: currentUser,
+              recipient: {
+                uid: target.authorId,
+                displayName: target.authorName || authorMember?.displayName,
+                photoURL: authorMember?.photoURL,
+              },
+              text: `⭐ تهانينا! تم اختيار فكرتك "${target.title}" ضمن أبرز الأفكار (PDF) بواسطة ${currentUser.displayName}.`,
+            });
+            void sendMemberTransactionalEmail({
+              uid: target.authorId,
+              email: authorMember?.email,
+              memberName: target.authorName || authorMember?.displayName || 'عضو ساجب',
+              eventType: 'idea_featured',
+              details: {
+                title: target.title,
+                status: 'ضمن أبرز الأفكار (PDF)',
+                notes: `اختار ${currentUser.displayName} فكرتك ضمن أبرز الأفكار المعتمدة للتقارير الرسمية.`,
+                adminName: currentUser.displayName,
+                date: nowIso,
+              },
+            });
+          }
+        }
         showToast(
           nextFeatured
             ? 'تم حفظ الفكرة ضمن أبرز الأفكار'
@@ -5491,7 +5616,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
     },
-    [currentUser, featuredIdeas, ideas, incrementMonthlyRollup, pushNotificationEvent, showToast]
+    [currentUser, featuredIdeas, ideas, incrementMonthlyRollup, members, pushNotificationEvent, sendMemberTransactionalEmail, showToast]
   );
 
   const reviewIdea = useCallback(
@@ -5617,6 +5742,27 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           adminName: parsedEval?.reviewerName || currentUser.displayName,
           date: parsedEval?.reviewDate || nowIso,
         },
+      });
+      void sendPrivateEventMessage({
+        sender: currentUser,
+        recipient: {
+          uid: targetIdea.authorId,
+          displayName: targetIdea.authorName || authorMember?.displayName,
+          photoURL: authorMember?.photoURL,
+        },
+        text: [
+          `💡 تحديث تقييم فكرتك: "${targetIdea.title}"`,
+          `الحالة الجديدة: ${statusText}`,
+          parsedEval ? `الدرجة: ${parsedEval.totalScore} / 25` : '',
+          parsedEval && evalNotesParts.length > 0
+            ? evalNotesParts[0]
+            : cleanFeedback
+            ? `ملاحظات: ${cleanFeedback.slice(0, 220)}`
+            : '',
+          `المراجع: ${parsedEval?.reviewerName || currentUser.displayName}`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
       });
       if (status === 'approved' && targetIdea.status !== 'approved') {
         triggerCelebration({
@@ -5971,6 +6117,44 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
       showToast('تمت إضافة المهمة إلى لوحة التخطيط');
+      if (assignee.uid && assignee.uid !== currentUser.uid) {
+        const priorityLabel =
+          input.priority === 'high'
+            ? 'عالية'
+            : input.priority === 'medium'
+            ? 'متوسطة'
+            : 'منخفضة';
+        void sendPrivateEventMessage({
+          sender: currentUser,
+          recipient: {
+            uid: assignee.uid,
+            displayName: resolvedAssigneeName,
+            photoURL: assignee.photoURL,
+          },
+          text: [
+            `📋 تم إسناد مهمة جديدة إليك: "${newTask.title}"`,
+            `الأولوية: ${priorityLabel}${newTask.dueDate ? ` · الموعد: ${newTask.dueDate}` : ''}`,
+            newTask.description ? `التفاصيل: ${newTask.description.slice(0, 240)}` : '',
+            `المُكلِّف: ${currentUser.displayName}`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        });
+        void sendMemberTransactionalEmail({
+          uid: assignee.uid,
+          email: assignee.email,
+          memberName: resolvedAssigneeName,
+          eventType: 'task_assigned',
+          details: {
+            title: newTask.title,
+            priority: priorityLabel,
+            dateRange: newTask.dueDate || undefined,
+            notes: newTask.description || undefined,
+            adminName: currentUser.displayName,
+            date: now,
+          },
+        });
+      }
       triggerCelebration({
         kind: 'publish',
         dedupeKey: `task-create:${newTask.id}`,
@@ -5981,7 +6165,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       return true;
     },
-    [currentUser, incrementMonthlyRollup, members, showToast]
+    [currentUser, incrementMonthlyRollup, members, sendMemberTransactionalEmail, showToast]
   );
 
   const updateTaskStatus = useCallback(
@@ -6067,6 +6251,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               date: new Date().toISOString(),
             },
           });
+          if (currentUser && currentUser.uid !== previous.assigneeId) {
+            void sendPrivateEventMessage({
+              sender: currentUser,
+              recipient: {
+                uid: previous.assigneeId,
+                displayName: previous.assigneeName || assigneeMember?.displayName,
+                photoURL: assigneeMember?.photoURL,
+              },
+              text: [
+                `📌 تحديث حالة مهمتك: "${previous.title}"`,
+                `الحالة الجديدة: ${statusLabel}`,
+                `بواسطة: ${currentUser.displayName}`,
+              ].join('\n'),
+            });
+          }
         }
       } catch (err) {
         const details = extractFirestoreErrorDetails(err);
@@ -6132,6 +6331,36 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
       showToast('تم نشر التعميم الرسمي');
+      // Multi-channel broadcast: Public #general chat + Email BCC broadcast + In-App Notifications
+      void postPublicEventMessage({
+        sender: currentUser,
+        channelId: 'general',
+        text: `📢 تعميم رسمي: ${newAnn.title}\n${newAnn.body.slice(0, 600)}`,
+      });
+      void dispatchTransactionalEmailBroadcast({
+        eventType: 'announcement_created',
+        scope: 'all',
+        excludeSender: true,
+        details: {
+          title: newAnn.title,
+          notes: newAnn.body,
+          adminName: currentUser.displayName,
+          date: newAnn.createdAt,
+        },
+      });
+      const annRecipients = members
+        .filter((m) => m.uid !== currentUser.uid && m.approvalStatus === 'approved')
+        .map((m) => m.uid)
+        .slice(0, 40);
+      if (annRecipients.length > 0) {
+        void pushNotificationEvent(
+          'ON_CHAT_ANNOUNCEMENT',
+          annRecipients,
+          `تعميم رسمي: ${newAnn.title}`.slice(0, 120),
+          newAnn.body.slice(0, 400),
+          'dept-management'
+        );
+      }
       triggerCelebration({
         kind: 'publish',
         dedupeKey: `announcement:${newAnn.id}`,
@@ -6142,7 +6371,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       return true;
     },
-    [currentUser, showToast]
+    [currentUser, members, pushNotificationEvent, showToast]
   );
 
   const markNotificationRead = useCallback(async (notifId: string) => {
