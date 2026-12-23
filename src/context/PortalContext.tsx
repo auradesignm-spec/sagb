@@ -5765,9 +5765,24 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const rateIdea = useCallback(
     async (ideaId: string, score: number): Promise<boolean> => {
       if (!currentUser) return false;
-      const hasAccess = canAccessDepartment(currentUser, 'ideas');
-      if (!hasAccess) {
-        showToast('التقييم متاح لأعضاء قسم الأفكار فقط.', 'error');
+      const activeAuthUser = auth.currentUser;
+      if (!activeAuthUser) {
+        showToast('يرجى تسجيل الدخول لتقييم الأفكار.', 'error');
+        return false;
+      }
+      const isGlobalAdmin = isAdminPermission(currentUser);
+      const isBlockedStatus =
+        currentUser.approvalStatus === 'suspended' ||
+        currentUser.approvalStatus === 'banned';
+      const isExplicitlyDenied =
+        !isGlobalAdmin && currentUser.permissions?.ideas === 'none';
+      const canVote =
+        isGlobalAdmin ||
+        (currentUser.approvalStatus === 'approved' &&
+          !isBlockedStatus &&
+          !isExplicitlyDenied);
+      if (!canVote) {
+        showToast('ليس لديك صلاحية تقييم الأفكار حالياً.', 'error');
         return false;
       }
       const parsed = ideaRatingSchema.safeParse({ ideaId, score });
@@ -5783,11 +5798,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       inFlightMutationsRef.current.add(lockKey);
 
-      try {
-        const ideaRef = doc(db, 'ideas', ideaId);
-        const voteRef = doc(db, 'ideas', ideaId, 'votes', currentUser.uid);
+      const executeVoteTransaction = async () => {
+        const ideaRef = doc(db, 'ideas', parsed.data.ideaId);
+        const voteRef = doc(db, 'ideas', parsed.data.ideaId, 'votes', activeAuthUser.uid);
 
-        const result = await runTransaction(db, async (tx) => {
+        return runTransaction(db, async (tx) => {
           const [ideaSnap, voteSnap] = await Promise.all([tx.get(ideaRef), tx.get(voteRef)]);
           trackRead(2, 'ideas-vote');
           if (!ideaSnap.exists()) {
@@ -5796,60 +5811,91 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const ideaData = ideaSnap.data();
           const oldSum =
             typeof ideaData.ratingSum === 'number' && Number.isFinite(ideaData.ratingSum)
-              ? ideaData.ratingSum
+              ? Math.max(0, Math.trunc(ideaData.ratingSum))
               : 0;
           const oldCount =
             typeof ideaData.ratingCount === 'number' && Number.isFinite(ideaData.ratingCount)
-              ? ideaData.ratingCount
+              ? Math.max(0, Math.trunc(ideaData.ratingCount))
               : 0;
 
           const existed = voteSnap.exists();
           const oldScore =
-            existed && typeof voteSnap.data().score === 'number'
-              ? (voteSnap.data().score as number)
+            existed &&
+            typeof voteSnap.data().score === 'number' &&
+            Number.isFinite(voteSnap.data().score)
+              ? Math.trunc(voteSnap.data().score as number)
               : 0;
 
           if (existed && oldScore === parsed.data.score) {
-            return { skipped: true as const, ratingSum: oldSum, ratingCount: oldCount, ratingAvg: oldCount > 0 ? Math.round((oldSum / oldCount) * 10) / 10 : 0 };
+            const unchangedAvg =
+              oldCount > 0
+                ? Math.min(10, Math.max(0, Math.round((oldSum / oldCount) * 10) / 10))
+                : 0;
+            return {
+              skipped: true as const,
+              ratingSum: oldSum,
+              ratingCount: oldCount,
+              ratingAvg: unchangedAvg,
+            };
           }
 
-          const newCount = existed ? oldCount : oldCount + 1;
-          const newSum = existed ? oldSum - oldScore + parsed.data.score : oldSum + parsed.data.score;
-          const newAvg = Math.round((newSum / Math.max(1, newCount)) * 10) / 10;
+          const newCount = Math.max(1, existed ? oldCount : oldCount + 1);
+          const newSum = Math.max(
+            0,
+            Math.trunc(
+              existed ? oldSum - oldScore + parsed.data.score : oldSum + parsed.data.score
+            )
+          );
+          const newAvg = Math.min(
+            10,
+            Math.max(0, Math.round((newSum / newCount) * 10) / 10)
+          );
 
+          // Exact keys required by firestore.rules isValidIdeaVote
           tx.set(voteRef, {
-            uid: currentUser.uid,
+            uid: activeAuthUser.uid,
             score: parsed.data.score,
             updatedAt: serverTimestamp(),
           });
+          // Exact keys required by firestore.rules isValidIdeaVoteUpdate
           tx.update(ideaRef, {
             ratingSum: newSum,
             ratingCount: newCount,
             ratingAvg: newAvg,
             updatedAt: serverTimestamp(),
           });
-          return { skipped: false as const, ratingSum: newSum, ratingCount: newCount, ratingAvg: newAvg };
+          return {
+            skipped: false as const,
+            ratingSum: newSum,
+            ratingCount: newCount,
+            ratingAvg: newAvg,
+          };
         });
+      };
+
+      try {
+        let result;
+        try {
+          result = await executeVoteTransaction();
+        } catch (firstErr) {
+          const firstCode = extractFirestoreErrorDetails(firstErr).code;
+          if (firstCode === 'permission-denied') {
+            await activeAuthUser.getIdToken(true);
+            result = await executeVoteTransaction();
+          } else {
+            throw firstErr;
+          }
+        }
 
         if (result.skipped) {
           trackSkippedNoOp();
           return true;
         }
         trackWrite(2);
-        void incrementMonthlyRollup({
-          ratingsTotal: increment(1),
-          ratingsSum: increment(parsed.data.score),
-        });
-        if (isAdminPermission(currentUser)) {
-          void updateDoc(doc(db, 'members', currentUser.uid), {
-            'stats.ratingsCount': increment(1),
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
-        }
 
         const nowIso = new Date().toISOString();
         const applyRating = (item: IdeaSubmission): IdeaSubmission =>
-          item.id === ideaId
+          item.id === parsed.data.ideaId
             ? {
                 ...item,
                 ratingSum: result.ratingSum,
@@ -5862,10 +5908,32 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setIdeas((prev) => prev.map(applyRating));
         setFeaturedIdeas((prev) => prev.map(applyRating));
         setMyIdeaVotes((prev) => {
-          const next = { ...prev, [ideaId]: parsed.data.score };
-          writeMyVotesToStorage(currentUser.uid, next);
+          const next = { ...prev, [parsed.data.ideaId]: parsed.data.score };
+          writeMyVotesToStorage(activeAuthUser.uid, next);
           return next;
         });
+
+        // Secondary analytics/stats updates are strictly isolated from the vote transaction
+        void (async () => {
+          try {
+            await incrementMonthlyRollup({
+              ratingsTotal: increment(1),
+              ratingsSum: increment(parsed.data.score),
+            });
+          } catch {
+            // Never fail a committed rating due to analytics rollup failure
+          }
+          if (isGlobalAdmin) {
+            try {
+              await updateDoc(doc(db, 'members', activeAuthUser.uid), {
+                'stats.ratingsCount': increment(1),
+                updatedAt: serverTimestamp(),
+              });
+            } catch {
+              // Never fail a committed rating due to stats update failure
+            }
+          }
+        })();
 
         showToast(`تم تسجيل تقييمك: ${parsed.data.score} / 10`);
         return true;
@@ -5875,8 +5943,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           code: details.code,
           message: details.message,
           status: details.status,
-          uid: currentUser.uid,
-          ideaId,
+          uid: activeAuthUser.uid,
+          ideaId: parsed.data.ideaId,
         });
         showToast(
           formatFirestoreOperationError(err, {

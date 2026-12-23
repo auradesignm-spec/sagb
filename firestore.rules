@@ -624,10 +624,21 @@ service cloud.firestore {
 
     function isValidIdeaVoteUpdate(ideaId) {
       let votePath = /databases/$(database)/documents/ideas/$(ideaId)/votes/$(request.auth.uid);
-      let oldSum = 'ratingSum' in existing() ? existing().ratingSum : 0;
-      let oldCount = 'ratingCount' in existing() ? existing().ratingCount : 0;
-      return canVoteOnIdeasRule() &&
+      let oldSum = ('ratingSum' in existing() && existing().ratingSum is number) ? int(existing().ratingSum) : 0;
+      let oldCount = ('ratingCount' in existing() && existing().ratingCount is number) ? int(existing().ratingCount) : 0;
+      return isSignedIn() &&
+        canVoteOnIdeasRule() &&
         incoming().diff(existing()).affectedKeys().hasOnly(['ratingSum', 'ratingCount', 'ratingAvg', 'updatedAt']) &&
+        incoming().updatedAt == request.time &&
+        incoming().ratingSum is int &&
+        incoming().ratingSum >= 0 &&
+        incoming().ratingSum <= 1000000 &&
+        incoming().ratingCount is int &&
+        incoming().ratingCount > 0 &&
+        incoming().ratingCount <= 100000 &&
+        (incoming().ratingAvg is int || incoming().ratingAvg is float) &&
+        incoming().ratingAvg >= 0 &&
+        incoming().ratingAvg <= 10 &&
         existsAfter(votePath) &&
         getAfter(votePath).data.uid == request.auth.uid &&
         getAfter(votePath).data.updatedAt == request.time &&
@@ -640,9 +651,8 @@ service cloud.firestore {
             incoming().ratingSum == oldSum + getAfter(votePath).data.score) ||
           (exists(votePath) &&
             incoming().ratingCount == oldCount &&
-            incoming().ratingSum == oldSum - get(votePath).data.score + getAfter(votePath).data.score)
+            incoming().ratingSum == oldSum - (('score' in get(votePath).data && get(votePath).data.score is number) ? int(get(votePath).data.score) : 0) + getAfter(votePath).data.score)
         ) &&
-        incoming().ratingCount > 0 &&
         incoming().ratingAvg >= (incoming().ratingSum / incoming().ratingCount) - 0.15 &&
         incoming().ratingAvg <= (incoming().ratingSum / incoming().ratingCount) + 0.15;
     }
@@ -1099,13 +1109,15 @@ service cloud.firestore {
         (!('featuredBy' in incoming()) || incoming().featuredBy == null) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(ideaId) && isValidIdea(incoming()) &&
+      allow update: if isSignedIn() && isValidId(ideaId) &&
         incoming().id == existing().id &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
           isValidIdeaVoteUpdate(ideaId) ||
           (
+            isVerified() &&
+            isValidIdea(incoming()) &&
             (isAdmin() || incoming().authorId == existing().authorId) &&
             (
               isAdmin() ||
@@ -1137,13 +1149,13 @@ service cloud.firestore {
 
       // Per-user 1-10 ratings keyed by uid to prevent duplicate votes
       match /votes/{uid} {
-        allow get: if isValidId(ideaId) && isValidId(uid) && (canAccessIdeas() || isApprovedMember()) && (isOwner(uid) || canManageIdeasRule());
+        allow get: if isSignedIn() && isValidId(ideaId) && isValidId(uid) && (canAccessIdeas() || isApprovedMember()) && (isOwner(uid) || canManageIdeasRule());
         allow list: if isValidId(ideaId) && canManageIdeasRule();
-        allow create: if isVerified() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && canVoteOnIdeasRule() &&
+        allow create: if isSignedIn() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && canVoteOnIdeasRule() &&
           isValidIdeaVote(incoming()) &&
           incoming().uid == uid &&
           incoming().updatedAt == request.time;
-        allow update: if isVerified() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && canVoteOnIdeasRule() &&
+        allow update: if isSignedIn() && isValidId(ideaId) && isValidId(uid) && isOwner(uid) && canVoteOnIdeasRule() &&
           isValidIdeaVote(incoming()) &&
           incoming().uid == existing().uid &&
           incoming().updatedAt == request.time;
