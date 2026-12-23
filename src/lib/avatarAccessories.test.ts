@@ -231,6 +231,8 @@ test('firestore.rules validates avatar data URLs, custom avatar_accessories, and
   assert.match(rules, /data\.avatarAccessory in \['none', 'medal', 'necktie', 'hair-clip'\]/);
   assert.match(rules, /match \/avatar_accessories\/\{accessoryId\}/);
   assert.match(rules, /function isValidAccessoryConfig\(/);
+  assert.match(rules, /function isValidMemberAvatarAndAccessoryFastPath\(uid\)/);
+  assert.match(rules, /function isValidMemberAvatarAccessory\(/);
   assert.match(
     rules,
     /affectedKeys\(\)\.hasOnly\(\['displayName', 'title', 'photoURL', 'photoUpdatedAt', 'avatarAccessory', 'avatarAccessoryId', 'avatarAccessoryConfig', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt'\]\)/

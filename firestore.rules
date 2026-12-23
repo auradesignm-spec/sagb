@@ -411,6 +411,41 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidMemberPhotoUrl(val) {
+      return val is string && (
+        val == '' ||
+        (val.size() <= 1000 && val.matches('^(https://|http://|/(api/avatars/file/|assets/)).*')) ||
+        (val.size() <= 100000 && val.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$'))
+      );
+    }
+
+    function isValidMemberAvatarAccessory(val) {
+      return val == null || val == '' ||
+        val in ['none', 'medal', 'necktie', 'hair-clip'] ||
+        isValidId(val);
+    }
+
+    function isValidMemberAvatarAndAccessoryFastPath(uid) {
+      let affected = incoming().diff(existing()).affectedKeys();
+      return isOwner(uid) &&
+        (isAdmin() || (isNotBanned(uid) && !(existing().approvalStatus in ['suspended', 'banned']))) &&
+        affected.hasOnly(['photoURL', 'photoUpdatedAt', 'avatarAccessory', 'avatarAccessoryId', 'avatarAccessoryConfig', 'updatedAt']) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (!affected.hasAny(['photoURL']) || isValidMemberPhotoUrl(incoming().photoURL)) &&
+        (!affected.hasAny(['photoUpdatedAt']) || incoming().photoUpdatedAt == null || incoming().photoUpdatedAt is timestamp) &&
+        (!affected.hasAny(['avatarAccessory']) || isValidMemberAvatarAccessory(incoming().avatarAccessory)) &&
+        (!affected.hasAny(['avatarAccessoryId']) || incoming().avatarAccessoryId == null || incoming().avatarAccessoryId == '' || isValidId(incoming().avatarAccessoryId)) &&
+        (!affected.hasAny(['avatarAccessoryConfig']) || incoming().avatarAccessoryConfig == null || isValidAccessoryConfig(incoming().avatarAccessoryConfig)) &&
+        (
+          !affected.hasAny(['avatarAccessoryId']) ||
+          incoming().avatarAccessoryId == null ||
+          incoming().avatarAccessoryId == '' ||
+          exists(/databases/$(database)/documents/avatar_accessories/$(incoming().avatarAccessoryId))
+        );
+    }
+
     function isValidMember(data) {
       return data.keys().hasAll(['uid', 'displayName', 'title', 'role', 'approvalStatus', 'points', 'departmentIds', 'headDepartmentIds', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'photoUpdatedAt', 'avatarAccessory', 'avatarAccessoryId', 'avatarAccessoryConfig', 'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'points', 'departmentIds', 'assignedDepartments', 'headDepartmentIds', 'writeDepartmentIds', 'permissions', 'badgeIds', 'stats', 'lastActiveDay', 'lastActiveAt', 'moderationReason', 'suspendedUntil', 'moderatedAt', 'moderatedBy', 'moderatedByName', 'createdAt', 'updatedAt']) &&
@@ -424,8 +459,8 @@ service cloud.firestore {
             (data.photoURL.size() <= 100000 && data.photoURL.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$'))
           )
         )) &&
-        (!('photoUpdatedAt' in data) || data.photoUpdatedAt is timestamp) &&
-        (!('avatarAccessory' in data) || data.avatarAccessory in ['none', 'medal', 'necktie', 'hair-clip']) &&
+        (!('photoUpdatedAt' in data) || data.photoUpdatedAt == null || data.photoUpdatedAt is timestamp) &&
+        (!('avatarAccessory' in data) || data.avatarAccessory == null || data.avatarAccessory == '' || data.avatarAccessory in ['none', 'medal', 'necktie', 'hair-clip'] || isValidId(data.avatarAccessory)) &&
         (!('avatarAccessoryId' in data) || data.avatarAccessoryId == null || data.avatarAccessoryId == '' || isValidId(data.avatarAccessoryId)) &&
         (!('avatarAccessoryConfig' in data) || data.avatarAccessoryConfig == null || isValidAccessoryConfig(data.avatarAccessoryConfig)) &&
         data.role in ['executive', 'admin', 'head', 'department_head', 'deputy_head', 'member'] &&
@@ -903,11 +938,13 @@ service cloud.firestore {
             (!('onboardingStatus' in incoming()) || incoming().onboardingStatus == 'incomplete')
           )
         );
-      allow update: if isVerified() && isValidId(uid) && isValidMember(incoming()) &&
-        incoming().uid == existing().uid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        (
+      allow update: if isVerified() && isValidId(uid) && (
+        isValidMemberAvatarAndAccessoryFastPath(uid) || (
+          isValidMember(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
           canManagePermissions() || (
             isOwner(uid) &&
             isNotBanned(uid) &&
@@ -958,7 +995,9 @@ service cloud.firestore {
               )
             )
           )
-        );
+        )
+        )
+      );
       allow delete: if isAdmin() && isValidId(uid);
     }
 

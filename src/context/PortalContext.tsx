@@ -2620,13 +2620,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: true };
       } catch (err) {
         const details = extractFirestoreErrorDetails(err);
-        console.error('saveMyAvatarProfile failed:', details.code, err);
+        const codeTag = details.code ? `[${details.code}] ` : '';
+        console.error('saveMyAvatarProfile failed:', details.code, { patchKeys: Object.keys(patch) }, err);
         return {
           ok: false,
           error:
             details.code === 'permission-denied'
-              ? 'رُفض حفظ الصورة/الإكسسوار من قواعد الأمان في Firestore. تأكد من نشر أحدث ملف firestore.rules.'
-              : 'تعذّر حفظ الصورة أو الإكسسوار في حسابك حالياً.',
+              ? `${codeTag}رُفض حفظ الصورة/الإكسسوار من قواعد الأمان في Firestore (${Object.keys(patch).join(', ')}). تأكد من نشر أحدث ملف firestore.rules.`
+              : `${codeTag}تعذّر حفظ الصورة أو الإكسسوار في حسابك حالياً.`,
         };
       }
     },
