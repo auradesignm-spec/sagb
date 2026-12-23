@@ -427,20 +427,187 @@ function sanitizeTelegramError(raw: unknown, botToken: string): string {
 
 function getDefaultTelegramTitle(eventType: TelegramNotifyEventType): string {
   switch (eventType) {
+    case 'official_announcement':
+      return 'تعميم رسمي من إدارة ساجب';
+    case 'idea_submitted':
+      return 'فكرة جديدة في قسم الأفكار';
     case 'idea_approved':
       return 'تم اعتماد فكرة جديدة في ساجب';
     case 'idea_evaluated':
-      return 'تم تقييم فكرة في ساجب';
+      return 'تقييم فكرة في قسم الأفكار';
+    case 'ideas_handed_off':
+      return 'تحويل دفعة أفكار إلى قسم التخطيط';
     case 'task_assigned':
       return 'مهمة جديدة في قسم التخطيط';
     case 'task_completed':
-      return 'تم إنجاز مهمة في ساجب';
+      return 'تم إنجاز مهمة بنجاح';
+    case 'report_published':
+      return 'تقرير إداري جديد';
+    case 'warning_issued':
+      return 'تحديث تنبيه / مخالفة إدارية';
+    case 'join_reviewed':
+      return 'تحديث طلب انضمام';
+    case 'leave_requested':
+      return 'طلب إجازة جديد';
+    case 'leave_reviewed':
+      return 'قرار إداري بشأن طلب إجازة';
+    case 'event_scheduled':
+      return 'اجتماع / فعالية مجدولة';
+    case 'permissions_updated':
+      return 'تحديث الصلاحيات والأقسام';
     case 'points_awarded':
       return 'تحديث نقاط عضو في ساجب';
     case 'leaderboard_top1':
-      return 'تصدّر جديد للوحة المتصدرين';
+      return 'تحديث صدارة لوحة المتصدرين';
     default:
       return 'إعلان جديد في #عام';
+  }
+}
+
+function getTelegramCardConfig(eventType: TelegramNotifyEventType): {
+  header: string;
+  actorLabel: string;
+  linkLabel: string;
+  maxExcerpt: number;
+  showActor: boolean;
+} {
+  switch (eventType) {
+    case 'official_announcement':
+      return {
+        header: '📣 تعميم رسمي — إدارة ساجب',
+        actorLabel: 'أصدره',
+        linkLabel: 'فتح منصة ساجب',
+        maxExcerpt: 1100,
+        showActor: true,
+      };
+    case 'idea_submitted':
+      return {
+        header: '🆕 فكرة جديدة — قسم الأفكار',
+        actorLabel: 'أُضيفت بواسطة',
+        linkLabel: 'عرض الفكرة في قسم الأفكار',
+        maxExcerpt: 1800,
+        showActor: true,
+      };
+    case 'idea_approved':
+      return {
+        header: '✅ تم اعتماد فكرة — قسم الأفكار',
+        actorLabel: 'اعتمدها',
+        linkLabel: 'عرض الفكرة في قسم الأفكار',
+        maxExcerpt: 1800,
+        showActor: true,
+      };
+    case 'idea_evaluated':
+      return {
+        header: '📝 تقييم فكرة — قسم الأفكار',
+        actorLabel: 'المُراجع',
+        linkLabel: 'عرض التقييم في قسم الأفكار',
+        maxExcerpt: 1800,
+        showActor: true,
+      };
+    case 'ideas_handed_off':
+      return {
+        header: '📦 دفعة أفكار محوّلة إلى قسم التخطيط',
+        actorLabel: 'حوّلها',
+        linkLabel: 'فتح صندوق التخطيط',
+        maxExcerpt: 1100,
+        showActor: true,
+      };
+    case 'task_assigned':
+      return {
+        header: '📋 مهمة جديدة — قسم التخطيط',
+        actorLabel: 'بواسطة',
+        linkLabel: 'فتح لوحة التخطيط',
+        maxExcerpt: 700,
+        showActor: true,
+      };
+    case 'task_completed':
+      return {
+        header: '🎯 تم إنجاز مهمة — قسم التخطيط',
+        actorLabel: 'حدّثها',
+        linkLabel: 'متابعة المهام في ساجب',
+        maxExcerpt: 700,
+        showActor: true,
+      };
+    case 'report_published':
+      return {
+        header: '📊 تقرير إداري — قسم الإدارة',
+        actorLabel: 'أعدّه',
+        linkLabel: 'عرض التقارير الإدارية',
+        maxExcerpt: 1100,
+        showActor: true,
+      };
+    case 'warning_issued':
+      return {
+        header: '⚠️ التنبيهات والمخالفات الإدارية',
+        actorLabel: 'المسؤول',
+        linkLabel: 'فتح سجل التنبيهات',
+        maxExcerpt: 700,
+        showActor: true,
+      };
+    case 'join_reviewed':
+      return {
+        header: '👥 طلبات الانضمام — ساجب',
+        actorLabel: 'بواسطة',
+        linkLabel: 'إدارة طلبات الانضمام',
+        maxExcerpt: 700,
+        showActor: true,
+      };
+    case 'leave_requested':
+      return {
+        header: '🗓️ طلب إجازة جديد — قسم الإدارة',
+        actorLabel: 'مقدّم الطلب',
+        linkLabel: 'مراجعة طلبات الإجازة',
+        maxExcerpt: 700,
+        showActor: true,
+      };
+    case 'leave_reviewed':
+      return {
+        header: '📋 قرار طلب إجازة — قسم الإدارة',
+        actorLabel: 'قرّره',
+        linkLabel: 'عرض طلبات الإجازة',
+        maxExcerpt: 700,
+        showActor: true,
+      };
+    case 'event_scheduled':
+      return {
+        header: '📅 اجتماع / فعالية مجدولة',
+        actorLabel: 'نظّمها',
+        linkLabel: 'عرض الجدول في ساجب',
+        maxExcerpt: 800,
+        showActor: true,
+      };
+    case 'permissions_updated':
+      return {
+        header: '🛡️ تحديث الصلاحيات والأقسام',
+        actorLabel: 'بواسطة',
+        linkLabel: 'فتح الصلاحيات والأقسام',
+        maxExcerpt: 700,
+        showActor: true,
+      };
+    case 'points_awarded':
+      return {
+        header: '🏅 تحديث النقاط والترتيب',
+        actorLabel: 'بواسطة',
+        linkLabel: 'عرض النقاط والترتيب',
+        maxExcerpt: 700,
+        showActor: true,
+      };
+    case 'leaderboard_top1':
+      return {
+        header: '🏆 متصدرو فريق ساجب',
+        actorLabel: '',
+        linkLabel: 'مشاهدة لوحة المتصدرين',
+        maxExcerpt: 900,
+        showActor: false,
+      };
+    default:
+      return {
+        header: '📢 إعلان جديد في #عام',
+        actorLabel: 'المرسل',
+        linkLabel: 'فتح منصة ساجب',
+        maxExcerpt: 1000,
+        showActor: true,
+      };
   }
 }
 
@@ -453,12 +620,12 @@ function formatTelegramAnnouncementHtml(input: {
   appUrl: string;
 }): string {
   const eventType: TelegramNotifyEventType = input.eventType || 'general_announcement';
+  const cfg = getTelegramCardConfig(eventType);
   const cleanTitle = input.title.trim().slice(0, 140) || getDefaultTelegramTitle(eventType);
   const cleanMessageRaw = input.messageText.trim();
-  const maxExcerpt = eventType === 'general_announcement' ? 900 : 500;
   const excerpt =
-    cleanMessageRaw.length > maxExcerpt
-      ? `${cleanMessageRaw.slice(0, maxExcerpt).trim()}...`
+    cleanMessageRaw.length > cfg.maxExcerpt
+      ? `${cleanMessageRaw.slice(0, cfg.maxExcerpt).trim()}...`
       : cleanMessageRaw;
   const cleanSender = input.senderName.trim().slice(0, 80) || 'عضو ساجب';
   const cleanRole = (input.senderRole || '').trim().slice(0, 40);
@@ -466,77 +633,34 @@ function formatTelegramAnnouncementHtml(input: {
   const actorSuffix = `${escapeTelegramHtml(cleanSender)}${
     cleanRole ? ` (${escapeTelegramHtml(cleanRole)})` : ''
   }`;
+  const divider = '━━━━━━━━━━━━━━━━━━';
 
-  switch (eventType) {
-    case 'idea_approved':
-      return [
-        `💡 <b>تم اعتماد فكرة جديدة في ساجب</b>`,
-        '',
-        `<b>العنوان:</b> ${escapeTelegramHtml(cleanTitle)}`,
-        ...(excerpt && excerpt !== cleanTitle ? [escapeTelegramHtml(excerpt)] : []),
-        '',
-        `✅ <b>اعتمدها:</b> ${actorSuffix}`,
-        `🔗 <a href="${escapeTelegramHtml(safeLink)}">عرض الفكرة في منصة ساجب</a>`,
-      ].join('\n');
-    case 'idea_evaluated':
-      return [
-        `📝 <b>تقييم فكرة في ساجب</b>`,
-        '',
-        `<b>الفكرة:</b> ${escapeTelegramHtml(cleanTitle)}`,
-        ...(excerpt && excerpt !== cleanTitle ? [escapeTelegramHtml(excerpt)] : []),
-        '',
-        `👤 <b>المُراجع:</b> ${actorSuffix}`,
-        `🔗 <a href="${escapeTelegramHtml(safeLink)}">عرض التفاصيل في ساجب</a>`,
-      ].join('\n');
-    case 'task_assigned':
-      return [
-        `📋 <b>مهمة جديدة في قسم التخطيط</b>`,
-        '',
-        `<b>المهمة:</b> ${escapeTelegramHtml(cleanTitle)}`,
-        ...(excerpt && excerpt !== cleanTitle ? [escapeTelegramHtml(excerpt)] : []),
-        '',
-        `👤 <b>بواسطة:</b> ${actorSuffix}`,
-        `🔗 <a href="${escapeTelegramHtml(safeLink)}">فتح لوحة التخطيط</a>`,
-      ].join('\n');
-    case 'task_completed':
-      return [
-        `✅ <b>تم إنجاز مهمة بنجاح</b>`,
-        '',
-        `<b>المهمة:</b> ${escapeTelegramHtml(cleanTitle)}`,
-        ...(excerpt && excerpt !== cleanTitle ? [escapeTelegramHtml(excerpt)] : []),
-        '',
-        `👤 <b>بواسطة:</b> ${actorSuffix}`,
-        `🔗 <a href="${escapeTelegramHtml(safeLink)}">متابعة المهام في ساجب</a>`,
-      ].join('\n');
-    case 'points_awarded':
-      return [
-        `🏅 <b>تحديث نقاط في ساجب</b>`,
-        '',
-        `<b>${escapeTelegramHtml(cleanTitle)}</b>`,
-        ...(excerpt && excerpt !== cleanTitle ? [escapeTelegramHtml(excerpt)] : []),
-        '',
-        `👤 <b>بواسطة:</b> ${actorSuffix}`,
-        `🔗 <a href="${escapeTelegramHtml(safeLink)}">عرض لوحة النقاط</a>`,
-      ].join('\n');
-    case 'leaderboard_top1':
-      return [
-        `🏆 <b>تصدّر جديد في لوحة المتصدرين!</b>`,
-        '',
-        `<b>${escapeTelegramHtml(cleanTitle)}</b>`,
-        ...(excerpt && excerpt !== cleanTitle ? [escapeTelegramHtml(excerpt)] : []),
-        '',
-        `🔗 <a href="${escapeTelegramHtml(safeLink)}">مشاهدة لوحة المتصدرين</a>`,
-      ].join('\n');
-    default:
-      return [
-        `📢 <b>${escapeTelegramHtml(cleanTitle)}</b>`,
-        '',
-        escapeTelegramHtml(excerpt),
-        '',
-        `👤 <b>المرسل:</b> ${actorSuffix}`,
-        `🔗 <a href="${escapeTelegramHtml(safeLink)}">فتح منصة ساجب</a>`,
-      ].join('\n');
+  const headerText =
+    eventType === 'general_announcement' && cleanTitle !== 'إعلان جديد في #عام'
+      ? `📢 ${cleanTitle}`
+      : cfg.header;
+
+  const lines: string[] = [
+    `<b>${escapeTelegramHtml(headerText)}</b>`,
+    divider,
+  ];
+
+  if (eventType !== 'general_announcement' && cleanTitle) {
+    lines.push(`<b>${escapeTelegramHtml(cleanTitle)}</b>`);
   }
+
+  if (excerpt && excerpt !== cleanTitle) {
+    if (eventType !== 'general_announcement') lines.push('');
+    lines.push(escapeTelegramHtml(excerpt));
+  }
+
+  lines.push(divider);
+  if (cfg.showActor) {
+    lines.push(`👤 <b>${escapeTelegramHtml(cfg.actorLabel)}:</b> ${actorSuffix}`);
+  }
+  lines.push(`🔗 <a href="${escapeTelegramHtml(safeLink)}">${escapeTelegramHtml(cfg.linkLabel)}</a>`);
+
+  return lines.join('\n');
 }
 
 async function sendGeneralAnnouncementToTelegram(input: {
@@ -1263,7 +1387,17 @@ export async function handleGeneralAnnouncementNotify(
   const isManagerRole =
     roleRaw === 'department_head' || roleRaw === 'deputy_head' || roleRaw === 'head';
 
-  if (eventType === 'idea_approved' || eventType === 'idea_evaluated') {
+  const isManagementLeader =
+    isAdmin ||
+    headDeptIds.includes('management') ||
+    (isManagerRole && allDepts.has('management')) ||
+    roleRaw === 'executive';
+
+  if (
+    eventType === 'idea_approved' ||
+    eventType === 'idea_evaluated' ||
+    eventType === 'ideas_handed_off'
+  ) {
     const canNotifyIdea =
       isAdmin ||
       memberPermissions.ideas === 'edit' ||
@@ -1306,7 +1440,40 @@ export async function handleGeneralAnnouncementNotify(
       });
       return;
     }
-  } else if (eventType === 'points_awarded' || eventType === 'leaderboard_top1') {
+  } else if (
+    eventType === 'official_announcement' ||
+    eventType === 'report_published' ||
+    eventType === 'warning_issued' ||
+    eventType === 'leave_reviewed' ||
+    eventType === 'event_scheduled'
+  ) {
+    const canNotifyMgmt =
+      isManagementLeader ||
+      (eventType === 'report_published' && memberPermissions.reports === 'edit') ||
+      (eventType === 'warning_issued' && memberPermissions.incidents === 'edit') ||
+      (eventType === 'leave_reviewed' && memberPermissions.leaves === 'edit') ||
+      (eventType === 'event_scheduled' && memberPermissions.events === 'edit');
+    if (!canNotifyMgmt) {
+      sendJsonResponse(res, 403, {
+        ok: false,
+        readMode,
+        errorCode: 'FORBIDDEN',
+        serverStatus: 403,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: true,
+        skippedReason: 'FORBIDDEN',
+        error: 'هذا الإشعار متاح للإدارة أو المسؤولين المخوّلين فقط.',
+      });
+      return;
+    }
+  } else if (
+    eventType === 'join_reviewed' ||
+    eventType === 'permissions_updated' ||
+    eventType === 'points_awarded' ||
+    eventType === 'leaderboard_top1'
+  ) {
     if (!isAdmin) {
       sendJsonResponse(res, 403, {
         ok: false,
@@ -1318,12 +1485,16 @@ export async function handleGeneralAnnouncementNotify(
         recipientCount: 0,
         skipped: true,
         skippedReason: 'FORBIDDEN',
-        error: 'إشعار النقاط والتصدر متاح للأدمن فقط.',
+        error: 'هذا الإشعار الإداري متاح للأدمن فقط.',
       });
       return;
     }
-  } else if (eventType === 'task_completed') {
-    // Approved members are permitted to notify when completing an assigned task
+  } else if (
+    eventType === 'idea_submitted' ||
+    eventType === 'task_completed' ||
+    eventType === 'leave_requested'
+  ) {
+    // Approved members are permitted to trigger notifications for their own submitted ideas, completed tasks, and leave requests
   } else if (!isAdmin) {
     const isLocked = Boolean(generalChannel?.locked);
     const sendPerm = String(generalChannel?.sendPermission || 'everyone');

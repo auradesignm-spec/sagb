@@ -129,10 +129,20 @@ export const transactionalBroadcastBodySchema = z
 
 export const TELEGRAM_NOTIFY_EVENTS = [
   'general_announcement',
+  'official_announcement',
+  'idea_submitted',
   'idea_approved',
   'idea_evaluated',
+  'ideas_handed_off',
   'task_assigned',
   'task_completed',
+  'report_published',
+  'warning_issued',
+  'join_reviewed',
+  'leave_requested',
+  'leave_reviewed',
+  'event_scheduled',
+  'permissions_updated',
   'points_awarded',
   'leaderboard_top1',
 ] as const;

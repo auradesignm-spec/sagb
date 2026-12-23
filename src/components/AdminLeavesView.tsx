@@ -40,6 +40,7 @@ import { sendPrivateEventMessage } from '../lib/eventDispatch';
 import {
   TRANSACTIONAL_EMAIL_SENT_TOAST_AR,
   dispatchTransactionalEmailNotification,
+  notifyTelegramEvent,
 } from '../lib/transactionalEmail';
 import type { LeaveRequest, LeaveStatus } from '../types/sagb';
 import { AccessLockedView } from './AccessLockedView';
@@ -255,10 +256,23 @@ export const AdminLeavesView: React.FC = () => {
         'success'
       );
 
-      // Fire-and-forget private DM + transactional email notification
+      // Fire-and-forget private DM + transactional email + Telegram notification
       void (async () => {
         const rangeText = formatLeaveRange(req.startDate, req.endDate, req.daysCount, 'ar');
         const statusAr = decision === 'approved' ? 'تمت الموافقة' : 'مرفوض';
+        void notifyTelegramEvent({
+          eventType: 'leave_reviewed',
+          entityId: `${req.id}_${decision}`,
+          title: `${req.memberName} — ${statusAr}`,
+          messageText: [
+            `🏷️ النوع: ${leaveTypeLabel(req.type, 'ar')}`,
+            `🗓️ المدة: ${rangeText}`,
+            `📌 القرار: ${statusAr}`,
+            parsed.data.adminNote ? `💬 ملاحظة الإدارة: ${parsed.data.adminNote.slice(0, 220)}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        });
         const dmLines = [
           decision === 'approved'
             ? `✅ تمت الموافقة على طلب إجازتك (${leaveTypeLabel(req.type, 'ar')})`

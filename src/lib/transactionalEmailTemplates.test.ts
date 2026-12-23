@@ -211,10 +211,20 @@ test('generalAnnouncementBodySchema, role label, and safe app URL helpers work s
   );
 
   for (const eventType of [
+    'official_announcement',
+    'idea_submitted',
     'idea_approved',
     'idea_evaluated',
+    'ideas_handed_off',
     'task_assigned',
     'task_completed',
+    'report_published',
+    'warning_issued',
+    'join_reviewed',
+    'leave_requested',
+    'leave_reviewed',
+    'event_scheduled',
+    'permissions_updated',
     'points_awarded',
     'leaderboard_top1',
   ] as const) {

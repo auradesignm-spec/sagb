@@ -133,7 +133,10 @@ import {
   type PreparedAvatarUpload,
 } from '../lib/avatarAccessories';
 import {
+  getIdeaCategoryMeta,
   getIdeaDecisionMeta,
+  getIdeaDomainMeta,
+  getIdeaRequirementLabel,
   IDEA_CATEGORIES,
   normalizeIdeaCategory,
 } from '../config/ideaFormFields';
@@ -173,6 +176,7 @@ import type {
   DepartmentSlug,
   DepartmentTask,
   EngagementConfig,
+  IdeaAdminEvaluation,
   IdeaCategoryId,
   IdeaStatus,
   IdeaSubmission,
@@ -3916,6 +3920,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             .filter(Boolean)
             .join('\n'),
         });
+        void notifyTelegramEvent({
+          eventType: 'join_reviewed',
+          entityId: `join_ok_${req.uid}`,
+          title: `قبول عضو جديد: ${req.displayName}`,
+          messageText: [
+            `📌 القرار: تم قبول طلب الانضمام`,
+            `🎖️ الدور: ${effectiveRole === 'admin' ? 'أدمن' : effectiveRole === 'deputy_head' ? 'نائب مدير القسم' : effectiveRole === 'head' || effectiveRole === 'department_head' ? 'مدير قسم' : 'عضو'}`,
+            input.initialPoints > 0 ? `🏅 نقاط ابتدائية: ${input.initialPoints}` : '',
+            cleanAdminNote ? `💬 ملاحظة: ${cleanAdminNote.slice(0, 200)}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        });
         void postPublicEventMessage({
           sender: currentUser,
           channelId: 'general',
@@ -3981,6 +3998,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             adminName: currentUser.displayName,
             date: new Date().toISOString(),
           },
+        });
+        void notifyTelegramEvent({
+          eventType: 'join_reviewed',
+          entityId: `join_rej_${req.uid}`,
+          title: `رفض طلب انضمام: ${req.displayName}`,
+          messageText: [
+            `📌 القرار: تم رفض طلب الانضمام`,
+            cleanNote ? `💬 السبب: ${cleanNote.slice(0, 200)}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
         });
         return true;
       } catch {
@@ -5034,11 +5062,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         afterTeamLeader.points > 0 &&
         afterTeamLeader.uid !== beforeTeamLeader?.uid
       ) {
+        const topTeamRows = splitLeaderboardMembers(projectedMembers)
+          .teamMembers.slice(0, 3)
+          .map((m, idx) => {
+            const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉';
+            return `${medal} ${m.displayName} — ${m.points} نقطة`;
+          });
         void notifyTelegramEvent({
           eventType: 'leaderboard_top1',
           entityId: `top1_${afterTeamLeader.uid}_${entry.id}`,
           title: `${afterTeamLeader.displayName} يتصدّر المركز الأول!`,
-          messageText: `الرصيد الحالي: ${afterTeamLeader.points} نقطة`,
+          messageText: topTeamRows.join('\n'),
         });
       }
       if (input.delta > 0) {
@@ -5366,6 +5400,49 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(
         isEn ? 'Idea published in Ideas Department!' : 'تم نشر الفكرة بنجاح في قسم الأفكار'
       );
+      {
+        const meta = parsedQuick.meta || null;
+        const authorName =
+          meta?.submitterName?.trim() || resolvedAuthorName || 'عضو ساجب';
+        const categoryLabel = getIdeaCategoryMeta(newIdea.category).label;
+        const domainLabel = meta?.domain ? getIdeaDomainMeta(meta.domain).label : '';
+        const requirementsText =
+          meta?.requirements && meta.requirements.length > 0
+            ? meta.requirements.map((req) => getIdeaRequirementLabel(req)).join('، ')
+            : '';
+        const descriptionText = (parsedQuick.cleanDescription || newIdea.description || '')
+          .trim()
+          .slice(0, 480);
+        const goalText = (parsedQuick.goalAndAudience || newIdea.goal || '').trim().slice(0, 240);
+        const ideaLines = [
+          `👤 صاحب الفكرة: ${authorName}`,
+          `🗂️ التصنيف: ${categoryLabel}${domainLabel && domainLabel !== categoryLabel ? ` (${domainLabel})` : ''}`,
+          descriptionText ? `📝 التفاصيل: ${descriptionText}` : '',
+          goalText ? `🎯 الهدف والجمهور: ${goalText}` : '',
+          meta?.executionSummary?.trim()
+            ? `⚙️ آلية التنفيذ: ${meta.executionSummary.trim().slice(0, 220)}`
+            : '',
+          meta?.estimatedDuration?.trim()
+            ? `⏱️ المدة المتوقعة: ${meta.estimatedDuration.trim().slice(0, 80)}`
+            : '',
+          requirementsText ? `🧰 المتطلبات: ${requirementsText.slice(0, 140)}` : '',
+          meta?.uniqueValue?.trim()
+            ? `✨ القيمة المضافة: ${meta.uniqueValue.trim().slice(0, 180)}`
+            : '',
+          meta?.attachmentsOrNotes?.trim()
+            ? `📎 ملاحظات: ${meta.attachmentsOrNotes.trim().slice(0, 160)}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+          .slice(0, 1800);
+        void notifyTelegramEvent({
+          eventType: 'idea_submitted',
+          entityId: newIdea.id,
+          title: newIdea.title,
+          messageText: ideaLines,
+        });
+      }
       triggerCelebration({
         kind: 'publish',
         dedupeKey: `idea-publish:${newIdea.id}`,
@@ -5799,15 +5876,91 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           .filter(Boolean)
           .join('\n'),
       });
+      const buildIdeaTelegramDetails = (opts: {
+        idea: IdeaSubmission;
+        statusLabel: string;
+        authorFallback?: string;
+        evalData?: IdeaAdminEvaluation | null;
+        feedbackText?: string;
+      }): string => {
+        const parsedQuick = parseQuickIdeaDetails(opts.idea);
+        const meta = parsedQuick.meta || opts.idea.quickMeta || null;
+        const authorName =
+          meta?.submitterName?.trim() ||
+          opts.idea.authorName?.trim() ||
+          opts.authorFallback?.trim() ||
+          'غير محدد';
+        const categoryLabel = getIdeaCategoryMeta(opts.idea.category).label;
+        const domainLabel = meta?.domain ? getIdeaDomainMeta(meta.domain).label : '';
+        const requirementsText =
+          meta?.requirements && meta.requirements.length > 0
+            ? meta.requirements.map((req) => getIdeaRequirementLabel(req)).join('، ')
+            : '';
+        const descriptionText = (parsedQuick.cleanDescription || opts.idea.description || '')
+          .trim()
+          .slice(0, 420);
+        const goalText = (parsedQuick.goalAndAudience || opts.idea.goal || '').trim().slice(0, 220);
+
+        const lines: string[] = [
+          `👤 صاحب الفكرة: ${authorName}`,
+          `🗂️ التصنيف: ${categoryLabel}${domainLabel && domainLabel !== categoryLabel ? ` (${domainLabel})` : ''}`,
+          `📌 الحالة: ${opts.statusLabel}`,
+        ];
+
+        if (opts.evalData) {
+          lines.push(`⭐ التقييم الإداري: ${opts.evalData.totalScore}/25`);
+        }
+        if (descriptionText) {
+          lines.push(`📝 التفاصيل: ${descriptionText}`);
+        }
+        if (goalText) {
+          lines.push(`🎯 الهدف والجمهور: ${goalText}`);
+        }
+        if (meta?.executionSummary?.trim()) {
+          lines.push(`⚙️ آلية التنفيذ: ${meta.executionSummary.trim().slice(0, 200)}`);
+        }
+        if (meta?.estimatedDuration?.trim()) {
+          lines.push(`⏱️ المدة المتوقعة: ${meta.estimatedDuration.trim().slice(0, 80)}`);
+        }
+        if (requirementsText) {
+          lines.push(`🧰 المتطلبات: ${requirementsText.slice(0, 140)}`);
+        }
+        if (meta?.uniqueValue?.trim()) {
+          lines.push(`✨ القيمة المضافة: ${meta.uniqueValue.trim().slice(0, 180)}`);
+        }
+        if (opts.evalData) {
+          if (opts.evalData.strengths?.trim()) {
+            lines.push(`💪 نقاط القوة: ${opts.evalData.strengths.trim().slice(0, 180)}`);
+          }
+          if (opts.evalData.improvements?.trim()) {
+            lines.push(`🔧 نقاط التحسين: ${opts.evalData.improvements.trim().slice(0, 180)}`);
+          }
+          if (opts.evalData.recommendations?.trim()) {
+            lines.push(`💡 التوصيات: ${opts.evalData.recommendations.trim().slice(0, 180)}`);
+          }
+          if (opts.evalData.decisionRationale?.trim()) {
+            lines.push(`🧾 مبرر القرار: ${opts.evalData.decisionRationale.trim().slice(0, 180)}`);
+          }
+        } else if (opts.feedbackText?.trim()) {
+          lines.push(`💬 ملاحظات المراجع: ${opts.feedbackText.trim().slice(0, 240)}`);
+        }
+
+        return lines.join('\n').slice(0, 1800);
+      };
+
+      const fullIdeaSummary = buildIdeaTelegramDetails({
+        idea: targetIdea,
+        statusLabel: statusText,
+        authorFallback: authorMember?.displayName,
+        evalData: parsedEval,
+        feedbackText: cleanFeedback,
+      });
+
       if (status === 'approved' && targetIdea.status !== 'approved') {
         void notifyIdeaApprovedTelegram({
           ideaId,
           ideaTitle: targetIdea.title,
-          summary: parsedEval
-            ? `التقييم الإداري: ${parsedEval.totalScore}/25`
-            : cleanFeedback
-            ? cleanFeedback.slice(0, 220)
-            : targetIdea.description.slice(0, 220),
+          summary: fullIdeaSummary,
         });
         triggerCelebration({
           kind: 'task-completed',
@@ -5823,13 +5976,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           eventType: 'idea_evaluated',
           entityId: ideaId,
           title: targetIdea.title,
-          messageText: [
-            `الحالة: ${statusText}`,
-            parsedEval ? `التقييم الإداري: ${parsedEval.totalScore}/25` : '',
-            cleanFeedback ? `ملاحظات: ${cleanFeedback.slice(0, 200)}` : '',
-          ]
-            .filter(Boolean)
-            .join('\n'),
+          messageText: fullIdeaSummary,
         });
       }
       return true;
@@ -5966,10 +6113,78 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
         if (isManager && input.status === 'approved' && targetIdea.status !== 'approved') {
+          const resolvedGoal = optimisticPatch.goal ?? targetIdea.goal ?? '';
+          const resolvedFeedback = optimisticPatch.feedback ?? input.feedback ?? targetIdea.feedback ?? '';
+          const updatedIdeaForNotify: IdeaSubmission = {
+            ...targetIdea,
+            ...optimisticPatch,
+            title: parsed.data.title,
+            category: parsed.data.category,
+            description: parsed.data.description,
+            goal: resolvedGoal,
+            quickMeta: nextQuick.meta || targetIdea.quickMeta,
+          };
+          const authorMember = members.find((m) => m.uid === targetIdea.authorId);
+          const meta = nextQuick.meta || targetIdea.quickMeta || null;
+          const authorName =
+            meta?.submitterName?.trim() ||
+            targetIdea.authorName?.trim() ||
+            authorMember?.displayName?.trim() ||
+            'غير محدد';
+          const categoryLabel = getIdeaCategoryMeta(updatedIdeaForNotify.category).label;
+          const domainLabel = meta?.domain ? getIdeaDomainMeta(meta.domain).label : '';
+          const requirementsText =
+            meta?.requirements && meta.requirements.length > 0
+              ? meta.requirements.map((req) => getIdeaRequirementLabel(req)).join('، ')
+              : '';
+          const descriptionText = (nextQuick.cleanDescription || parsed.data.description || '')
+            .trim()
+            .slice(0, 420);
+          const goalText = (nextQuick.goalAndAudience || resolvedGoal).trim().slice(0, 220);
+          const parsedEvalForNotify =
+            parseAdminEvaluationFromFeedback(resolvedFeedback) ||
+            targetIdea.adminEvaluation ||
+            null;
+          const lines: string[] = [
+            `👤 صاحب الفكرة: ${authorName}`,
+            `🗂️ التصنيف: ${categoryLabel}${domainLabel && domainLabel !== categoryLabel ? ` (${domainLabel})` : ''}`,
+            `📌 الحالة: معتمدة`,
+            ...(parsedEvalForNotify ? [`⭐ التقييم الإداري: ${parsedEvalForNotify.totalScore}/25`] : []),
+            ...(descriptionText ? [`📝 التفاصيل: ${descriptionText}`] : []),
+            ...(goalText ? [`🎯 الهدف والجمهور: ${goalText}`] : []),
+            ...(meta?.executionSummary?.trim()
+              ? [`⚙️ آلية التنفيذ: ${meta.executionSummary.trim().slice(0, 200)}`]
+              : []),
+            ...(meta?.estimatedDuration?.trim()
+              ? [`⏱️ المدة المتوقعة: ${meta.estimatedDuration.trim().slice(0, 80)}`]
+              : []),
+            ...(requirementsText ? [`🧰 المتطلبات: ${requirementsText.slice(0, 140)}`] : []),
+            ...(meta?.uniqueValue?.trim()
+              ? [`✨ القيمة المضافة: ${meta.uniqueValue.trim().slice(0, 180)}`]
+              : []),
+            ...(parsedEvalForNotify
+              ? [
+                  ...(parsedEvalForNotify.strengths?.trim()
+                    ? [`💪 نقاط القوة: ${parsedEvalForNotify.strengths.trim().slice(0, 180)}`]
+                    : []),
+                  ...(parsedEvalForNotify.improvements?.trim()
+                    ? [`🔧 نقاط التحسين: ${parsedEvalForNotify.improvements.trim().slice(0, 180)}`]
+                    : []),
+                  ...(parsedEvalForNotify.recommendations?.trim()
+                    ? [`💡 التوصيات: ${parsedEvalForNotify.recommendations.trim().slice(0, 180)}`]
+                    : []),
+                  ...(parsedEvalForNotify.decisionRationale?.trim()
+                    ? [`🧾 مبرر القرار: ${parsedEvalForNotify.decisionRationale.trim().slice(0, 180)}`]
+                    : []),
+                ]
+              : resolvedFeedback.trim()
+              ? [`💬 ملاحظات المراجع: ${resolvedFeedback.trim().slice(0, 240)}`]
+              : []),
+          ];
           void notifyIdeaApprovedTelegram({
             ideaId,
             ideaTitle: parsed.data.title,
-            summary: parsed.data.description.slice(0, 220),
+            summary: lines.join('\n').slice(0, 1800),
           });
         }
         showToast('تم حفظ تعديلات الفكرة بنجاح.');
@@ -6483,6 +6698,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         sender: currentUser,
         channelId: 'general',
         text: `📢 تعميم رسمي: ${newAnn.title}\n${newAnn.body.slice(0, 600)}`,
+      });
+      void notifyTelegramEvent({
+        eventType: 'official_announcement',
+        entityId: newAnn.id,
+        title: newAnn.title,
+        messageText: newAnn.body.slice(0, 1100),
       });
       void dispatchTransactionalEmailBroadcast({
         eventType: 'announcement_created',

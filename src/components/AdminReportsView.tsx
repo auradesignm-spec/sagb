@@ -35,6 +35,7 @@ import {
   isTopManagement,
 } from '../lib/permissions';
 import { generateSafeId } from '../lib/rbac';
+import { notifyTelegramEvent } from '../lib/transactionalEmail';
 import type { AdminReport, DepartmentSlug, ReportStatus } from '../types/sagb';
 import { AccessLockedView } from './AccessLockedView';
 
@@ -175,6 +176,23 @@ export const AdminReportsView: React.FC = () => {
       );
       setModalOpen(false);
       showToast(pickText(lang, 'تم حفظ التقرير الإداري بنجاح.', 'Report saved successfully.'), 'success');
+      if (parsed.data.status === 'published') {
+        const deptName = deptLabel(parsed.data.departmentId);
+        void notifyTelegramEvent({
+          eventType: 'report_published',
+          entityId: id,
+          title: parsed.data.title,
+          messageText: [
+            `🗂️ القسم: ${deptName}`,
+            `🗓️ الفترة: ${parsed.data.period}`,
+            parsed.data.summary ? `📝 الملخص: ${parsed.data.summary.trim().slice(0, 400)}` : '',
+            parsed.data.metrics ? `📈 المؤشرات: ${parsed.data.metrics.trim().slice(0, 220)}` : '',
+            parsed.data.actionItems ? `✅ خطوات العمل: ${parsed.data.actionItems.trim().slice(0, 220)}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        });
+      }
     } catch (err) {
       setFormError(mapGovernanceErrorMessage(err, lang));
     } finally {

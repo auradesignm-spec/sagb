@@ -97,6 +97,7 @@ import {
   saveIdeaHandoffSnapshot,
 } from '../lib/ideaHandoffs';
 import { buildMemberByUidMap } from '../lib/memberIdentity';
+import { notifyTelegramEvent } from '../lib/transactionalEmail';
 import { ActiveChallengeBanner } from './ActiveChallengeBanner';
 import { AccessLockedView } from './AccessLockedView';
 import { AvatarWithFlame } from './AvatarWithFlame';
@@ -851,6 +852,20 @@ export const IdeasDeptView: React.FC = () => {
                   });
                   saveIdeaHandoffSnapshot(snapshot);
                   void trackIdeaHandoffRollup();
+                  const titlesList = snapshot.items
+                    .slice(0, 8)
+                    .map((item, idx) => `${idx + 1}. ${item.title}`)
+                    .join('\n');
+                  const extraCount =
+                    snapshot.items.length > 8
+                      ? `\n... و${snapshot.items.length - 8} فكرة أخرى`
+                      : '';
+                  void notifyTelegramEvent({
+                    eventType: 'ideas_handed_off',
+                    entityId: snapshot.id,
+                    title: `تحويل ${snapshot.items.length} فكرة إلى صندوق التخطيط`,
+                    messageText: `${titlesList}${extraCount}`.slice(0, 1100),
+                  });
                   showToast(
                     pickText(
                       lang,

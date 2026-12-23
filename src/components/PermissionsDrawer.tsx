@@ -8,6 +8,7 @@ import { mapGovernanceErrorMessage } from '../lib/governance';
 import { pickText, roleLabel, useLang } from '../lib/i18n';
 import { canManagePermissions, sanitizePermissionsOverride } from '../lib/permissions';
 import { generateSafeId } from '../lib/rbac';
+import { notifyTelegramEvent } from '../lib/transactionalEmail';
 import type {
   MemberProfile,
   ModuleAccess,
@@ -132,6 +133,29 @@ export const PermissionsDrawer: React.FC<PermissionsDrawerProps> = ({
         pickText(lang, 'تم حفظ الصلاحيات الدقيقة بنجاح.', 'Granular permissions saved successfully.'),
         'success'
       );
+      {
+        const permSummary = MODULE_ROWS.map((row) => {
+          const val = cleanPerms[row.key];
+          if (!val) return '';
+          const levelAr = val === 'edit' ? 'تحرير' : val === 'view' ? 'عرض' : 'مقيد';
+          return `• ${row.ar}: ${levelAr}`;
+        })
+          .filter(Boolean)
+          .slice(0, 8)
+          .join('\n');
+        void notifyTelegramEvent({
+          eventType: 'permissions_updated',
+          entityId: `${member.uid}_${Date.now()}`,
+          title: `تحديث صلاحيات: ${member.displayName}`,
+          messageText: [
+            `👤 العضو: ${member.displayName}`,
+            roleChanged ? `🎖️ الدور الجديد: ${roleLabel(role, 'ar')}` : `🎖️ الدور: ${roleLabel(role, 'ar')}`,
+            permSummary ? `الصلاحيات:\n${permSummary}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        });
+      }
       onClose();
     } catch (err) {
       setError(mapGovernanceErrorMessage(err, lang));

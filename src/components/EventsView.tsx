@@ -38,7 +38,7 @@ import { pickText, useLang } from '../lib/i18n';
 import { canEditModule, canViewModule } from '../lib/permissions';
 import { generateSafeId } from '../lib/rbac';
 import { postPublicEventMessage } from '../lib/eventDispatch';
-import { dispatchTransactionalEmailBroadcast } from '../lib/transactionalEmail';
+import { dispatchTransactionalEmailBroadcast, notifyTelegramEvent } from '../lib/transactionalEmail';
 import type { AgencyEvent, DepartmentSlug, EventRsvpStatus, EventType } from '../types/sagb';
 import { AccessLockedView } from './AccessLockedView';
 
@@ -289,6 +289,19 @@ export const EventsView: React.FC = () => {
               ? targetScope
               : 'general',
           text: chatText,
+        });
+        void notifyTelegramEvent({
+          eventType: 'event_scheduled',
+          entityId: id,
+          title: parsed.data.title,
+          messageText: [
+            `🏷️ النوع: ${eventTypeLabel}`,
+            `⏰ الموعد: ${whenText}`,
+            parsed.data.locationOrLink ? `📍 المكان/الرابط: ${parsed.data.locationOrLink}` : '',
+            parsed.data.description ? `📝 التفاصيل: ${parsed.data.description.slice(0, 320)}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
         });
 
         // 2. Email BCC broadcast

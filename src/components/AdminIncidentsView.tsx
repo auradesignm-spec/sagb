@@ -29,6 +29,7 @@ import { sendPrivateEventMessage } from '../lib/eventDispatch';
 import {
   TRANSACTIONAL_EMAIL_SENT_TOAST_AR,
   dispatchTransactionalEmailNotification,
+  notifyTelegramEvent,
 } from '../lib/transactionalEmail';
 import type {
   AdminIncident,
@@ -207,6 +208,27 @@ export const AdminIncidentsView: React.FC = () => {
       setActionTaken('');
       showToast(pickText(lang, 'تم تسجيل التنبيه الإداري بنجاح.', 'Incident alert created.'), 'success');
 
+      {
+        const severityLabel =
+          INCIDENT_SEVERITY_META[parsed.data.severity]?.ar || parsed.data.severity;
+        const categoryLabel = INCIDENT_CATEGORY_LABELS[parsed.data.category].ar;
+        void notifyTelegramEvent({
+          eventType: 'warning_issued',
+          entityId: id,
+          title: `${categoryLabel} — ${targetMember?.displayName || 'عضو'}`,
+          messageText: [
+            `👤 العضو: ${targetMember?.displayName || 'عضو'}`,
+            `⚡ مستوى الخطورة: ${severityLabel}`,
+            `📌 الحالة: مفتوح`,
+            parsed.data.actionTaken?.trim()
+              ? `🛠️ الإجراء المتخذ: ${parsed.data.actionTaken.trim().slice(0, 240)}`
+              : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        });
+      }
+
       // Fire-and-forget private DM + transactional email notification (strictly private, never public)
       void (async () => {
         const severityLabel =
@@ -282,6 +304,19 @@ export const AdminIncidentsView: React.FC = () => {
         prev.map((i) => (i.id === inc.id ? { ...i, status: nextStatus } : i))
       );
       showToast(pickText(lang, 'تم تحديث حالة التنبيه.', 'Incident status updated.'), 'success');
+      {
+        const categoryLabel = INCIDENT_CATEGORY_LABELS[inc.category].ar;
+        const statusLabel = INCIDENT_STATUS_META[nextStatus]?.ar || nextStatus;
+        void notifyTelegramEvent({
+          eventType: 'warning_issued',
+          entityId: `${inc.id}_${nextStatus}`,
+          title: `تحديث حالة تنبيه: ${categoryLabel}`,
+          messageText: [
+            `👤 العضو: ${inc.targetUserName}`,
+            `📌 الحالة الجديدة: ${statusLabel}`,
+          ].join('\n'),
+        });
+      }
     } catch (err) {
       showToast(mapGovernanceErrorMessage(err, lang), 'error');
     }

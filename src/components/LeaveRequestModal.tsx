@@ -29,7 +29,7 @@ import {
   todayIsoDate,
 } from '../lib/leaves';
 import { generateSafeId } from '../lib/rbac';
-import { dispatchTransactionalEmailBroadcast } from '../lib/transactionalEmail';
+import { dispatchTransactionalEmailBroadcast, notifyTelegramEvent } from '../lib/transactionalEmail';
 import type { LeaveRequest, LeaveType } from '../types/sagb';
 
 interface LeaveRequestModalProps {
@@ -286,6 +286,18 @@ export const LeaveRequestModal: React.FC<LeaveRequestModalProps> = ({
 
       emitLeavesChanged();
       onCreated(localRecord);
+      void notifyTelegramEvent({
+        eventType: 'leave_requested',
+        entityId: leaveId,
+        title: `${safeMemberName} — ${leaveTypeLabel(parsed.data.type, 'ar')}`,
+        messageText: [
+          `🗓️ المدة: ${formatLeaveRange(parsed.data.startDate, parsed.data.endDate, computedDays, 'ar')}`,
+          parsed.data.reason?.trim() ? `📝 السبب: ${parsed.data.reason.trim().slice(0, 220)}` : '',
+          `📌 الحالة: بانتظار مراجعة الإدارة`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      });
       showToast(
         pickText(
           lang,

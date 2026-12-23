@@ -319,7 +319,7 @@ export async function notifyTelegramEvent(input: {
   messageText: string;
 }): Promise<GeneralAnnouncementNotifyResult> {
   const cleanTitle = input.title ? input.title.trim().slice(0, 140) : undefined;
-  const cleanText = input.messageText.trim().slice(0, 600) || cleanTitle || '';
+  const cleanText = input.messageText.trim().slice(0, 1800) || cleanTitle || '';
   return sendNotifyEndpointRequest({
     eventType: input.eventType,
     messageId: input.entityId,
@@ -329,7 +329,7 @@ export async function notifyTelegramEvent(input: {
 }
 
 /**
- * Sends a concise Telegram group summary when an idea is officially approved.
+ * Sends a rich Telegram group summary when an idea is officially approved.
  * Silently skips on errors so idea approval in Firestore is never blocked.
  */
 export async function notifyIdeaApprovedTelegram(input: {
@@ -341,7 +341,7 @@ export async function notifyIdeaApprovedTelegram(input: {
     eventType: 'idea_approved',
     entityId: input.ideaId,
     title: input.ideaTitle,
-    messageText: (input.summary || '').trim().slice(0, 400) || input.ideaTitle,
+    messageText: (input.summary || '').trim().slice(0, 1800) || input.ideaTitle,
   });
 }
 
