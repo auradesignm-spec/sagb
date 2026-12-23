@@ -17,6 +17,9 @@ import {
 } from './src/lib/email.ts';
 import { STICKER_MAX_BYTES, validateStickerBuffer } from './src/lib/stickers.ts';
 import {
+  formatRoleLabelArabic,
+  generalAnnouncementBodySchema,
+  sanitizeSafeAppUrl,
   sendTransactionalBroadcastViaResend,
   sendTransactionalEmailViaResend,
   transactionalBroadcastBodySchema,
@@ -154,7 +157,11 @@ const meetingIpLimiter = new SlidingWindowRateLimiter(10, 60_000, 500);
 const meetingUserLimiter = new SlidingWindowRateLimiter(6, 60_000, 500);
 const emailIpLimiter = new SlidingWindowRateLimiter(20, 60_000, 1000);
 const emailUserLimiter = new SlidingWindowRateLimiter(15, 60_000, 1000);
+const announcementIpLimiter = new SlidingWindowRateLimiter(12, 10 * 60_000, 1000);
+const announcementUserLimiter = new SlidingWindowRateLimiter(3, 10 * 60_000, 1000);
 const stickerFileIpLimiter = new SlidingWindowRateLimiter(120, 60_000, 2000);
+// Server-memory-only email directory (never returned to any client or written to disk).
+const serverMemberEmailDirectory = new Map<string, string>();
 
 interface VerifiedAuthUser {
   uid: string;
@@ -235,6 +242,7 @@ function parseFirestoreFields(fields?: Record<string, Record<string, unknown>>):
     if ('stringValue' in val) out[key] = val.stringValue;
     else if ('booleanValue' in val) out[key] = val.booleanValue;
     else if ('integerValue' in val) out[key] = Number(val.integerValue);
+    else if ('timestampValue' in val) out[key] = String(val.timestampValue);
     else if ('arrayValue' in val) {
       const arr = val.arrayValue as { values?: Array<{ stringValue?: string }> };
       out[key] = (arr.values || []).map((v) => v.stringValue).filter(Boolean);
@@ -1206,11 +1214,22 @@ app.post(
         const resolved = await Promise.all(
           chunk.map(async (uid) => {
             const info = await fetchFirestoreDoc(`users/${uid}/private/info`, token);
-            if (info && info.emailNotifications === false) return '';
-            const emailFromPrivate = typeof info?.email === 'string' ? info.email : '';
-            if (emailFromPrivate) return emailFromPrivate;
+            if (info && info.emailNotifications === false) {
+              serverMemberEmailDirectory.delete(uid);
+              return '';
+            }
+            const emailFromPrivate = typeof info?.email === 'string' ? info.email.trim().toLowerCase() : '';
+            if (emailFromPrivate) {
+              serverMemberEmailDirectory.set(uid, emailFromPrivate);
+              return emailFromPrivate;
+            }
             const joinReq = await fetchFirestoreDoc(`join_requests/${uid}`, token);
-            return typeof joinReq?.email === 'string' ? joinReq.email : '';
+            const emailFromJoin = typeof joinReq?.email === 'string' ? joinReq.email.trim().toLowerCase() : '';
+            if (emailFromJoin) {
+              serverMemberEmailDirectory.set(uid, emailFromJoin);
+              return emailFromJoin;
+            }
+            return '';
           })
         );
         for (const email of resolved) {
@@ -1229,6 +1248,283 @@ app.post(
         recipientCount: 0,
         skipped: false,
         error: 'حدث خطأ داخلي أثناء إرسال الإشعارات الجماعية.',
+      });
+    }
+  }
+);
+
+// Dedicated General Channel (#عام) bulk email notification route.
+// Enforces 3 broadcasts / 10 min per user, verifies posting permission, resolves emails strictly
+// on the server, excludes inactive/banned/suspended/opt-out/duplicates, and dispatches BCC batches of 50.
+app.post(
+  '/api/announcements/notify',
+  express.json({ limit: '64kb' }),
+  async (req, res) => {
+    const ipCheck = announcementIpLimiter.check(getClientIp(req));
+    if (!ipCheck.allowed) {
+      res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
+      res.status(429).json({
+        ok: false,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: false,
+        error: 'تم تجاوز الحد المؤقت للإشعارات الجماعية. يرجى المحاولة لاحقاً.',
+      });
+      return;
+    }
+
+    const token = extractBearerToken(req);
+    if (!token) {
+      res.status(401).json({
+        ok: false,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: false,
+        error: 'يلزم تسجيل الدخول لإرسال إشعار بريدي جماعي.',
+      });
+      return;
+    }
+
+    const authUser = await verifyFirebaseIdToken(token);
+    if (!authUser) {
+      res.status(401).json({
+        ok: false,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: false,
+        error: 'جلسة الدخول غير صالحة أو منتهية.',
+      });
+      return;
+    }
+
+    const userCheck = announcementUserLimiter.check(authUser.uid);
+    if (!userCheck.allowed) {
+      res.setHeader('Retry-After', String(userCheck.retryAfterSec));
+      res.status(429).json({
+        ok: false,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: false,
+        error: 'تم تجاوز حد الإشعارات الجماعية المؤقت (3 إشعارات كل 10 دقائق).',
+      });
+      return;
+    }
+
+    const parsed = generalAnnouncementBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        ok: false,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: false,
+        error: parsed.error.issues[0]?.message || 'بيانات الإعلان غير صالحة.',
+      });
+      return;
+    }
+
+    const isBootstrapAdmin =
+      authUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(authUser.email);
+    const [adminMarker, callerMember, generalChannel, callerMute] = await Promise.all([
+      isBootstrapAdmin ? Promise.resolve(null) : fetchFirestoreDoc(`admins/${authUser.uid}`, token),
+      getCachedMemberDoc(authUser.uid, token),
+      fetchFirestoreDoc('chat_channels/general', token),
+      fetchFirestoreDoc(`chat_channels/general/mutes/${authUser.uid}`, token),
+    ]);
+
+    const roleRaw = String(callerMember?.role || 'member');
+    const isAdmin =
+      isBootstrapAdmin || Boolean(adminMarker) || roleRaw === 'admin';
+    const memberApproval = String(callerMember?.approvalStatus || '');
+    const memberStatus = String(callerMember?.status || '').toLowerCase();
+    const isApprovedMember =
+      (isAdmin || memberApproval === 'approved') &&
+      memberStatus !== 'banned' &&
+      memberStatus !== 'suspended' &&
+      memberApproval !== 'banned' &&
+      memberApproval !== 'suspended' &&
+      memberApproval !== 'rejected';
+
+    if (!isApprovedMember) {
+      res.status(403).json({
+        ok: false,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: false,
+        error: 'حسابك غير مصرّح له بإرسال إشعارات في قناة العام.',
+      });
+      return;
+    }
+
+    if (!isAdmin) {
+      const isLocked = Boolean(generalChannel?.locked);
+      const sendPerm = String(generalChannel?.sendPermission || 'everyone');
+      if (isLocked || sendPerm === 'admins_only') {
+        res.status(403).json({
+          ok: false,
+          sent: 0,
+          failed: 0,
+          recipientCount: 0,
+          skipped: false,
+          error: 'قناة العام مقيدة حالياً للإدارة فقط.',
+        });
+        return;
+      }
+
+      if (callerMute) {
+        const mutedUntilRaw = callerMute.mutedUntil;
+        if (!mutedUntilRaw) {
+          res.status(403).json({
+            ok: false,
+            sent: 0,
+            failed: 0,
+            recipientCount: 0,
+            skipped: false,
+            error: 'حسابك مكتوم حالياً في قناة العام.',
+          });
+          return;
+        }
+        const mutedUntilMs = Date.parse(String(mutedUntilRaw));
+        if (Number.isFinite(mutedUntilMs) && mutedUntilMs > Date.now()) {
+          res.status(403).json({
+            ok: false,
+            sent: 0,
+            failed: 0,
+            recipientCount: 0,
+            skipped: false,
+            error: 'حسابك مكتوم مؤقتاً في قناة العام.',
+          });
+          return;
+        }
+      }
+    }
+
+    try {
+      const allMembers = await listFirestoreCollection('members', token, 300);
+      const eligibleMembers = allMembers.filter(({ id, data }) => {
+        if (id === authUser.uid) return false;
+        const approvalStatus = String(data.approvalStatus || 'pending');
+        const status = String(data.status || '').toLowerCase();
+        const role = String(data.role || 'member');
+        if (status === 'banned' || status === 'suspended') return false;
+        if (approvalStatus === 'banned' || approvalStatus === 'suspended' || approvalStatus === 'rejected') {
+          return false;
+        }
+        const isEligible = role === 'admin' || approvalStatus === 'approved';
+        if (!isEligible) return false;
+        if (data.emailNotifications === false) return false;
+        return true;
+      });
+
+      const recipientEmails: string[] = [];
+      if (isAdmin) {
+        for (let i = 0; i < eligibleMembers.length; i += 10) {
+          const chunk = eligibleMembers.slice(i, i + 10);
+          const resolved = await Promise.all(
+            chunk.map(async ({ id, data }) => {
+              const info = await fetchFirestoreDoc(`users/${id}/private/info`, token);
+              if (info && info.emailNotifications === false) {
+                serverMemberEmailDirectory.delete(id);
+                return '';
+              }
+              const emailFromPrivate =
+                typeof info?.email === 'string' ? info.email.trim().toLowerCase() : '';
+              if (emailFromPrivate) {
+                serverMemberEmailDirectory.set(id, emailFromPrivate);
+                return emailFromPrivate;
+              }
+              const joinReq = await fetchFirestoreDoc(`join_requests/${id}`, token);
+              const emailFromJoin =
+                typeof joinReq?.email === 'string' ? joinReq.email.trim().toLowerCase() : '';
+              if (emailFromJoin) {
+                serverMemberEmailDirectory.set(id, emailFromJoin);
+                return emailFromJoin;
+              }
+              const inlineEmail =
+                typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+              if (inlineEmail) {
+                serverMemberEmailDirectory.set(id, inlineEmail);
+                return inlineEmail;
+              }
+              return '';
+            })
+          );
+          for (const email of resolved) {
+            if (email) recipientEmails.push(email);
+          }
+        }
+      } else {
+        for (const { id, data } of eligibleMembers) {
+          const inlineEmail =
+            typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+          const cachedEmail = serverMemberEmailDirectory.get(id) || '';
+          const resolved = inlineEmail || cachedEmail;
+          if (resolved) recipientEmails.push(resolved);
+        }
+
+        if (recipientEmails.length === 0 && eligibleMembers.length > 0) {
+          console.warn('[SAGB /api/announcements/notify] Non-admin caller but server email directory is empty.', {
+            callerUid: authUser.uid,
+            eligibleCount: eligibleMembers.length,
+          });
+          res.status(200).json({
+            ok: true,
+            sent: 0,
+            failed: 0,
+            recipientCount: 0,
+            skipped: true,
+            skippedReason: 'RECIPIENT_DIRECTORY_UNAVAILABLE',
+          });
+          return;
+        }
+      }
+
+      const senderName = String(
+        callerMember?.displayName || authUser.email.split('@')[0] || 'عضو ساجب'
+      ).slice(0, 80);
+      const senderRole = formatRoleLabelArabic(isAdmin ? 'admin' : roleRaw);
+      const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+      const appUrl = sanitizeSafeAppUrl((process.env.APP_URL || '').trim() || originHeader);
+
+      const result = await sendTransactionalBroadcastViaResend(
+        recipientEmails,
+        'general_announcement',
+        {
+          adminName: senderName,
+          senderRole,
+          notes: parsed.data.messageText,
+          appUrl,
+          messageId: parsed.data.messageId,
+          date: new Date().toISOString(),
+        }
+      );
+
+      console.info('[SAGB /api/announcements/notify] Dispatch summary:', {
+        messageId: parsed.data.messageId,
+        callerUid: authUser.uid,
+        role: isAdmin ? 'admin' : roleRaw,
+        recipientCount: result.recipientCount,
+        sent: result.sent,
+        failed: result.failed,
+        skipped: result.skipped,
+        skippedReason: result.skippedReason,
+      });
+
+      res.status(result.ok || result.sent > 0 ? 200 : 502).json(result);
+    } catch (err) {
+      console.error('[SAGB /api/announcements/notify] Unexpected error:', err);
+      res.status(500).json({
+        ok: false,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: false,
+        error: 'حدث خطأ داخلي أثناء إرسال إشعار قناة العام.',
       });
     }
   }

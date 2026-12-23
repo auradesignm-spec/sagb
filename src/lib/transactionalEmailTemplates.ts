@@ -18,6 +18,7 @@ export const TRANSACTIONAL_EMAIL_EVENTS = [
   'leave_submitted',
   'report_submitted',
   'account_moderation',
+  'general_announcement',
 ] as const;
 
 export type TransactionalEmailEventType = (typeof TRANSACTIONAL_EMAIL_EVENTS)[number];
@@ -39,6 +40,9 @@ export interface TransactionalEmailDetails {
   channelName?: string;
   locationOrLink?: string;
   priority?: string;
+  senderRole?: string;
+  appUrl?: string;
+  messageId?: string;
 }
 
 export interface TransactionalEmailPayload {
@@ -86,6 +90,9 @@ export const transactionalEmailDetailsSchema = z
     channelName: safeText(100),
     locationOrLink: safeText(500),
     priority: safeText(60),
+    senderRole: safeText(80),
+    appUrl: safeText(500),
+    messageId: safeText(128),
   })
   .strict();
 
@@ -119,6 +126,50 @@ export const transactionalBroadcastBodySchema = z
     details: transactionalEmailDetailsSchema.default({}),
   })
   .strict();
+
+export const generalAnnouncementBodySchema = z
+  .object({
+    channelId: z.literal('general').default('general'),
+    messageId: z.string().trim().min(1).max(128).optional(),
+    messageText: z
+      .string()
+      .trim()
+      .min(1, 'نص الرسالة مطلوب لإرسال الإشعار البريدي.')
+      .max(2000, 'نص الرسالة طويل جداً.'),
+  })
+  .strict();
+
+export function formatRoleLabelArabic(role?: string): string {
+  switch ((role || '').trim().toLowerCase()) {
+    case 'admin':
+      return 'أدمن رئيسي';
+    case 'executive':
+      return 'الإدارة التنفيذية';
+    case 'department_head':
+    case 'head':
+      return 'مدير قسم';
+    case 'deputy_head':
+      return 'نائب مدير قسم';
+    default:
+      return 'عضو معتمد';
+  }
+}
+
+export function sanitizeSafeAppUrl(raw?: string): string {
+  const fallback = 'https://sagb-ten.vercel.app';
+  if (!raw || !raw.trim()) return fallback;
+  try {
+    const parsed = new URL(raw.trim());
+    const host = parsed.hostname.toLowerCase();
+    const isLocal = host === 'localhost' || host === '127.0.0.1';
+    if (parsed.protocol === 'https:' || (isLocal && parsed.protocol === 'http:')) {
+      return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '') || parsed.origin;
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 interface EventTheme {
   categoryLabel: string;
@@ -241,6 +292,13 @@ function getEventTheme(eventType: TransactionalEmailEventType): EventTheme {
         intro: 'تمت إضافة فعالية أو موعد جديد إلى تقويم ساجب. يمكنك تأكيد حضورك عبر البوابة:',
         accentColor: '#5A0A0E',
       };
+    case 'general_announcement':
+      return {
+        categoryLabel: 'قناة العام',
+        headline: 'إعلان جديد في قناة العام — ساجب',
+        intro: 'تم نشر إعلان أو رسالة جديدة في قناة «العام» داخل بوابة وكالة ساجب:',
+        accentColor: '#5A0A0E',
+      };
   }
 }
 
@@ -307,6 +365,8 @@ export function buildTransactionalEmailSubject(payload: TransactionalEmailPayloa
       return `تعميم رسمي${titlePart} — وكالة ساجب`;
     case 'event_created':
       return `فعالية جديدة${titlePart} — وكالة ساجب`;
+    case 'general_announcement':
+      return 'إعلان جديد في قناة العام — ساجب';
   }
 }
 
@@ -426,6 +486,11 @@ function buildDetailRows(payload: TransactionalEmailPayload): DetailRow[] {
     if (details.dateRange) rows.push({ label: 'الموعد', value: details.dateRange });
     if (details.locationOrLink) rows.push({ label: 'المكان / الرابط', value: details.locationOrLink });
     if (details.adminName) rows.push({ label: 'المنظم', value: details.adminName });
+  } else if (eventType === 'general_announcement') {
+    if (details.adminName) rows.push({ label: 'المرسل', value: details.adminName, highlight: 'maroon' });
+    if (details.senderRole) rows.push({ label: 'الدور / الصلاحية', value: details.senderRole, highlight: 'gold' });
+    rows.push({ label: 'القناة', value: '#عام (General)' });
+    rows.push({ label: 'التاريخ والوقت', value: formattedDate });
   }
 
   return rows;
@@ -446,6 +511,8 @@ function getNotesBlockContent(payload: TransactionalEmailPayload): { heading: st
         ? 'ملاحظات التقييم'
         : eventType === 'announcement_created'
         ? 'نص التعميم الرسمي'
+        : eventType === 'general_announcement'
+        ? 'نص الرسالة / الإعلان'
         : eventType === 'event_created'
         ? 'تفاصيل الفعالية'
         : eventType === 'leave_status' || eventType === 'join_status'
@@ -591,7 +658,27 @@ export function buildTransactionalEmailHtml(payload: TransactionalEmailPayload):
                   ${rowsHtml}
                 </table>
                 ${notesHtml}
-                <div style="margin-top:24px;padding:12px 14px;background-color:#F8F6F6;border-radius:10px;border:1px solid #EAE4E4;font-size:12px;line-height:1.7;color:#52525B;text-align:center;">
+                ${
+                  payload.details.appUrl || payload.eventType === 'general_announcement'
+                    ? (() => {
+                        const safeAppUrl = escapeHtml(sanitizeSafeAppUrl(payload.details.appUrl));
+                        return `
+                <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:24px auto 12px auto;">
+                  <tr>
+                    <td align="center" bgcolor="#5A0A0E" style="border-radius:10px;background-color:#5A0A0E;border:1px solid #D4AF37;">
+                      <a href="${safeAppUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 28px;font-size:14px;font-weight:800;color:#FFFFFF;text-decoration:none;border-radius:10px;">
+                        فتح منصة ساجب الآن
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+                <div style="margin:0 0 12px 0;font-size:11px;color:#52525B;text-align:center;direction:ltr;word-break:break-all;">
+                  <a href="${safeAppUrl}" target="_blank" rel="noopener noreferrer" style="color:#5A0A0E;text-decoration:underline;">${safeAppUrl}</a>
+                </div>`;
+                      })()
+                    : ''
+                }
+                <div style="margin-top:20px;padding:12px 14px;background-color:#F8F6F6;border-radius:10px;border:1px solid #EAE4E4;font-size:12px;line-height:1.7;color:#52525B;text-align:center;">
                   يمكنك متابعة كافة التفاصيل والرد عبر <strong style="color:#5A0A0E;">بوابة وكالة ساجب (SAGB)</strong>.
                 </div>
               </td>
@@ -635,6 +722,10 @@ export function buildTransactionalEmailText(payload: TransactionalEmailPayload):
 
   if (notesBlock) {
     lines.push('', `${notesBlock.heading}:`, notesBlock.text);
+  }
+
+  if (payload.details.appUrl || payload.eventType === 'general_announcement') {
+    lines.push('', `فتح منصة ساجب: ${sanitizeSafeAppUrl(payload.details.appUrl)}`);
   }
 
   lines.push(

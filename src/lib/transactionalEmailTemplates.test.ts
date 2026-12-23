@@ -6,6 +6,9 @@ import {
   buildTransactionalEmailHtml,
   buildTransactionalEmailSubject,
   buildTransactionalEmailText,
+  formatRoleLabelArabic,
+  generalAnnouncementBodySchema,
+  sanitizeSafeAppUrl,
   sendTransactionalBroadcastViaResend,
   sendTransactionalEmailViaResend,
   transactionalBroadcastBodySchema,
@@ -13,7 +16,7 @@ import {
   type TransactionalEmailPayload,
 } from './transactionalEmailTemplates.ts';
 
-test('transactionalEmailBodySchema validates all 16 event types and rejects invalid inputs', () => {
+test('transactionalEmailBodySchema validates all 17 event types and rejects invalid inputs', () => {
   for (const eventType of TRANSACTIONAL_EMAIL_EVENTS) {
     const parsed = transactionalEmailBodySchema.safeParse({
       to: 'member@sagb.agency',
@@ -84,7 +87,7 @@ test('transactionalBroadcastBodySchema validates all scopes and bounds recipient
   assert.equal(tooMany.success, false);
 });
 
-test('all 16 Arabic RTL HTML templates include SAGB branding and escape XSS', () => {
+test('all 17 Arabic RTL HTML templates include SAGB branding and escape XSS', () => {
   const xss = '<script>alert("xss")</script>';
   const samples: TransactionalEmailPayload[] = TRANSACTIONAL_EMAIL_EVENTS.map((eventType) => ({
     to: 'member@sagb.agency',
@@ -115,7 +118,11 @@ test('all 16 Arabic RTL HTML templates include SAGB branding and escape XSS', ()
     const text = buildTransactionalEmailText(payload);
     const subject = buildTransactionalEmailSubject(payload);
 
-    assert.ok(subject.includes('وكالة ساجب'), `Missing brand in subject for ${payload.eventType}`);
+    if (payload.eventType === 'general_announcement') {
+      assert.equal(subject, 'إعلان جديد في قناة العام — ساجب');
+    } else {
+      assert.ok(subject.includes('وكالة ساجب'), `Missing brand in subject for ${payload.eventType}`);
+    }
     assert.ok(html.includes('dir="rtl"'), `Missing RTL dir for ${payload.eventType}`);
     assert.ok(html.includes('lang="ar"'), `Missing ar lang for ${payload.eventType}`);
     assert.ok(html.includes('#5A0A0E'), `Missing SAGB maroon for ${payload.eventType}`);
@@ -182,3 +189,122 @@ test('sendTransactionalEmailViaResend and broadcast skip gracefully when RESEND_
     }
   }
 });
+
+test('generalAnnouncementBodySchema, role label, and safe app URL helpers work strictly', () => {
+  assert.equal(
+    generalAnnouncementBodySchema.safeParse({
+      channelId: 'general',
+      messageId: 'msg_123',
+      messageText: 'اجتماع الفريق الساعة 8 مساءً بتوقيت مسقط.',
+    }).success,
+    true
+  );
+
+  assert.equal(
+    generalAnnouncementBodySchema.safeParse({
+      channelId: 'general',
+      messageText: '   ',
+    }).success,
+    false
+  );
+
+  assert.equal(
+    generalAnnouncementBodySchema.safeParse({
+      channelId: 'general',
+      messageText: 'أ'.repeat(2001),
+    }).success,
+    false
+  );
+
+  assert.equal(
+    generalAnnouncementBodySchema.safeParse({
+      channelId: 'management',
+      messageText: 'اختبار',
+    }).success,
+    false
+  );
+
+  assert.equal(formatRoleLabelArabic('admin'), 'أدمن رئيسي');
+  assert.equal(formatRoleLabelArabic('executive'), 'الإدارة التنفيذية');
+  assert.equal(formatRoleLabelArabic('department_head'), 'مدير قسم');
+  assert.equal(formatRoleLabelArabic('deputy_head'), 'نائب مدير قسم');
+  assert.equal(formatRoleLabelArabic('member'), 'عضو معتمد');
+
+  assert.equal(sanitizeSafeAppUrl('https://sagb-ten.vercel.app/'), 'https://sagb-ten.vercel.app');
+  assert.equal(sanitizeSafeAppUrl('http://localhost:3000/chat'), 'http://localhost:3000/chat');
+  assert.equal(sanitizeSafeAppUrl('javascript:alert(1)'), 'https://sagb-ten.vercel.app');
+  assert.equal(sanitizeSafeAppUrl('http://evil.example/phish'), 'https://sagb-ten.vercel.app');
+
+  const html = buildTransactionalEmailHtml({
+    to: 'noreply@sagb.agency',
+    eventType: 'general_announcement',
+    memberName: 'فريق ساجب',
+    details: {
+      channelName: 'عام (General)',
+      adminName: 'قصي النبراوي',
+      senderRole: 'أدمن رئيسي',
+      notes: 'تحديث مهم <script>alert(1)</script>',
+      appUrl: 'https://sagb-ten.vercel.app',
+      date: '2026-12-23T10:00:00.000Z',
+    },
+  });
+
+  assert.ok(html.includes('إعلان جديد في قناة العام — ساجب'));
+  assert.ok(html.includes('قصي النبراوي'));
+  assert.ok(html.includes('أدمن رئيسي'));
+  assert.ok(!html.includes('<script>alert(1)</script>'));
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('href="https://sagb-ten.vercel.app"'));
+});
+
+test('sendTransactionalBroadcastViaResend handles partial BCC batch failure gracefully (50 per batch)', async () => {
+  const prevKey = process.env.RESEND_API_KEY;
+  const prevFetch = globalThis.fetch;
+  const recipients = Array.from({ length: 55 }, (_, i) => `user${i}@sagb.agency`);
+  const seenBatchSizes: number[] = [];
+  let callCount = 0;
+
+  process.env.RESEND_API_KEY = 're_test_mock_key';
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    callCount += 1;
+    const body = JSON.parse(String(init?.body || '{}')) as { bcc?: string[]; to?: string[] };
+    seenBatchSizes.push(body.bcc?.length || 0);
+    assert.equal(body.to?.length, 1, 'Envelope to must hide member addresses');
+    if (callCount === 1) {
+      return new Response('temporary outage', { status: 500 });
+    }
+    return new Response(JSON.stringify({ id: 'email_batch_2' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const result = await sendTransactionalBroadcastViaResend(
+      recipients,
+      'general_announcement',
+      {
+        channelName: 'عام (General)',
+        adminName: 'قصي',
+        senderRole: 'أدمن رئيسي',
+        notes: 'رسالة تجريبية للدفعات',
+        appUrl: 'https://sagb-ten.vercel.app',
+      }
+    );
+
+    assert.deepEqual(seenBatchSizes, [50, 5]);
+    assert.equal(result.ok, true);
+    assert.equal(result.skipped, false);
+    assert.equal(result.recipientCount, 55);
+    assert.equal(result.sent, 5);
+    assert.equal(result.failed, 50);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevKey !== undefined) {
+      process.env.RESEND_API_KEY = prevKey;
+    } else {
+      delete process.env.RESEND_API_KEY;
+    }
+  }
+});
+

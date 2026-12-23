@@ -30,6 +30,7 @@ import {
   Lightbulb,
   Link2,
   Lock,
+  Mail,
   Megaphone,
   MessageSquare,
   Mic,
@@ -70,7 +71,10 @@ import {
 import { createEphemeralTypingBus } from '../lib/ephemeralPresence';
 import { usePageVisible } from '../hooks/useQuotaGuards';
 import { dispatchNotificationEvent } from '../lib/notifications';
-import { dispatchTransactionalEmailBroadcast } from '../lib/transactionalEmail';
+import {
+  dispatchTransactionalEmailBroadcast,
+  notifyGeneralAnnouncement,
+} from '../lib/transactionalEmail';
 import { getCached, invalidateCache, setCached } from '../lib/queryCache';
 import {
   registerListener,
@@ -374,6 +378,7 @@ export const ChatView: React.FC = () => {
   const [voiceActive, setVoiceActive] = useState(false);
   const [voiceSeconds, setVoiceSeconds] = useState(0);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [notifyGeneralEmail, setNotifyGeneralEmail] = useState(false);
   const [sending, setSending] = useState(false);
   const [launchPlaneIds, setLaunchPlaneIds] = useState<number[]>([]);
   const planeSeqRef = useRef(0);
@@ -417,6 +422,13 @@ export const ChatView: React.FC = () => {
   const activeChannel = channelsMap[activeChannelId] || DEFAULT_CHAT_CHANNELS[0];
   const isModerator = isChannelModerator(currentUser, activeChannelId);
   const isAdmin = currentUser?.role === 'admin';
+
+  // Auto-enable email broadcast toggle only in General channel announcement mode (admins_only)
+  useEffect(() => {
+    setNotifyGeneralEmail(
+      activeChannelId === 'general' && activeChannel.sendPermission === 'admins_only'
+    );
+  }, [activeChannelId, activeChannel.sendPermission]);
 
   const userId = currentUser?.uid || '';
   const userRole = currentUser?.role || 'member';
@@ -912,7 +924,11 @@ export const ChatView: React.FC = () => {
   }, [currentUser?.uid, eligibleMembers, lang, mentionQuery]);
 
   const dispatchChatNotifications = useCallback(
-    async (msgText: string, messageType: ChatMessageType) => {
+    async (
+      msgText: string,
+      messageType: ChatMessageType,
+      suppressChatAnnouncementEmail = false
+    ) => {
       if (!currentUser) return;
       const snippet = sanitizePlainText(
         msgText ||
@@ -1004,25 +1020,28 @@ export const ChatView: React.FC = () => {
           );
 
           // Fire-and-forget BCC email broadcast for admin channel announcements
-          const broadcastScope =
-            activeChannelId === 'general'
-              ? 'all'
-              : activeChannelId === 'management' ||
-                activeChannelId === 'planning' ||
-                activeChannelId === 'ideas'
-              ? activeChannelId
-              : 'all';
-          void dispatchTransactionalEmailBroadcast({
-            eventType: 'chat_announcement',
-            scope: broadcastScope,
-            excludeSender: true,
-            details: {
-              channelName: activeChannel.name,
-              adminName: currentUser.displayName,
-              notes: snippet,
-              date: new Date().toISOString(),
-            },
-          });
+          // (suppressed in #general where the explicit toggle + /api/announcements/notify owns delivery)
+          if (!suppressChatAnnouncementEmail) {
+            const broadcastScope =
+              activeChannelId === 'general'
+                ? 'all'
+                : activeChannelId === 'management' ||
+                  activeChannelId === 'planning' ||
+                  activeChannelId === 'ideas'
+                ? activeChannelId
+                : 'all';
+            void dispatchTransactionalEmailBroadcast({
+              eventType: 'chat_announcement',
+              scope: broadcastScope,
+              excludeSender: true,
+              details: {
+                channelName: activeChannel.name,
+                adminName: currentUser.displayName,
+                notes: snippet,
+                date: new Date().toISOString(),
+              },
+            });
+          }
         }
       }
     },
@@ -1105,6 +1124,8 @@ export const ChatView: React.FC = () => {
     triggerPlaneLaunch();
     const msgId = generateSafeId('msg');
     const safeText = cleanText.slice(0, 2000);
+    const shouldNotifyGeneralEmail =
+      activeChannelId === 'general' && notifyGeneralEmail && safeText.trim().length > 0;
     const safeAuthorName = sanitizePlainText(currentUser.displayName || '').slice(0, 80) || 'عضو ساجب';
     const safeAuthorPhoto =
       currentUser.photoURL &&
@@ -1200,7 +1221,101 @@ export const ChatView: React.FC = () => {
         }
       }
       trackWrite(1);
-      void dispatchChatNotifications(safeText, opts.type);
+      void dispatchChatNotifications(safeText, opts.type, activeChannelId === 'general');
+      if (shouldNotifyGeneralEmail) {
+        setNotifyGeneralEmail(activeChannel.sendPermission === 'admins_only');
+        void notifyGeneralAnnouncement({
+          messageId: msgId,
+          messageText: safeText,
+        }).then((result) => {
+          if (result.status === 429) {
+            showToast(
+              pickText(
+                lang,
+                'تم نشر الرسالة، لكن تم تجاوز حد الإشعارات الجماعية المؤقت (3 كل 10 دقائق).',
+                'Message posted, but the bulk email rate limit was reached (3 per 10 minutes).'
+              ),
+              'info'
+            );
+            return;
+          }
+          if (result.skipped) {
+            if (result.skippedReason === 'RESEND_API_KEY_NOT_CONFIGURED') {
+              console.info(
+                '[SAGB Email] General announcement email skipped (RESEND_API_KEY not configured).',
+                result
+              );
+              showToast(
+                pickText(
+                  lang,
+                  'تم نشر الرسالة (إرسال البريد معطّل مؤقتاً لعدم ضبط مفتاح Resend على السيرفر).',
+                  'Message posted (email sending is temporarily disabled: RESEND_API_KEY not configured).'
+                ),
+                'info'
+              );
+              return;
+            }
+            if (result.skippedReason === 'RECIPIENT_DIRECTORY_UNAVAILABLE') {
+              console.info(
+                '[SAGB Email] General announcement email skipped (recipient directory unavailable).',
+                result
+              );
+              showToast(
+                pickText(
+                  lang,
+                  'تم نشر الرسالة (قائمة إيميلات الأعضاء غير متاحة حالياً لهذا الحساب).',
+                  'Message posted (member email directory is currently unavailable for this account).'
+                ),
+                'info'
+              );
+              return;
+            }
+            if (result.recipientCount === 0) {
+              showToast(
+                pickText(
+                  lang,
+                  'تم نشر الرسالة (لا يوجد أعضاء مؤهلون لإشعار البريد حالياً).',
+                  'Message posted (no eligible members found for email notification).'
+                ),
+                'info'
+              );
+              return;
+            }
+          }
+          if (result.failed > 0) {
+            console.error('[SAGB Email] General announcement partial/full delivery failure:', result);
+            showToast(
+              pickText(
+                lang,
+                `تم نشر الرسالة، وتعذّر إرسال البريد لـ ${result.failed} عضو`,
+                `Message posted, but email delivery failed for ${result.failed} member(s).`
+              ),
+              'error'
+            );
+            return;
+          }
+          if (result.ok && result.sent > 0) {
+            showToast(
+              pickText(
+                lang,
+                `تم نشر الرسالة وإرسال الإشعار إلى ${result.sent} عضو`,
+                `Message posted and email notification sent to ${result.sent} member(s).`
+              ),
+              'success'
+            );
+            return;
+          }
+          console.error('[SAGB Email] General announcement email failed:', result);
+          showToast(
+            pickText(
+              lang,
+              `تم نشر الرسالة، وتعذّر إرسال البريد لـ ${result.recipientCount || 1} عضو`,
+              `Message posted, but email delivery failed for ${result.recipientCount || 1} member(s).`
+            ),
+            'error'
+          );
+        });
+      }
     } catch (err) {
       // Rollback optimistic message and preserve user's unsent text safely
       setPendingMessages((prev) => prev.filter((p) => p.id !== msgId));
@@ -2108,7 +2223,60 @@ export const ChatView: React.FC = () => {
               <span className="min-w-0 break-words [overflow-wrap:anywhere]">{sendStatus.reason}</span>
             </div>
           ) : (
-            <div className="flex items-end gap-1 sm:gap-2 min-w-0 max-w-full bg-[#0F0F13] border border-white/[0.1] focus-within:border-[#630404]/70 rounded-xl p-1.5 sm:p-2 transition-colors">
+            <div className="space-y-2 min-w-0 max-w-full">
+              {activeChannelId === 'general' && (
+                <label className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-[#0F0F13] border border-white/[0.08] cursor-pointer select-none min-w-0 max-w-full">
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Mail
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        notifyGeneralEmail ? 'text-amber-400' : 'text-zinc-400'
+                      }`}
+                    />
+                    <span className="text-xs font-semibold text-zinc-200 min-w-0 break-words [overflow-wrap:anywhere]">
+                      {pickText(
+                        lang,
+                        'إرسال إشعار بالبريد الإلكتروني للأعضاء المسجلين',
+                        'Send email notification to registered members'
+                      )}
+                    </span>
+                    {activeChannel.sendPermission === 'admins_only' && (
+                      <span className="hidden sm:inline text-[11px] text-amber-400 shrink-0">
+                        {pickText(
+                          lang,
+                          '(مفعّل تلقائياً في وضع الإعلانات)',
+                          '(Auto-enabled in announcement mode)'
+                        )}
+                      </span>
+                    )}
+                  </span>
+                  <span className="relative inline-flex items-center shrink-0">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      aria-checked={notifyGeneralEmail}
+                      checked={notifyGeneralEmail}
+                      onChange={(e) => setNotifyGeneralEmail(e.target.checked)}
+                      className="sr-only"
+                    />
+                    <span
+                      className={`w-9 h-5 rounded-full transition-colors flex items-center px-0.5 ${
+                        notifyGeneralEmail ? 'bg-[#630404]' : 'bg-white/[0.15]'
+                      }`}
+                    >
+                      <span
+                        className={`w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                          notifyGeneralEmail
+                            ? isEn
+                              ? 'translate-x-4'
+                              : '-translate-x-4'
+                            : 'translate-x-0'
+                        }`}
+                      />
+                    </span>
+                  </span>
+                </label>
+              )}
+              <div className="flex items-end gap-1 sm:gap-2 min-w-0 max-w-full bg-[#0F0F13] border border-white/[0.1] focus-within:border-[#630404]/70 rounded-xl p-1.5 sm:p-2 transition-colors">
               <button
                 type="button"
                 title={
@@ -2301,6 +2469,7 @@ export const ChatView: React.FC = () => {
                   />
                 </button>
               </div>
+            </div>
             </div>
           )}
         </div>

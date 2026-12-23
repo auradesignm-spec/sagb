@@ -197,3 +197,113 @@ export async function dispatchTransactionalEmailBroadcast(
     };
   }
 }
+
+export interface GeneralAnnouncementNotifyResult {
+  ok: boolean;
+  status: number;
+  sent: number;
+  failed: number;
+  recipientCount: number;
+  skipped: boolean;
+  skippedReason?: string;
+  retryAfterSec?: number;
+  error?: string;
+}
+
+/**
+ * Triggers server-side bulk BCC email notification (50/batch) for a message
+ * published in the General (#عام) chat channel. Never holds API keys or sends
+ * any client-supplied email list, and never throws.
+ */
+export async function notifyGeneralAnnouncement(input: {
+  messageId?: string;
+  messageText: string;
+}): Promise<GeneralAnnouncementNotifyResult> {
+  const cleanText = input.messageText.trim().slice(0, 2000);
+  if (!cleanText) {
+    return {
+      ok: false,
+      status: 400,
+      sent: 0,
+      failed: 0,
+      recipientCount: 0,
+      skipped: true,
+      skippedReason: 'EMPTY_MESSAGE',
+    };
+  }
+
+  try {
+    const user = auth.currentUser;
+    if (!user) {
+      return {
+        ok: false,
+        status: 401,
+        sent: 0,
+        failed: 0,
+        recipientCount: 0,
+        skipped: true,
+        skippedReason: 'UNAUTHENTICATED',
+      };
+    }
+
+    const token = await user.getIdToken();
+    const response = await fetch('/api/announcements/notify', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        channelId: 'general',
+        messageId: input.messageId,
+        messageText: cleanText,
+      }),
+    });
+
+    const retryHeader = response.headers.get('Retry-After');
+    const retryAfterSec = retryHeader ? Number(retryHeader) || undefined : undefined;
+    const data = (await response.json().catch(() => ({}))) as Partial<GeneralAnnouncementNotifyResult>;
+
+    if (!response.ok || data.ok === false) {
+      console.error('[SAGB Announcements Notify] Server returned error:', {
+        status: response.status,
+        messageId: input.messageId,
+        sent: data.sent,
+        failed: data.failed,
+        error: data.error,
+      });
+      return {
+        ok: false,
+        status: response.status,
+        sent: Number(data.sent || 0),
+        failed: Number(data.failed || 0),
+        recipientCount: Number(data.recipientCount || 0),
+        skipped: Boolean(data.skipped),
+        skippedReason: data.skippedReason,
+        retryAfterSec,
+        error: data.error || `HTTP ${response.status}`,
+      };
+    }
+
+    return {
+      ok: true,
+      status: response.status,
+      sent: Number(data.sent || 0),
+      failed: Number(data.failed || 0),
+      recipientCount: Number(data.recipientCount || 0),
+      skipped: Boolean(data.skipped),
+      skippedReason: data.skippedReason,
+    };
+  } catch (err) {
+    console.error('[SAGB Announcements Notify] Network failure:', err);
+    return {
+      ok: false,
+      status: 0,
+      sent: 0,
+      failed: 0,
+      recipientCount: 0,
+      skipped: false,
+      error: err instanceof Error ? err.message : 'network_error',
+    };
+  }
+}
