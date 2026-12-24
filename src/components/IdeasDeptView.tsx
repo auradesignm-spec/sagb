@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertTriangle,
+  Archive,
   Award,
   BookmarkCheck,
   BookmarkPlus,
@@ -17,6 +19,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   ShieldCheck,
@@ -103,6 +106,12 @@ import {
   getReviewerRoleMeta,
   resolveEffectiveReviewerRole,
 } from '../lib/ideaCommittee';
+import {
+  canAccessIdeaTrash,
+  canArchiveIdea,
+  canPermanentlyDeleteIdea,
+  filterActiveIdeas,
+} from '../lib/ideaArchive';
 import { ActiveChallengeBanner } from './ActiveChallengeBanner';
 import { AccessLockedView } from './AccessLockedView';
 import { AvatarWithFlame } from './AvatarWithFlame';
@@ -118,7 +127,7 @@ import {
   type QuickIdeaFormSubmitPayload,
 } from './SuggestIdeaModal';
 
-type ViewTab = 'feed' | 'featured' | 'drafts';
+type ViewTab = 'feed' | 'featured' | 'drafts' | 'archive';
 type CategoryFilter = 'all' | IdeaCategoryId;
 
 const RATING_SCALE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
@@ -225,14 +234,20 @@ export const IdeasDeptView: React.FC = () => {
     featuredIdeas,
     featuredLoaded,
     featuredLoading,
+    archivedIdeas,
+    archivedLoaded,
+    archivedLoading,
     myIdeaVotes,
     submitIdea,
     loadMoreIdeas,
     loadFeaturedIdeas,
+    loadArchivedIdeas,
     rateIdea,
     toggleFeatureIdea,
     reviewIdea,
     updateIdea,
+    archiveIdea,
+    restoreIdea,
     deleteIdea,
     showToast,
     engagementConfig,
@@ -265,8 +280,13 @@ export const IdeasDeptView: React.FC = () => {
   const [pdfOpen, setPdfOpen] = useState(false);
   const [evalTargetIdea, setEvalTargetIdea] = useState<IdeaSubmission | null>(null);
   const [editTargetIdea, setEditTargetIdea] = useState<IdeaSubmission | null>(null);
-  const [deleteTargetIdea, setDeleteTargetIdea] = useState<IdeaSubmission | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [archiveTargetIdea, setArchiveTargetIdea] = useState<IdeaSubmission | null>(null);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [restoreBusyId, setRestoreBusyId] = useState<string | null>(null);
+  const [hardDeleteTarget, setHardDeleteTarget] = useState<IdeaSubmission | null>(null);
+  const [hardDeleteStep, setHardDeleteStep] = useState<1 | 2>(1);
+  const [hardDeleteAck, setHardDeleteAck] = useState(false);
+  const [hardDeleteBusy, setHardDeleteBusy] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [printTargetIdeas, setPrintTargetIdeas] = useState<IdeaSubmission[] | null>(null);
   const [ratingBusyId, setRatingBusyId] = useState<string | null>(null);
@@ -352,23 +372,37 @@ export const IdeasDeptView: React.FC = () => {
     };
   }, [currentUid, hasAccess, sessionMode]);
 
-  useEffect(() => {
-    if (hasAccess && activeTab === 'featured') {
-      void loadFeaturedIdeas();
-    }
-  }, [activeTab, hasAccess, loadFeaturedIdeas]);
-
   const isAdmin = isAdminUser(currentUser);
   const isHead = isDepartmentHead(currentUser, 'ideas');
   const canExport = canExportIdeasPdf(currentUser);
   const canEditIdeas = canCreateIdea(currentUser);
   const canManageIdeasNonEval = isAdmin || isHead;
   const canEvaluateOfficially = canOfficiallyEvaluateIdea(currentUser, ideaReviewCommittee);
+  const canManageTrash = canAccessIdeaTrash(currentUser, ideaReviewCommittee);
+  const canArchive = canArchiveIdea(currentUser, ideaReviewCommittee);
+  const canHardDelete = canPermanentlyDeleteIdea(currentUser);
   const myReviewerRole = resolveEffectiveReviewerRole(currentUser, ideaReviewCommittee);
   const canReviewIdeas = canManageIdeasNonEval;
   const canViewSensitiveDetails = isAdmin || isHead || canEvaluateOfficially || canExport;
 
-  const sourceList = activeTab === 'featured' ? featuredIdeas : ideas;
+  useEffect(() => {
+    if (hasAccess && activeTab === 'featured') {
+      void loadFeaturedIdeas();
+    }
+  }, [activeTab, hasAccess, loadFeaturedIdeas]);
+
+  useEffect(() => {
+    if (hasAccess && canManageTrash && activeTab === 'archive') {
+      void loadArchivedIdeas();
+    } else if (activeTab === 'archive' && !canManageTrash) {
+      setActiveTab('feed');
+    }
+  }, [activeTab, canManageTrash, hasAccess, loadArchivedIdeas]);
+
+  const sourceList = useMemo(
+    () => filterActiveIdeas(activeTab === 'featured' ? featuredIdeas : ideas),
+    [activeTab, featuredIdeas, ideas]
+  );
 
   const visibleIdeas = useMemo(() => {
     const trimmed = debouncedSearch.trim().toLowerCase();
@@ -408,6 +442,30 @@ export const IdeasDeptView: React.FC = () => {
       );
     });
   }, [activeTab, categoryFilter, debouncedSearch, fromDate, sourceList, toDate]);
+
+  const visibleArchivedIdeas = useMemo(() => {
+    if (!canManageTrash) return [];
+    const trimmed = debouncedSearch.trim().toLowerCase();
+    return archivedIdeas.filter((idea) => {
+      if (categoryFilter !== 'all') {
+        const catMeta = getIdeaCategoryMeta(idea.category);
+        if (idea.category !== categoryFilter && catMeta.label !== categoryFilter) {
+          if (catMeta.id !== categoryFilter) return false;
+        }
+      }
+      if (!trimmed) return true;
+      const catLabel = getIdeaCategoryMeta(idea.category).label.toLowerCase();
+      const shortCode = formatIdeaShortCode(idea.id).toLowerCase();
+      const archivedByName = (idea.archivedByName || '').toLowerCase();
+      return (
+        idea.title.toLowerCase().includes(trimmed) ||
+        catLabel.includes(trimmed) ||
+        shortCode.includes(trimmed) ||
+        idea.authorName.toLowerCase().includes(trimmed) ||
+        archivedByName.includes(trimmed)
+      );
+    });
+  }, [archivedIdeas, canManageTrash, categoryFilter, debouncedSearch]);
 
   const visibleDrafts = useMemo(() => {
     const trimmed = debouncedSearch.trim().toLowerCase();
@@ -852,7 +910,7 @@ export const IdeasDeptView: React.FC = () => {
                 <span>{pickText(lang, 'تقرير أبرز الأفكار PDF', 'Featured PDF')}</span>
               </button>
             )}
-            {canReviewIdeas && (
+            {canReviewIdeas && activeTab !== 'archive' && (
               <button
                 type="button"
                 disabled={visibleIdeas.length === 0}
@@ -981,6 +1039,31 @@ export const IdeasDeptView: React.FC = () => {
                 </span>
               )}
             </button>
+            {canManageTrash && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('archive')}
+                className={`sagb-act-pop inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold cursor-pointer border ${
+                  activeTab === 'archive'
+                    ? 'sagb-btn-red border-[#630404] text-white'
+                    : 'bg-[#0F0F13] border-white/[0.08] text-[#A1A1AA] hover:text-white'
+                }`}
+              >
+                <Archive className="w-4 h-4" />
+                <span>{pickText(lang, 'سلة المحذوفات', 'Archive / Trash')}</span>
+                {archivedLoaded && archivedIdeas.length > 0 && (
+                  <span
+                    className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded tabular-nums ${
+                      activeTab === 'archive'
+                        ? 'bg-black/30 text-white'
+                        : 'bg-[var(--hover-bg)] text-[var(--text)]'
+                    }`}
+                  >
+                    {archivedIdeas.length}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
 
           {activeTab === 'featured' && (
@@ -992,6 +1075,17 @@ export const IdeasDeptView: React.FC = () => {
             >
               <RefreshCw className={`w-3.5 h-3.5 ${featuredLoading ? 'animate-spin' : ''}`} />
               <span>{pickText(lang, 'تحديث القائمة', 'Refresh')}</span>
+            </button>
+          )}
+          {activeTab === 'archive' && canManageTrash && (
+            <button
+              type="button"
+              disabled={archivedLoading}
+              onClick={() => void loadArchivedIdeas(true)}
+              className="sagb-act-spin inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F0F13] border border-white/[0.1] text-xs font-semibold text-zinc-300 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${archivedLoading ? 'animate-spin' : ''}`} />
+              <span>{pickText(lang, 'تحديث الأرشيف', 'Refresh Archive')}</span>
             </button>
           )}
           {activeTab === 'drafts' && draftsSyncedAt && (
@@ -1061,7 +1155,7 @@ export const IdeasDeptView: React.FC = () => {
           </div>
 
           {/* Selection Controls Bar */}
-          {activeTab !== 'drafts' && visibleIdeas.length > 0 && (
+          {activeTab !== 'drafts' && activeTab !== 'archive' && visibleIdeas.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)]">
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
@@ -1374,6 +1468,166 @@ export const IdeasDeptView: React.FC = () => {
               })}
             </div>
           )
+        ) : activeTab === 'archive' ? (
+          archivedLoading && !archivedLoaded ? (
+            <div className="sagb-panel rounded-xl p-12 text-center">
+              <Loader2 className="w-7 h-7 mx-auto mb-3 text-[#630404] animate-spin" />
+              <p className="text-sm text-[#A1A1AA]">
+                {pickText(lang, 'جارٍ تحميل سلة المحذوفات والأرشيف...', 'Loading archived ideas...')}
+              </p>
+            </div>
+          ) : visibleArchivedIdeas.length === 0 ? (
+            <div className="sagb-panel rounded-xl p-12 text-center">
+              <Archive className="w-8 h-8 mx-auto mb-3 text-zinc-600" />
+              <p className="text-base font-bold text-white mb-1">
+                {pickText(lang, 'سلة المحذوفات فارغة حالياً', 'The archive trash is empty')}
+              </p>
+              <p className="text-sm text-[#A1A1AA]">
+                {pickText(
+                  lang,
+                  'الأفكار المنقولة إلى الأرشيف تظهر هنا ويمكن استرجاعها بكامل بياناتها وتقييماتها.',
+                  'Archived ideas appear here and can be restored with all ratings and evaluations intact.'
+                )}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex items-start gap-2.5 px-4 py-3 rounded-xl border border-[#630404]/40 bg-[#630404]/10 text-xs text-zinc-200 leading-relaxed">
+                <Archive className="w-4 h-4 text-[#B52A2A] shrink-0 mt-0.5" />
+                <span>
+                  {pickText(
+                    lang,
+                    'الأفكار الموجودة هنا مخفية تلقائياً من القائمة الرئيسية والبحث والتقارير وطباعة PDF. يمكنك استرجاع أي فكرة فوراً بكامل تقييماتها، أو حذفها نهائياً (الأدمن الأعلى فقط).',
+                    'Ideas listed here are hidden from the main feed, search, reports, and default PDF/print views. Restore anytime with all ratings intact, or permanently delete (Global Admin only).'
+                  )}
+                </span>
+              </div>
+
+              {visibleArchivedIdeas.map((idea) => {
+                const catMeta = getIdeaCategoryMeta(idea.category);
+                const statusMeta = IDEA_STATUS_META[idea.status];
+                const ideaCode = formatIdeaShortCode(idea.id);
+                const evalData =
+                  idea.adminEvaluation || parseAdminEvaluationFromFeedback(idea.feedback, idea.id);
+                const avgScore =
+                  typeof idea.ratingAvg === 'number' && Number.isFinite(idea.ratingAvg)
+                    ? idea.ratingAvg.toFixed(1)
+                    : '0.0';
+                const voteCount = typeof idea.ratingCount === 'number' ? idea.ratingCount : 0;
+                const isRestoring = restoreBusyId === idea.id;
+
+                return (
+                  <article
+                    key={idea.id}
+                    className="sagb-panel rounded-2xl p-5 space-y-3 border border-white/[0.08]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/[0.08]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#630404]/15 border border-[#630404]/40 text-[#8A0B0B] dark:text-red-300 text-[11px] font-extrabold">
+                          <Archive className="w-3 h-3" />
+                          <span>{pickText(lang, 'مؤرشفة', 'Archived')}</span>
+                        </span>
+                        <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-[var(--hover-bg)] text-[var(--text)] border border-[var(--border-subtle)] tabular-nums">
+                          {ideaCode}
+                        </span>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-bold ${catMeta.bgClass} ${catMeta.borderClass} ${catMeta.textClass}`}
+                        >
+                          {ideaCategoryLabel(catMeta.id, lang, catMeta.label)}
+                        </span>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${statusMeta.borderClass} ${statusMeta.textClass}`}
+                        >
+                          {ideaStatusLabel(idea.status, lang)}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isRestoring}
+                          onClick={() => {
+                            if (restoreBusyId) return;
+                            setRestoreBusyId(idea.id);
+                            void restoreIdea(idea.id).finally(() => {
+                              setRestoreBusyId(null);
+                            });
+                          }}
+                          className="sagb-btn-white inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                        >
+                          {isRestoring ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#5A0A0E]" />
+                          ) : (
+                            <RotateCcw className="w-3.5 h-3.5 text-[#5A0A0E]" />
+                          )}
+                          <span>{pickText(lang, 'استرجاع', 'Restore')}</span>
+                        </button>
+
+                        {canHardDelete && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHardDeleteTarget(idea);
+                              setHardDeleteStep(1);
+                              setHardDeleteAck(false);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[#630404]/50 bg-[#630404]/15 text-[#8A0B0B] dark:text-red-300 hover:bg-[#630404] hover:text-white text-xs font-extrabold transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>{pickText(lang, 'حذف نهائي', 'Delete Permanently')}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <h3 className="text-base font-extrabold text-white">{idea.title}</h3>
+                      <p className="text-xs text-zinc-400">
+                        {pickText(lang, 'صاحب الفكرة:', 'Author:')}{' '}
+                        <span className="font-bold text-zinc-200">{idea.authorName}</span>
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-white/[0.08] text-xs text-zinc-400">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5 text-[#B52A2A]" />
+                        <span>{pickText(lang, 'تاريخ الأرشفة:', 'Archived at:')}</span>
+                        <span className="font-mono text-zinc-200 tabular-nums">
+                          {idea.archivedAt
+                            ? formatPortalDateTime(idea.archivedAt, lang)
+                            : formatPortalDateTime(idea.updatedAt, lang)}
+                        </span>
+                      </span>
+
+                      <span className="inline-flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5 text-[#B52A2A]" />
+                        <span>{pickText(lang, 'بواسطة:', 'By:')}</span>
+                        <span className="font-bold text-zinc-200">
+                          {idea.archivedByName || pickText(lang, 'غير محدد', 'Unknown')}
+                        </span>
+                      </span>
+
+                      <span className="inline-flex items-center gap-1.5">
+                        <Star className="w-3.5 h-3.5 text-amber-500" />
+                        <span className="font-mono text-zinc-200 tabular-nums">
+                          {avgScore}/10 ({voteCount})
+                        </span>
+                      </span>
+
+                      {evalData && (
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-[var(--border)] bg-[var(--hover-bg)] text-[var(--text)] font-bold tabular-nums">
+                          <ClipboardCheck className="w-3 h-3 text-[#630404] dark:text-red-300" />
+                          <span>
+                            {evalData.totalScore}/{IDEA_MAX_EVAL_SCORE}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )
         ) : activeTab === 'featured' && featuredLoading && !featuredLoaded ? (
           <div className="sagb-panel rounded-xl p-12 text-center">
             <Loader2 className="w-7 h-7 mx-auto mb-3 text-[#630404] animate-spin" />
@@ -1592,12 +1846,16 @@ export const IdeasDeptView: React.FC = () => {
                         </button>
                       )}
 
-                      {isAdmin && (
+                      {canArchive && (
                         <button
                           type="button"
-                          title={pickText(lang, 'حذف الفكرة', 'Delete idea')}
-                          aria-label={pickText(lang, `حذف فكرة ${idea.title}`, `Delete idea ${idea.title}`)}
-                          onClick={() => setDeleteTargetIdea(idea)}
+                          title={pickText(lang, 'نقل إلى الأرشيف / حذف', 'Move to Archive / Trash')}
+                          aria-label={pickText(
+                            lang,
+                            `نقل فكرة ${idea.title} إلى الأرشيف`,
+                            `Archive idea ${idea.title}`
+                          )}
+                          onClick={() => setArchiveTargetIdea(idea)}
                           className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-[#630404]/40 bg-[#630404]/10 text-[#8A0B0B] dark:text-red-300 hover:bg-[#630404] hover:text-white transition-colors cursor-pointer shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1882,14 +2140,14 @@ export const IdeasDeptView: React.FC = () => {
         onSave={(ideaId, payload) => updateIdea(ideaId, payload)}
       />
 
-      {/* Admin Delete Confirmation Dialog */}
+      {/* Soft Delete (Archive) Confirmation Dialog */}
       <AnimatePresence>
-        {deleteTargetIdea && isAdmin && (
+        {archiveTargetIdea && canArchive && (
           <div
             dir={isEn ? 'ltr' : 'rtl'}
             role="alertdialog"
             aria-modal="true"
-            aria-labelledby="delete-idea-title"
+            aria-labelledby="archive-idea-title"
             className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print"
           >
             <motion.div
@@ -1897,7 +2155,7 @@ export const IdeasDeptView: React.FC = () => {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => {
-                if (!deleteBusy) setDeleteTargetIdea(null);
+                if (!archiveBusy) setArchiveTargetIdea(null);
               }}
               className="fixed inset-0 bg-black/75 backdrop-blur-sm"
             />
@@ -1909,17 +2167,17 @@ export const IdeasDeptView: React.FC = () => {
             >
               <div className="flex items-start gap-3">
                 <div className="w-10 h-10 rounded-xl bg-[#630404] text-white flex items-center justify-center shrink-0">
-                  <Trash2 className="w-5 h-5" />
+                  <Archive className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <h3 id="delete-idea-title" className="text-base font-extrabold text-[var(--text)]">
-                    {pickText(lang, 'تأكيد حذف الفكرة', 'Confirm Idea Deletion')}
+                  <h3 id="archive-idea-title" className="text-base font-extrabold text-[var(--text)]">
+                    {pickText(lang, 'نقل الفكرة إلى سلة المحذوفات', 'Move Idea to Archive')}
                   </h3>
-                  <p className="text-xs text-[var(--text)] opacity-75 mt-1 leading-relaxed">
+                  <p className="text-xs text-[var(--text)] opacity-80 mt-1 leading-relaxed">
                     {pickText(
                       lang,
-                      `هل أنت متأكد من حذف "${deleteTargetIdea.title}" نهائياً؟ لا يمكن التراجع عن هذا الإجراء.`,
-                      `Are you sure you want to permanently delete "${deleteTargetIdea.title}"? This action cannot be undone.`
+                      `سيتم نقل "${archiveTargetIdea.title}" إلى الأرشيف / سلة المحذوفات وإخفاؤها من القوائم والتقارير. تبقى جميع تقييماتها وبياناتها محفوظة ويمكن استرجاعها في أي وقت.`,
+                      `"${archiveTargetIdea.title}" will be moved to Archive / Trash and hidden from feeds and reports. All ratings and data stay intact and can be restored anytime.`
                     )}
                   </p>
                 </div>
@@ -1927,36 +2185,160 @@ export const IdeasDeptView: React.FC = () => {
               <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
                 <button
                   type="button"
-                  disabled={deleteBusy}
-                  onClick={() => setDeleteTargetIdea(null)}
+                  disabled={archiveBusy}
+                  onClick={() => setArchiveTargetIdea(null)}
                   className="sagb-btn-white px-4 py-2 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-40"
                 >
                   {pickText(lang, 'إلغاء', 'Cancel')}
                 </button>
                 <button
                   type="button"
-                  disabled={deleteBusy}
+                  disabled={archiveBusy}
                   onClick={() => {
-                    if (deleteBusy) return;
-                    setDeleteBusy(true);
-                    void deleteIdea(deleteTargetIdea.id).then((ok) => {
-                      setDeleteBusy(false);
+                    if (archiveBusy) return;
+                    setArchiveBusy(true);
+                    void archiveIdea(archiveTargetIdea.id).then((ok) => {
+                      setArchiveBusy(false);
                       if (ok) {
                         setSelectedIds((prev) => {
-                          if (!prev.has(deleteTargetIdea.id)) return prev;
+                          if (!prev.has(archiveTargetIdea.id)) return prev;
                           const next = new Set(prev);
-                          next.delete(deleteTargetIdea.id);
+                          next.delete(archiveTargetIdea.id);
                           return next;
                         });
-                        setDeleteTargetIdea(null);
+                        setArchiveTargetIdea(null);
                       }
                     });
                   }}
                   className="sagb-btn-red px-5 py-2 rounded-xl text-sm font-extrabold cursor-pointer disabled:opacity-60 inline-flex items-center gap-2"
                 >
-                  {deleteBusy && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>{pickText(lang, 'حذف نهائي', 'Delete')}</span>
+                  {archiveBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{pickText(lang, 'نقل إلى الأرشيف', 'Move to Archive')}</span>
                 </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Admin-Only Permanent Delete Double Confirmation Dialog */}
+      <AnimatePresence>
+        {hardDeleteTarget && canHardDelete && (
+          <div
+            dir={isEn ? 'ltr' : 'rtl'}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="hard-delete-idea-title"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print"
+          >
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => {
+                if (!hardDeleteBusy) {
+                  setHardDeleteTarget(null);
+                  setHardDeleteStep(1);
+                  setHardDeleteAck(false);
+                }
+              }}
+              className="fixed inset-0 bg-black/80 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 8 }}
+              className="relative z-10 w-full max-w-md rounded-2xl sagb-modal-surface shadow-2xl p-6 space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#630404] text-white flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2">
+                    <h3 id="hard-delete-idea-title" className="text-base font-extrabold text-[var(--text)]">
+                      {hardDeleteStep === 1
+                        ? pickText(lang, 'حذف نهائي — الخطوة 1 من 2', 'Permanent Delete — Step 1 of 2')
+                        : pickText(lang, 'تأكيد نهائي — الخطوة 2 من 2', 'Final Confirmation — Step 2 of 2')}
+                    </h3>
+                  </div>
+                  <p className="text-xs text-[var(--text)] opacity-80 leading-relaxed">
+                    {hardDeleteStep === 1
+                      ? pickText(
+                          lang,
+                          `أنت على وشك حذف الفكرة "${hardDeleteTarget.title}" نهائياً من قاعدة البيانات. لن يكون بالإمكان استرجاعها بعد ذلك.`,
+                          `You are about to permanently delete "${hardDeleteTarget.title}" from the database. It cannot be restored afterward.`
+                        )
+                      : pickText(
+                          lang,
+                          `تأكيد أخير للأدمن الأعلى: فعّل مربع الإقرار أدناه لتنفيذ الحذف النهائي للفكرة "${hardDeleteTarget.title}".`,
+                          `Final Global Admin check: check the box below to permanently delete "${hardDeleteTarget.title}".`
+                        )}
+                  </p>
+                </div>
+              </div>
+
+              {hardDeleteStep === 2 && (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-[#630404]/40 bg-[#630404]/10 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={hardDeleteAck}
+                    onChange={(e) => setHardDeleteAck(e.target.checked)}
+                    className="mt-0.5 accent-[#630404] w-4 h-4 shrink-0"
+                  />
+                  <span className="text-xs font-bold text-[var(--text)] leading-relaxed">
+                    {pickText(
+                      lang,
+                      'أدرك أن الحذف النهائي لا يمكن التراجع عنه وستُزال الفكرة من سلة المحذوفات وقاعدة البيانات نهائياً.',
+                      'I understand permanent deletion cannot be undone and removes this idea forever.'
+                    )}
+                  </span>
+                </label>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
+                <button
+                  type="button"
+                  disabled={hardDeleteBusy}
+                  onClick={() => {
+                    setHardDeleteTarget(null);
+                    setHardDeleteStep(1);
+                    setHardDeleteAck(false);
+                  }}
+                  className="sagb-btn-white px-4 py-2 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-40"
+                >
+                  {pickText(lang, 'إلغاء', 'Cancel')}
+                </button>
+                {hardDeleteStep === 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => setHardDeleteStep(2)}
+                    className="sagb-btn-red px-5 py-2 rounded-xl text-sm font-extrabold cursor-pointer"
+                  >
+                    {pickText(lang, 'متابعة إلى التأكيد النهائي', 'Continue to Final Confirmation')}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={hardDeleteBusy || !hardDeleteAck}
+                    onClick={() => {
+                      if (hardDeleteBusy || !hardDeleteAck) return;
+                      setHardDeleteBusy(true);
+                      void deleteIdea(hardDeleteTarget.id).then((ok) => {
+                        setHardDeleteBusy(false);
+                        if (ok) {
+                          setHardDeleteTarget(null);
+                          setHardDeleteStep(1);
+                          setHardDeleteAck(false);
+                        }
+                      });
+                    }}
+                    className="sagb-btn-red px-5 py-2 rounded-xl text-sm font-extrabold cursor-pointer disabled:opacity-45 inline-flex items-center gap-2"
+                  >
+                    {hardDeleteBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>{pickText(lang, 'تأكيد الحذف النهائي', 'Confirm Permanent Delete')}</span>
+                  </button>
+                )}
               </div>
             </motion.div>
           </div>

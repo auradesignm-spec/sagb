@@ -160,6 +160,17 @@ import {
   saveCachedIdeaCommittee,
 } from '../lib/ideaCommittee';
 import {
+  buildArchiveAuditSummary,
+  buildPermanentDeleteAuditSummary,
+  buildRestoreAuditSummary,
+  canAccessIdeaTrash,
+  canArchiveIdea,
+  canPermanentlyDeleteIdea,
+  filterActiveIdeas,
+  normalizeArchiveActorName,
+  sortArchivedIdeasDesc,
+} from '../lib/ideaArchive';
+import {
   dedupeTargetUserIds,
   formatBatchAuditSummary,
   formatBatchFirestoreError,
@@ -298,6 +309,9 @@ interface PortalContextValue {
   featuredIdeas: IdeaSubmission[];
   featuredLoaded: boolean;
   featuredLoading: boolean;
+  archivedIdeas: IdeaSubmission[];
+  archivedLoaded: boolean;
+  archivedLoading: boolean;
   myIdeaVotes: Record<string, number>;
   tasks: DepartmentTask[];
   announcements: AgencyAnnouncement[];
@@ -409,6 +423,7 @@ interface PortalContextValue {
   ) => Promise<boolean>;
   loadMoreIdeas: () => Promise<void>;
   loadFeaturedIdeas: (force?: boolean) => Promise<void>;
+  loadArchivedIdeas: (force?: boolean) => Promise<void>;
   rateIdea: (ideaId: string, score: number) => Promise<boolean>;
   toggleFeatureIdea: (ideaId: string, nextFeatured: boolean) => Promise<boolean>;
   reviewIdea: (
@@ -427,6 +442,8 @@ interface PortalContextValue {
       feedback?: string;
     }
   ) => Promise<boolean>;
+  archiveIdea: (ideaId: string) => Promise<boolean>;
+  restoreIdea: (ideaId: string) => Promise<boolean>;
   deleteIdea: (ideaId: string) => Promise<boolean>;
   createTask: (input: {
     title: string;
@@ -458,6 +475,7 @@ const PortalContext = createContext<PortalContextValue | null>(null);
 
 const IDEAS_PAGE_SIZE = 20;
 const FEATURED_IDEAS_LIMIT = 50;
+const ARCHIVED_IDEAS_LIMIT = 50;
 
 function mapIdeaDoc(id: string, data: DocumentData): IdeaSubmission {
   const rawSum =
@@ -495,6 +513,10 @@ function mapIdeaDoc(id: string, data: DocumentData): IdeaSubmission {
     isFeatured: Boolean(data.isFeatured),
     featuredAt: data.featuredAt ? normalizeTimestamp(data.featuredAt) : null,
     featuredBy: typeof data.featuredBy === 'string' ? data.featuredBy : null,
+    isArchived: Boolean(data.isArchived),
+    archivedAt: data.archivedAt ? normalizeTimestamp(data.archivedAt) : null,
+    archivedBy: typeof data.archivedBy === 'string' ? data.archivedBy : null,
+    archivedByName: typeof data.archivedByName === 'string' ? data.archivedByName : null,
     quickMeta: parsedQuick.meta || undefined,
     adminEvaluation: parsedEval || undefined,
     createdAt,
@@ -704,6 +726,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [featuredIdeas, setFeaturedIdeas] = useState<IdeaSubmission[]>([]);
   const [featuredLoaded, setFeaturedLoaded] = useState(false);
   const [featuredLoading, setFeaturedLoading] = useState(false);
+  const [archivedIdeas, setArchivedIdeas] = useState<IdeaSubmission[]>([]);
+  const [archivedLoaded, setArchivedLoaded] = useState(false);
+  const [archivedLoading, setArchivedLoading] = useState(false);
   const [myIdeaVotes, setMyIdeaVotes] = useState<Record<string, number>>({});
   const [tasks, setTasks] = useState<DepartmentTask[]>([]);
   const [announcements, setAnnouncements] = useState<AgencyAnnouncement[]>([]);
@@ -739,6 +764,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const ideasLastDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
   const featuredFetchedAtRef = useRef<number>(0);
   const featuredInFlightRef = useRef<boolean>(false);
+  const archivedFetchedAtRef = useRef<number>(0);
+  const archivedInFlightRef = useRef<boolean>(false);
   const lastCelebratedPointsRef = useRef<{ uid: string; points: number } | null>(null);
   const selfAwardedPointsRef = useRef<number>(0);
   const onboardNotifiedRef = useRef<Set<string>>(
@@ -959,10 +986,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setFeaturedIdeas([]);
     setFeaturedLoaded(false);
     setFeaturedLoading(false);
+    setArchivedIdeas([]);
+    setArchivedLoaded(false);
+    setArchivedLoading(false);
     setMyIdeaVotes({});
     ideasLastDocRef.current = null;
     featuredFetchedAtRef.current = 0;
     featuredInFlightRef.current = false;
+    archivedFetchedAtRef.current = 0;
+    archivedInFlightRef.current = false;
     setTasks([]);
     setAnnouncements([]);
     setPointsLedger([]);
@@ -1022,9 +1054,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ideasSnap.docs.length > 0 ? ideasSnap.docs[ideasSnap.docs.length - 1] : null;
           setIdeasHasMore(ideasSnap.size === IDEAS_PAGE_SIZE);
           setIdeas(
-            ideasSnap.docs
-              .map((d) => mapIdeaDoc(d.id, d.data()))
-              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+            filterActiveIdeas(
+              ideasSnap.docs.map((d) => mapIdeaDoc(d.id, d.data()))
+            ).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
           );
           sectionFetchedAtRef.current.ideas = Date.now();
         } else if (section === 'tasks') {
@@ -5458,7 +5490,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ideasLastDocRef.current = snap.docs[snap.docs.length - 1];
       }
       setIdeasHasMore(snap.size === IDEAS_PAGE_SIZE);
-      const nextItems = snap.docs.map((d) => mapIdeaDoc(d.id, d.data()));
+      const nextItems = filterActiveIdeas(
+        snap.docs.map((d) => mapIdeaDoc(d.id, d.data()))
+      );
       setIdeas((prev) => {
         const seen = new Set(prev.map((i) => i.id));
         const merged = [...prev];
@@ -5529,6 +5563,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             throw err;
           }
         }
+        items = filterActiveIdeas(items);
         items.sort((a, b) => (b.featuredAt || b.createdAt).localeCompare(a.featuredAt || a.createdAt));
         setFeaturedIdeas(items);
         setFeaturedLoaded(true);
@@ -5541,6 +5576,57 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     },
     [currentUser, featuredLoaded, showToast]
+  );
+
+  const loadArchivedIdeas = useCallback(
+    async (force = false) => {
+      if (!currentUser) return;
+      if (!canAccessIdeaTrash(currentUser, ideaReviewCommittee)) {
+        setArchivedIdeas([]);
+        setArchivedLoaded(true);
+        return;
+      }
+      const now = Date.now();
+      if (!force && archivedLoaded && now - archivedFetchedAtRef.current < SECTION_TTL_MS) {
+        trackCacheHit(1);
+        return;
+      }
+      if (archivedInFlightRef.current) {
+        trackDeduped();
+        return;
+      }
+      archivedInFlightRef.current = true;
+      setArchivedLoading(true);
+      try {
+        const archivedQuery = query(
+          collection(db, 'ideas'),
+          where('isArchived', '==', true),
+          limit(ARCHIVED_IDEAS_LIMIT)
+        );
+        const snap = await getDocs(archivedQuery);
+        trackRead(snap.size || 1, 'ideas-archived');
+        const items = sortArchivedIdeasDesc(
+          snap.docs.map((d) => mapIdeaDoc(d.id, d.data()))
+        );
+        setArchivedIdeas(items);
+        setArchivedLoaded(true);
+        archivedFetchedAtRef.current = Date.now();
+      } catch (err) {
+        showToast(
+          formatFirestoreOperationError(err, {
+            actionAr: 'تحميل سلة محذوفات الأفكار',
+            actionEn: 'load archived ideas',
+            moduleLabelAr: 'قسم الأفكار',
+            moduleLabelEn: 'Ideas',
+          }),
+          'error'
+        );
+      } finally {
+        setArchivedLoading(false);
+        archivedInFlightRef.current = false;
+      }
+    },
+    [archivedLoaded, currentUser, ideaReviewCommittee, showToast]
   );
 
   const submitIdea = useCallback(
@@ -6758,15 +6844,180 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [appendAuditLog, currentUser, featuredIdeas, ideaReviewCommittee, ideas, members, showToast]
   );
 
-  const deleteIdea = useCallback(
+  const archiveIdea = useCallback(
     async (ideaId: string): Promise<boolean> => {
       if (!currentUser) return false;
-      if (!isAdminPermission(currentUser)) {
-        showToast('حذف الأفكار مخصص للأدمن فقط.', 'error');
+      if (!canArchiveIdea(currentUser, ideaReviewCommittee)) {
+        showToast('نقل الأفكار إلى الأرشيف مخصص للأدمن ولجنة مراجعة الأفكار فقط.', 'error');
         return false;
       }
       const targetIdea =
         ideas.find((i) => i.id === ideaId) || featuredIdeas.find((i) => i.id === ideaId);
+      if (!targetIdea) return false;
+
+      const lockKey = `idea-archive:${ideaId}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return false;
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
+      const nowIso = new Date().toISOString();
+      const actorName = normalizeArchiveActorName(currentUser.displayName);
+      const archivedEntry: IdeaSubmission = {
+        ...targetIdea,
+        isArchived: true,
+        archivedAt: nowIso,
+        archivedBy: currentUser.uid,
+        archivedByName: actorName,
+        updatedAt: nowIso,
+      };
+
+      const prevIdeas = ideas;
+      const prevFeatured = featuredIdeas;
+      const prevArchived = archivedIdeas;
+      setIdeas((prev) => prev.filter((i) => i.id !== ideaId));
+      setFeaturedIdeas((prev) => prev.filter((i) => i.id !== ideaId));
+      setArchivedIdeas((prev) =>
+        sortArchivedIdeasDesc([archivedEntry, ...prev.filter((i) => i.id !== ideaId)])
+      );
+
+      try {
+        await updateDoc(doc(db, 'ideas', ideaId), {
+          isArchived: true,
+          archivedAt: serverTimestamp(),
+          archivedBy: currentUser.uid,
+          archivedByName: actorName,
+          updatedAt: serverTimestamp(),
+        });
+        trackWrite(1);
+        void appendAuditLog({
+          actorId: currentUser.uid,
+          actorName,
+          targetId: ideaId,
+          targetName: targetIdea.title.slice(0, 80),
+          action: 'IDEA_ARCHIVED',
+          summary: buildArchiveAuditSummary(targetIdea.title),
+        });
+        showToast('تم نقل الفكرة إلى الأرشيف / سلة المحذوفات ويمكن استرجاعها لاحقاً.');
+        return true;
+      } catch (err) {
+        setIdeas(prevIdeas);
+        setFeaturedIdeas(prevFeatured);
+        setArchivedIdeas(prevArchived);
+        showToast(
+          formatFirestoreOperationError(err, {
+            actionAr: 'نقل الفكرة إلى الأرشيف',
+            actionEn: 'archive idea',
+            moduleLabelAr: 'قسم الأفكار',
+            moduleLabelEn: 'Ideas',
+          }),
+          'error'
+        );
+        return false;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
+      }
+    },
+    [appendAuditLog, archivedIdeas, currentUser, featuredIdeas, ideaReviewCommittee, ideas, showToast]
+  );
+
+  const restoreIdea = useCallback(
+    async (ideaId: string): Promise<boolean> => {
+      if (!currentUser) return false;
+      if (!canArchiveIdea(currentUser, ideaReviewCommittee)) {
+        showToast('استرجاع الأفكار مخصص للأدمن ولجنة مراجعة الأفكار فقط.', 'error');
+        return false;
+      }
+      const targetIdea = archivedIdeas.find((i) => i.id === ideaId);
+      if (!targetIdea) return false;
+
+      const lockKey = `idea-restore:${ideaId}`;
+      if (inFlightMutationsRef.current.has(lockKey)) {
+        trackDeduped();
+        return false;
+      }
+      inFlightMutationsRef.current.add(lockKey);
+
+      const nowIso = new Date().toISOString();
+      const actorName = normalizeArchiveActorName(currentUser.displayName);
+      const restoredEntry: IdeaSubmission = {
+        ...targetIdea,
+        isArchived: false,
+        archivedAt: null,
+        archivedBy: null,
+        archivedByName: null,
+        updatedAt: nowIso,
+      };
+
+      const prevIdeas = ideas;
+      const prevFeatured = featuredIdeas;
+      const prevArchived = archivedIdeas;
+      setArchivedIdeas((prev) => prev.filter((i) => i.id !== ideaId));
+      setIdeas((prev) =>
+        [restoredEntry, ...prev.filter((i) => i.id !== ideaId)].sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt)
+        )
+      );
+      if (restoredEntry.isFeatured) {
+        setFeaturedIdeas((prev) =>
+          [restoredEntry, ...prev.filter((i) => i.id !== ideaId)].sort((a, b) =>
+            (b.featuredAt || b.createdAt).localeCompare(a.featuredAt || a.createdAt)
+          )
+        );
+      }
+
+      try {
+        await updateDoc(doc(db, 'ideas', ideaId), {
+          isArchived: false,
+          archivedAt: null,
+          archivedBy: null,
+          archivedByName: null,
+          updatedAt: serverTimestamp(),
+        });
+        trackWrite(1);
+        void appendAuditLog({
+          actorId: currentUser.uid,
+          actorName,
+          targetId: ideaId,
+          targetName: targetIdea.title.slice(0, 80),
+          action: 'IDEA_RESTORED',
+          summary: buildRestoreAuditSummary(targetIdea.title),
+        });
+        showToast('تم استرجاع الفكرة بنجاح بكامل تقييماتها وبياناتها.');
+        return true;
+      } catch (err) {
+        setIdeas(prevIdeas);
+        setFeaturedIdeas(prevFeatured);
+        setArchivedIdeas(prevArchived);
+        showToast(
+          formatFirestoreOperationError(err, {
+            actionAr: 'استرجاع الفكرة',
+            actionEn: 'restore idea',
+            moduleLabelAr: 'قسم الأفكار',
+            moduleLabelEn: 'Ideas',
+          }),
+          'error'
+        );
+        return false;
+      } finally {
+        inFlightMutationsRef.current.delete(lockKey);
+      }
+    },
+    [appendAuditLog, archivedIdeas, currentUser, featuredIdeas, ideaReviewCommittee, ideas, showToast]
+  );
+
+  const deleteIdea = useCallback(
+    async (ideaId: string): Promise<boolean> => {
+      if (!currentUser) return false;
+      if (!canPermanentlyDeleteIdea(currentUser)) {
+        showToast('الحذف النهائي للأفكار مخصص للأدمن الأعلى فقط.', 'error');
+        return false;
+      }
+      const targetIdea =
+        archivedIdeas.find((i) => i.id === ideaId) ||
+        ideas.find((i) => i.id === ideaId) ||
+        featuredIdeas.find((i) => i.id === ideaId);
       if (!targetIdea) return false;
 
       const lockKey = `idea-delete:${ideaId}`;
@@ -6778,29 +7029,32 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const prevIdeas = ideas;
       const prevFeatured = featuredIdeas;
+      const prevArchived = archivedIdeas;
       setIdeas((prev) => prev.filter((i) => i.id !== ideaId));
       setFeaturedIdeas((prev) => prev.filter((i) => i.id !== ideaId));
+      setArchivedIdeas((prev) => prev.filter((i) => i.id !== ideaId));
 
       try {
         await deleteDoc(doc(db, 'ideas', ideaId));
         trackWrite(1);
         void appendAuditLog({
           actorId: currentUser.uid,
-          actorName: currentUser.displayName,
+          actorName: normalizeArchiveActorName(currentUser.displayName),
           targetId: ideaId,
           targetName: targetIdea.title.slice(0, 80),
           action: 'IDEA_DELETED',
-          summary: `حذف الفكرة "${targetIdea.title.slice(0, 60)}"`,
+          summary: buildPermanentDeleteAuditSummary(targetIdea.title),
         });
-        showToast('تم حذف الفكرة بنجاح.');
+        showToast('تم حذف الفكرة نهائياً من قاعدة البيانات.');
         return true;
       } catch (err) {
         setIdeas(prevIdeas);
         setFeaturedIdeas(prevFeatured);
+        setArchivedIdeas(prevArchived);
         showToast(
           formatFirestoreOperationError(err, {
-            actionAr: 'حذف الفكرة',
-            actionEn: 'delete idea',
+            actionAr: 'الحذف النهائي للفكرة',
+            actionEn: 'permanently delete idea',
             moduleLabelAr: 'قسم الأفكار',
             moduleLabelEn: 'Ideas',
           }),
@@ -6811,7 +7065,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
     },
-    [appendAuditLog, currentUser, featuredIdeas, ideas, showToast]
+    [appendAuditLog, archivedIdeas, currentUser, featuredIdeas, ideas, showToast]
   );
 
   const createTask = useCallback(
@@ -7355,6 +7609,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     featuredIdeas,
     featuredLoaded,
     featuredLoading,
+    archivedIdeas,
+    archivedLoaded,
+    archivedLoading,
     myIdeaVotes,
     tasks,
     announcements,
@@ -7405,10 +7662,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     submitIdea,
     loadMoreIdeas,
     loadFeaturedIdeas,
+    loadArchivedIdeas,
     rateIdea,
     toggleFeatureIdea,
     reviewIdea,
     updateIdea,
+    archiveIdea,
+    restoreIdea,
     deleteIdea,
     createTask,
     updateTaskStatus,

@@ -444,6 +444,10 @@ export interface IdeaSubmission {
   isFeatured?: boolean;
   featuredAt?: string | null;
   featuredBy?: string | null;
+  isArchived?: boolean;
+  archivedAt?: string | null;
+  archivedBy?: string | null;
+  archivedByName?: string | null;
   quickMeta?: IdeaQuickMeta;
   adminEvaluation?: IdeaAdminEvaluation;
   createdAt: string;

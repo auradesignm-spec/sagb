@@ -649,7 +649,7 @@ service cloud.firestore {
 
     function isValidIdea(data) {
       return data.keys().hasAll(['id', 'title', 'category', 'description', 'goal', 'status', 'authorId', 'authorName', 'feedback', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'title', 'category', 'description', 'goal', 'status', 'authorId', 'authorName', 'authorPhotoURL', 'feedback', 'reviewedBy', 'ratingSum', 'ratingCount', 'ratingAvg', 'isFeatured', 'featuredAt', 'featuredBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'category', 'description', 'goal', 'status', 'authorId', 'authorName', 'authorPhotoURL', 'feedback', 'reviewedBy', 'ratingSum', 'ratingCount', 'ratingAvg', 'isFeatured', 'featuredAt', 'featuredBy', 'isArchived', 'archivedAt', 'archivedBy', 'archivedByName', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
         isStringBounded(data.title, 3, 140) &&
         isStringBounded(data.category, 2, 60) &&
@@ -667,6 +667,10 @@ service cloud.firestore {
         (!('isFeatured' in data) || data.isFeatured is bool) &&
         (!('featuredAt' in data) || data.featuredAt == null || data.featuredAt is timestamp) &&
         (!('featuredBy' in data) || data.featuredBy == null || isValidId(data.featuredBy)) &&
+        (!('isArchived' in data) || data.isArchived is bool) &&
+        (!('archivedAt' in data) || data.archivedAt == null || data.archivedAt is timestamp) &&
+        (!('archivedBy' in data) || data.archivedBy == null || isValidId(data.archivedBy)) &&
+        (!('archivedByName' in data) || data.archivedByName == null || isStringBounded(data.archivedByName, 0, 80)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -1186,6 +1190,10 @@ service cloud.firestore {
         (!('isFeatured' in incoming()) || incoming().isFeatured == false) &&
         (!('featuredAt' in incoming()) || incoming().featuredAt == null) &&
         (!('featuredBy' in incoming()) || incoming().featuredBy == null) &&
+        (!('isArchived' in incoming()) || incoming().isArchived == false) &&
+        (!('archivedAt' in incoming()) || incoming().archivedAt == null) &&
+        (!('archivedBy' in incoming()) || incoming().archivedBy == null) &&
+        (!('archivedByName' in incoming()) || incoming().archivedByName == null) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isSignedIn() && isValidId(ideaId) &&
@@ -1203,11 +1211,16 @@ service cloud.firestore {
               (
                 isIdeaCommitteeMember() &&
                 !incoming().diff(existing()).affectedKeys().hasAny(['id', 'authorId', 'createdAt']) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'feedback', 'reviewedBy', 'isFeatured', 'featuredAt', 'featuredBy', 'updatedAt']) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'feedback', 'reviewedBy', 'isFeatured', 'featuredAt', 'featuredBy', 'isArchived', 'archivedAt', 'archivedBy', 'archivedByName', 'updatedAt']) &&
                 (
                   !incoming().diff(existing()).affectedKeys().hasAny(['isFeatured', 'featuredAt', 'featuredBy']) ||
                   (incoming().isFeatured == true && incoming().featuredAt == request.time && incoming().featuredBy == request.auth.uid) ||
                   (incoming().isFeatured == false && incoming().featuredAt == null && incoming().featuredBy == null)
+                ) &&
+                (
+                  !incoming().diff(existing()).affectedKeys().hasAny(['isArchived', 'archivedAt', 'archivedBy', 'archivedByName']) ||
+                  (incoming().isArchived == true && incoming().archivedAt == request.time && incoming().archivedBy == request.auth.uid && isStringBounded(incoming().archivedByName, 1, 80)) ||
+                  (incoming().isArchived == false && incoming().archivedAt == null && incoming().archivedBy == null && incoming().archivedByName == null)
                 )
               ) ||
               (
@@ -1308,7 +1321,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 10. Immutable Audit Logs (Admin full access; members may log their own PROFILE_UPDATED)
+    // 10. Immutable Audit Logs (Admin full access; committee logs archive/restore; members may log own PROFILE_UPDATED)
     match /audit_logs/{logId} {
       allow get: if isValidId(logId) && isAdmin();
       allow list: if isAdmin();
@@ -1318,6 +1331,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         (
           isAdmin() ||
+          (isVerified() && isIdeaCommitteeMember() && incoming().action in ['IDEA_ARCHIVED', 'IDEA_RESTORED']) ||
           (isVerified() && incoming().targetId == request.auth.uid && incoming().action == 'PROFILE_UPDATED')
         );
       allow update: if false;

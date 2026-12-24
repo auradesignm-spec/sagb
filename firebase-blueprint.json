@@ -156,6 +156,10 @@
         "isFeatured": { "type": "boolean" },
         "featuredAt": { "type": "string", "format": "date-time" },
         "featuredBy": { "type": "string", "maxLength": 128 },
+        "isArchived": { "type": "boolean" },
+        "archivedAt": { "type": ["string", "null"], "format": "date-time" },
+        "archivedBy": { "type": ["string", "null"], "maxLength": 128 },
+        "archivedByName": { "type": ["string", "null"], "maxLength": 80 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
