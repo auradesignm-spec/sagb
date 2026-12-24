@@ -6235,12 +6235,26 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('تم حفظ تشكيل لجنة مراجعة الأفكار وتحديث الصلاحيات.');
         return { ok: true };
       } catch (err) {
-        if (import.meta.env.DEV) {
-          console.error('[saveIdeaReviewCommittee] failed:', err);
-        }
+        const details = extractFirestoreErrorDetails(err);
+        console.error('[saveIdeaReviewCommittee] failed:', {
+          code: details.code,
+          message: details.message,
+          status: details.status,
+          uid: currentUser.uid,
+          email: currentUser.email,
+        });
+        const formatted = formatFirestoreOperationError(err, {
+          actionAr: 'حفظ تشكيل لجنة المراجعة',
+          actionEn: 'save idea review committee',
+          moduleLabelAr: 'لجنة مراجعة الأفكار',
+          moduleLabelEn: 'Ideas Review Committee',
+        });
+        const isPermDenied = details.code === 'permission-denied';
         return {
           ok: false,
-          error: 'تعذّر حفظ تشكيل لجنة المراجعة في قاعدة البيانات.',
+          error: isPermDenied
+            ? `${formatted} — تأكد من نشر أحدث قواعد firestore.rules في Firebase Console ومن أن حسابك أدمن.`
+            : formatted,
         };
       }
     },

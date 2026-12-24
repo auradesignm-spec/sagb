@@ -203,16 +203,66 @@ service cloud.firestore {
     }
 
     // ---- Ideas Review Committee (Manager + 2 Deputies) ----
+    function isValidCommitteeSeat(seat) {
+      return seat == null || (
+        seat is map &&
+        seat.keys().hasAll(['uid', 'displayName', 'assignedAt', 'assignedBy']) &&
+        seat.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'assignedAt', 'assignedBy']) &&
+        isValidId(seat.uid) &&
+        isStringBounded(seat.displayName, 2, 80) &&
+        (!('title' in seat) || isStringBounded(seat.title, 0, 80)) &&
+        (!('photoURL' in seat) || isStringBounded(seat.photoURL, 0, 500)) &&
+        isStringBounded(seat.assignedAt, 4, 64) &&
+        isValidId(seat.assignedBy)
+      );
+    }
+
+    function hasUniqueCommitteeSeats(data) {
+      return (data.lead_reviewer == null || data.deputy_1 == null || data.lead_reviewer.uid != data.deputy_1.uid) &&
+        (data.lead_reviewer == null || data.deputy_2 == null || data.lead_reviewer.uid != data.deputy_2.uid) &&
+        (data.deputy_1 == null || data.deputy_2 == null || data.deputy_1.uid != data.deputy_2.uid);
+    }
+
+    function isValidIdeaCommittee(data) {
+      return data.keys().hasAll(['lead_reviewer', 'deputy_1', 'deputy_2', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly(['lead_reviewer', 'deputy_1', 'deputy_2', 'updatedAt', 'updatedBy']) &&
+        isValidCommitteeSeat(data.lead_reviewer) &&
+        isValidCommitteeSeat(data.deputy_1) &&
+        isValidCommitteeSeat(data.deputy_2) &&
+        hasUniqueCommitteeSeats(data) &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isCommitteeSeatMatch(seat) {
+      return seat is map && 'uid' in seat && seat.uid == request.auth.uid;
+    }
+
+    function isIdeaCommitteeDocReviewer() {
+      let committeePath = /databases/$(database)/documents/portal_config/idea_committee;
+      return exists(committeePath) &&
+        (
+          isCommitteeSeatMatch(get(committeePath).data.lead_reviewer) ||
+          isCommitteeSeatMatch(get(committeePath).data.deputy_1) ||
+          isCommitteeSeatMatch(get(committeePath).data.deputy_2)
+        );
+    }
+
     function isIdeaCommitteeMember() {
       let boardPath = /databases/$(database)/documents/portal_config/ideas_review_board;
       return isSignedIn() &&
         isApprovedMember() &&
         !hasModuleExplicitNone('ideas') &&
-        exists(boardPath) &&
         (
-          request.auth.uid == get(boardPath).data.managerUid ||
-          request.auth.uid == get(boardPath).data.deputy1Uid ||
-          request.auth.uid == get(boardPath).data.deputy2Uid
+          isIdeaCommitteeDocReviewer() ||
+          (
+            exists(boardPath) &&
+            (
+              request.auth.uid == get(boardPath).data.managerUid ||
+              request.auth.uid == get(boardPath).data.deputy1Uid ||
+              request.auth.uid == get(boardPath).data.deputy2Uid
+            )
+          )
         );
     }
 
@@ -1596,15 +1646,16 @@ service cloud.firestore {
       }
     }
 
-    // 21. Portal Gamification & Ideas Review Board Config (readable by approved members; Primary Admins ONLY write)
+    // 21. Portal Gamification & Ideas Review Committee Config (readable by approved members; Primary Admins ONLY write)
     match /portal_config/{configId} {
-      allow get: if configId in ['engagement', 'ideas_review_board'] && (isAdmin() || isApprovedMember());
+      allow get: if configId in ['engagement', 'idea_committee', 'ideas_review_board'] && (isAdmin() || isApprovedMember());
       allow list: if false;
       allow create, update: if isAdmin() &&
         incoming().updatedAt == request.time &&
         incoming().updatedBy == request.auth.uid &&
         (
           (configId == 'engagement' && isValidEngagementConfig(incoming())) ||
+          (configId == 'idea_committee' && isValidIdeaCommittee(incoming())) ||
           (configId == 'ideas_review_board' && isValidIdeasReviewBoard(incoming()))
         );
       allow delete: if false;

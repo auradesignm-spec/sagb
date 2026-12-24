@@ -165,11 +165,11 @@ export const IdeaCommitteePanel: React.FC<IdeaCommitteePanelProps> = ({
                   'Idea Review Committee (3 Seats)'
                 )}
               </h3>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#C9A962]/45 bg-[#C9A962]/12 text-[#E5C97B] text-[11px] font-extrabold tabular-nums">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#C9A962]/55 bg-[#FBF8F1] dark:bg-[#C9A962]/12 text-[#6E521C] dark:text-[#E5C97B] text-[11px] font-extrabold tabular-nums">
                 {assignedCount}/3 {pickText(lang, 'مُعيّن', 'Assigned')}
               </span>
               {editable && isDirty && (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-amber-500/45 bg-amber-500/15 text-amber-300 text-[11px] font-bold">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-amber-500/50 bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[11px] font-bold">
                   تغييرات غير محفوظة
                 </span>
               )}
