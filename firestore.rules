@@ -202,12 +202,40 @@ service cloud.firestore {
       return isDeptManager(deptId);
     }
 
+    // ---- Ideas Review Committee (Manager + 2 Deputies) ----
+    function isIdeaCommitteeMember() {
+      let boardPath = /databases/$(database)/documents/portal_config/ideas_review_board;
+      return isSignedIn() &&
+        isApprovedMember() &&
+        !hasModuleExplicitNone('ideas') &&
+        exists(boardPath) &&
+        (
+          request.auth.uid == get(boardPath).data.managerUid ||
+          request.auth.uid == get(boardPath).data.deputy1Uid ||
+          request.auth.uid == get(boardPath).data.deputy2Uid
+        );
+    }
+
+    function isValidIdeasReviewBoard(data) {
+      return data.keys().hasAll(['managerUid', 'deputy1Uid', 'deputy2Uid', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly(['managerUid', 'deputy1Uid', 'deputy2Uid', 'updatedAt', 'updatedBy']) &&
+        isValidId(data.managerUid) &&
+        isValidId(data.deputy1Uid) &&
+        isValidId(data.deputy2Uid) &&
+        data.managerUid != data.deputy1Uid &&
+        data.managerUid != data.deputy2Uid &&
+        data.deputy1Uid != data.deputy2Uid &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
     function canAccessIdeas() {
       return isAdmin() || (
         isApprovedMember() &&
         !hasModuleExplicitNone('ideas') && (
           hasModulePermission('ideas', 'view') ||
-          hasDeptAccess('ideas')
+          hasDeptAccess('ideas') ||
+          isIdeaCommitteeMember()
         )
       );
     }
@@ -219,13 +247,14 @@ service cloud.firestore {
         !hasModulePermissionExact('ideas', 'view') && (
           hasModulePermission('ideas', 'edit') ||
           isDeptManager('ideas') ||
-          hasDeptAccess('ideas')
+          hasDeptAccess('ideas') ||
+          isIdeaCommitteeMember()
         )
       );
     }
 
     function canManageIdeasRule() {
-      return isAdmin() || (
+      return isAdmin() || isIdeaCommitteeMember() || (
         isApprovedMember() &&
         !hasModuleExplicitNone('ideas') &&
         !hasModulePermissionExact('ideas', 'view') && (
@@ -1122,18 +1151,20 @@ service cloud.firestore {
             (
               isAdmin() ||
               (
-                canManageIdeasRule() &&
+                isIdeaCommitteeMember() &&
                 !incoming().diff(existing()).affectedKeys().hasAny(['id', 'authorId', 'createdAt']) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'goal', 'category', 'status', 'feedback', 'reviewedBy', 'isFeatured', 'featuredAt', 'featuredBy', 'updatedAt']) &&
-                (
-                  !incoming().diff(existing()).affectedKeys().hasAny(['category']) ||
-                  incoming().category in ['marketing', 'entertainment', 'advertising', 'educational']
-                ) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'feedback', 'reviewedBy', 'isFeatured', 'featuredAt', 'featuredBy', 'updatedAt']) &&
                 (
                   !incoming().diff(existing()).affectedKeys().hasAny(['isFeatured', 'featuredAt', 'featuredBy']) ||
                   (incoming().isFeatured == true && incoming().featuredAt == request.time && incoming().featuredBy == request.auth.uid) ||
                   (incoming().isFeatured == false && incoming().featuredAt == null && incoming().featuredBy == null)
                 )
+              ) ||
+              (
+                canManageIdeasRule() &&
+                !incoming().diff(existing()).affectedKeys().hasAny(['id', 'authorId', 'createdAt']) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'goal', 'category', 'updatedAt']) &&
+                incoming().category in ['marketing', 'entertainment', 'advertising', 'educational']
               ) ||
               (
                 existing().authorId == request.auth.uid &&
@@ -1565,15 +1596,17 @@ service cloud.firestore {
       }
     }
 
-    // 21. Portal Gamification & Engagement Config (single doc readable by approved members; Primary Admins ONLY write)
+    // 21. Portal Gamification & Ideas Review Board Config (readable by approved members; Primary Admins ONLY write)
     match /portal_config/{configId} {
-      allow get: if configId == 'engagement' && (isAdmin() || isApprovedMember());
+      allow get: if configId in ['engagement', 'ideas_review_board'] && (isAdmin() || isApprovedMember());
       allow list: if false;
       allow create, update: if isAdmin() &&
-        configId == 'engagement' &&
-        isValidEngagementConfig(incoming()) &&
         incoming().updatedAt == request.time &&
-        incoming().updatedBy == request.auth.uid;
+        incoming().updatedBy == request.auth.uid &&
+        (
+          (configId == 'engagement' && isValidEngagementConfig(incoming())) ||
+          (configId == 'ideas_review_board' && isValidIdeasReviewBoard(incoming()))
+        );
       allow delete: if false;
     }
 

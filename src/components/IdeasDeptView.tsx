@@ -98,10 +98,16 @@ import {
 } from '../lib/ideaHandoffs';
 import { buildMemberByUidMap } from '../lib/memberIdentity';
 import { notifyTelegramEvent } from '../lib/transactionalEmail';
+import {
+  canOfficiallyEvaluateIdea,
+  getReviewerRoleMeta,
+  resolveEffectiveReviewerRole,
+} from '../lib/ideaCommittee';
 import { ActiveChallengeBanner } from './ActiveChallengeBanner';
 import { AccessLockedView } from './AccessLockedView';
 import { AvatarWithFlame } from './AvatarWithFlame';
 import { EditIdeaModal } from './EditIdeaModal';
+import { IdeaCommitteePanel } from './IdeaCommitteePanel';
 import { IdeaEvaluationModal } from './IdeaEvaluationModal';
 import { MaroonBadgeStrip } from './MemberIdentityRow';
 import { IdeasPdfModal, MAX_PDF_EXPORT_ITEMS } from './IdeasPdfModal';
@@ -230,6 +236,8 @@ export const IdeasDeptView: React.FC = () => {
     deleteIdea,
     showToast,
     engagementConfig,
+    ideaReviewCommittee,
+    saveIdeaReviewCommittee,
     trackIdeaHandoffRollup,
   } = usePortal();
 
@@ -354,8 +362,11 @@ export const IdeasDeptView: React.FC = () => {
   const isHead = isDepartmentHead(currentUser, 'ideas');
   const canExport = canExportIdeasPdf(currentUser);
   const canEditIdeas = canCreateIdea(currentUser);
-  const canReviewIdeas = isAdmin || isHead;
-  const canViewSensitiveDetails = isAdmin || isHead || canExport;
+  const canManageIdeasNonEval = isAdmin || isHead;
+  const canEvaluateOfficially = canOfficiallyEvaluateIdea(currentUser, ideaReviewCommittee);
+  const myReviewerRole = resolveEffectiveReviewerRole(currentUser, ideaReviewCommittee);
+  const canReviewIdeas = canManageIdeasNonEval;
+  const canViewSensitiveDetails = isAdmin || isHead || canEvaluateOfficially || canExport;
 
   const sourceList = activeTab === 'featured' ? featuredIdeas : ideas;
 
@@ -898,6 +909,16 @@ export const IdeasDeptView: React.FC = () => {
 
         {/* Active Weekly Challenge Banner */}
         <ActiveChallengeBanner context="ideas" />
+
+        {/* Official 3-Member Idea Review Committee Panel */}
+        <IdeaCommitteePanel
+          committee={ideaReviewCommittee}
+          members={members}
+          ideas={ideas}
+          editable={isAdmin}
+          compact
+          onSave={isAdmin ? saveIdeaReviewCommittee : undefined}
+        />
 
         {/* Main Section Tabs */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
@@ -1662,11 +1683,26 @@ export const IdeasDeptView: React.FC = () => {
                             التقييم الإداري: {evalData.totalScore}/{IDEA_MAX_EVAL_SCORE}
                             {decisionMeta ? ` — ${decisionMeta.label}` : ''}
                           </span>
-                          {evalData.reviewerName && (
-                            <span className="text-[11px] font-semibold text-[var(--text)] opacity-70">
-                              المراجع: {evalData.reviewerName} · {evalData.reviewDate || '—'}
-                            </span>
-                          )}
+                          {(evalData.reviewerName || idea.reviewedBy) && (() => {
+                            const badgeRole = evalData.reviewerRole
+                              ? getReviewerRoleMeta(evalData.reviewerRole, lang)
+                              : null;
+                            return (
+                              <span className="inline-flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[var(--text)] opacity-85">
+                                <span>
+                                  المراجع: {evalData.reviewerName || idea.reviewedBy} ·{' '}
+                                  {evalData.reviewDate || '—'}
+                                </span>
+                                {badgeRole && (
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${badgeRole.uiClass}`}
+                                  >
+                                    {badgeRole.shortLabel}
+                                  </span>
+                                )}
+                              </span>
+                            );
+                          })()}
                         </div>
                         {evalData.decisionRationale && (
                           <p className="text-[var(--text)] opacity-85 leading-relaxed">
@@ -1699,7 +1735,7 @@ export const IdeasDeptView: React.FC = () => {
                   {/* Separate Admin Evaluation & Single-Idea Print Actions */}
                   <div className="mt-3 pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      {canReviewIdeas && (
+                      {canEvaluateOfficially ? (
                         <button
                           type="button"
                           onClick={() => setEvalTargetIdea(idea)}
@@ -1712,7 +1748,18 @@ export const IdeasDeptView: React.FC = () => {
                               : pickText(lang, 'التقييم والمراجعة الإدارية', 'Admin Evaluation Form')}
                           </span>
                         </button>
-                      )}
+                      ) : canManageIdeasNonEval ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] text-[11px] font-semibold text-zinc-400">
+                          <ClipboardCheck className="w-3.5 h-3.5 opacity-60" />
+                          <span>
+                            {pickText(
+                              lang,
+                              'التقييم الرسمي محصور بلجنة المراجعة الثلاثية',
+                              'Official evaluation restricted to the 3-member committee'
+                            )}
+                          </span>
+                        </span>
+                      ) : null}
                     </div>
                     <button
                       type="button"
@@ -1811,11 +1858,13 @@ export const IdeasDeptView: React.FC = () => {
         onSaveDraft={handleSaveDraft}
       />
 
-      {/* Form 2: Standalone Administrative Evaluation & Review Form */}
-      {canReviewIdeas && (
+      {/* Form 2: Standalone Administrative Evaluation & Review Form (Committee + Global Admin ONLY) */}
+      {canEvaluateOfficially && (
         <IdeaEvaluationModal
           idea={evalTargetIdea}
           defaultReviewerName={currentUser?.displayName || ''}
+          reviewerRole={myReviewerRole}
+          committee={ideaReviewCommittee}
           onClose={() => setEvalTargetIdea(null)}
           onSave={(ideaId, status, feedback) => reviewIdea(ideaId, status, feedback)}
           onPrintIdea={(idea) => {
@@ -1828,7 +1877,7 @@ export const IdeasDeptView: React.FC = () => {
       {/* Edit Idea Modal (Admin / Manager / Author on own idea) */}
       <EditIdeaModal
         idea={editTargetIdea}
-        canManageReview={canReviewIdeas}
+        canManageReview={canEvaluateOfficially}
         onClose={() => setEditTargetIdea(null)}
         onSave={(ideaId, payload) => updateIdea(ideaId, payload)}
       />

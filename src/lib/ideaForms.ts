@@ -260,27 +260,30 @@ export function parseQuickIdeaDetails(
 export function packAdminEvaluationFeedback(evalData: IdeaAdminEvaluation): string {
   const decisionMeta = getIdeaDecisionMeta(evalData.decision);
   const total = computeEvaluationTotal(evalData.scores);
+  const roleTag = evalData.reviewerRole ? ` | الدور: ${cleanLine(evalData.reviewerRole, 24)}` : '';
   const lines = [
     EVAL_MARKER,
-    `المرجع: ${cleanLine(evalData.ideaRef, 32)} | المراجع: ${cleanLine(evalData.reviewerName, 60)} | التاريخ: ${cleanLine(evalData.reviewDate, 20)}`,
+    `المرجع: ${cleanLine(evalData.ideaRef, 32)} | المراجع: ${cleanLine(evalData.reviewerName, 60)}${roleTag} | التاريخ: ${cleanLine(evalData.reviewDate, 20)}`,
     `الدرجات: الوضوح ${evalData.scores.clarity} | الإبداع ${evalData.scores.creativity} | الأهمية ${evalData.scores.importance} | الأثر ${evalData.scores.impact} | التنفيذ ${evalData.scores.feasibility} | المجموع: ${total}/${IDEA_MAX_EVAL_SCORE}`,
     `القرار: ${decisionMeta ? decisionMeta.label : evalData.decision}`,
-    `مبررات القرار: ${cleanLine(evalData.decisionRationale, 240)}`,
+    `مبررات القرار: ${cleanLine(evalData.decisionRationale, 220)}`,
   ];
 
-  const strengths = cleanLine(evalData.strengths, 170);
-  const improvements = cleanLine(evalData.improvements, 170);
-  const recommendations = cleanLine(evalData.recommendations, 170);
+  const strengths = cleanLine(evalData.strengths, 150);
+  const improvements = cleanLine(evalData.improvements, 150);
+  const recommendations = cleanLine(evalData.recommendations, 150);
   if (strengths) lines.push(`نقاط القوة: ${strengths}`);
   if (improvements) lines.push(`جوانب التطوير: ${improvements}`);
   if (recommendations) lines.push(`التوصيات: ${recommendations}`);
 
-  const head = cleanLine(evalData.headName, 50);
-  const deputy = cleanLine(evalData.deputyName, 50);
+  const head = cleanLine(evalData.headName, 45);
+  const deputy = cleanLine(evalData.deputyName, 45);
+  const deputy2 = cleanLine(evalData.deputy2Name || '', 45);
   const approvalDate = cleanLine(evalData.approvalDate, 20);
-  if (head || deputy || approvalDate) {
+  if (head || deputy || deputy2 || approvalDate) {
+    const dep2Segment = deputy2 ? ` | النائب2: ${deputy2}` : '';
     lines.push(
-      `الاعتماد: الرئيس: ${head || '—'} | النائب: ${deputy || '—'} | التاريخ: ${approvalDate || '—'}`
+      `الاعتماد: الرئيس: ${head || '—'} | النائب: ${deputy || '—'}${dep2Segment} | التاريخ: ${approvalDate || '—'}`
     );
   }
 
@@ -308,10 +311,23 @@ export function parseAdminEvaluationFromFeedback(
   };
 
   const refLine = readVal('المرجع:');
-  const refMatch = refLine.match(/^([^|]+?)\s*\|\s*المراجع:\s*([^|]*?)\s*\|\s*التاريخ:\s*(.*)$/);
-  const ideaRef = (refMatch?.[1] || formatIdeaShortCode(fallbackIdeaId || '')).trim();
-  const reviewerName = (refMatch?.[2] || '').trim();
-  const reviewDate = (refMatch?.[3] || '').trim();
+  const refWithRoleMatch = refLine.match(
+    /^([^|]+?)\s*\|\s*المراجع:\s*([^|]*?)\s*\|\s*الدور:\s*([^|]*?)\s*\|\s*التاريخ:\s*(.*)$/
+  );
+  const refMatch = refWithRoleMatch
+    ? null
+    : refLine.match(/^([^|]+?)\s*\|\s*المراجع:\s*([^|]*?)\s*\|\s*التاريخ:\s*(.*)$/);
+  const ideaRef = (refWithRoleMatch?.[1] || refMatch?.[1] || formatIdeaShortCode(fallbackIdeaId || '')).trim();
+  const reviewerName = (refWithRoleMatch?.[2] || refMatch?.[2] || '').trim();
+  const rawRoleToken = (refWithRoleMatch?.[3] || '').trim();
+  const reviewerRole =
+    rawRoleToken === 'lead_reviewer' ||
+    rawRoleToken === 'deputy_1' ||
+    rawRoleToken === 'deputy_2' ||
+    rawRoleToken === 'admin'
+      ? rawRoleToken
+      : undefined;
+  const reviewDate = (refWithRoleMatch?.[4] || refMatch?.[3] || '').trim();
 
   const scoreLine = readVal('الدرجات:');
   const readScore = (label: string): number => {
@@ -332,17 +348,23 @@ export function parseAdminEvaluationFromFeedback(
   const decision: IdeaDecisionId = decisionMeta ? decisionMeta.id : 'return_for_dev';
 
   const approvalLine = readVal('الاعتماد:');
-  const approvalMatch = approvalLine.match(
-    /الرئيس:\s*([^|]*?)\s*\|\s*النائب:\s*([^|]*?)\s*\|\s*التاريخ:\s*(.*)$/
+  const approvalWithDep2Match = approvalLine.match(
+    /الرئيس:\s*([^|]*?)\s*\|\s*النائب:\s*([^|]*?)\s*\|\s*النائب2:\s*([^|]*?)\s*\|\s*التاريخ:\s*(.*)$/
   );
+  const approvalMatch = approvalWithDep2Match
+    ? null
+    : approvalLine.match(/الرئيس:\s*([^|]*?)\s*\|\s*النائب:\s*([^|]*?)\s*\|\s*التاريخ:\s*(.*)$/);
   const cleanDash = (s?: string) => {
     const v = (s || '').trim();
     return v === '—' ? '' : v;
   };
 
+  const deputy2Name = cleanDash(approvalWithDep2Match?.[3]);
+
   return {
     ideaRef,
     reviewerName,
+    ...(reviewerRole ? { reviewerRole } : {}),
     reviewDate,
     scores,
     totalScore: computeEvaluationTotal(scores),
@@ -351,8 +373,9 @@ export function parseAdminEvaluationFromFeedback(
     recommendations: readVal('التوصيات:'),
     decision,
     decisionRationale: readVal('مبررات القرار:'),
-    headName: cleanDash(approvalMatch?.[1]),
-    deputyName: cleanDash(approvalMatch?.[2]),
-    approvalDate: cleanDash(approvalMatch?.[3]),
+    headName: cleanDash(approvalWithDep2Match?.[1] || approvalMatch?.[1]),
+    deputyName: cleanDash(approvalWithDep2Match?.[2] || approvalMatch?.[2]),
+    ...(deputy2Name ? { deputy2Name } : {}),
+    approvalDate: cleanDash(approvalWithDep2Match?.[4] || approvalMatch?.[3]),
   };
 }

@@ -485,6 +485,19 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "url", "mimeType", "width", "height", "sizeBytes", "defaultConfig", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "IdeaReviewCommittee": {
+      "title": "Idea Review Committee",
+      "description": "3-seat committee (1 manager + 2 deputies) authorized alongside Global Admins to create and update official idea evaluations.",
+      "type": "object",
+      "properties": {
+        "lead_reviewer": { "type": ["object", "null"] },
+        "deputy_1": { "type": ["object", "null"] },
+        "deputy_2": { "type": ["object", "null"] },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      },
+      "required": ["lead_reviewer", "deputy_1", "deputy_2", "updatedAt", "updatedBy"]
     }
   },
   "firestore": {
@@ -516,7 +529,7 @@
     "/events/{eventId}/rsvps/{uid}": { "description": "Per-user RSVP responses (going / declined)" },
     "/dm_threads/{threadId}": { "description": "Private 1-on-1 direct message threads (participants only)" },
     "/dm_threads/{threadId}/messages/{messageId}": { "description": "Paginated private 1-on-1 messages" },
-    "/portal_config/{configId}": { "schema": { "$ref": "#/entities/EngagementConfig" }, "description": "Single global engagement/gamification config doc (engagement) editable by primary Admins only" },
+    "/portal_config/{configId}": { "schema": { "$ref": "#/entities/EngagementConfig" }, "description": "Global config docs (engagement, idea_committee) readable by approved members and editable by primary Admins only" },
     "/analytics_rollups/{monthKey}": { "schema": { "$ref": "#/entities/AnalyticsRollup" }, "description": "Monthly pre-aggregated zero-waste analytics rollups readable by primary Admins only" },
     "/idea_drafts/{draftId}": { "schema": { "$ref": "#/entities/IdeaDraft" }, "description": "Private per-author idea drafts synced with localStorage" },
     "/avatar_accessories/{accessoryId}": { "schema": { "$ref": "#/entities/AvatarAccessory" }, "description": "Shared custom transparent PNG/WebP avatar accessories with positioning defaults" }

@@ -23,12 +23,15 @@ import {
   packAdminEvaluationFeedback,
   parseAdminEvaluationFromFeedback,
 } from '../lib/ideaForms';
+import { getReviewerRoleMeta } from '../lib/ideaCommittee';
 import { ideaAdminEvaluationSchema } from '../lib/validation';
 import type {
   IdeaAdminEvaluation,
+  IdeaCommitteeRole,
   IdeaDecisionId,
   IdeaEvalCriterionId,
   IdeaEvalScores,
+  IdeaReviewCommittee,
   IdeaStatus,
   IdeaSubmission,
 } from '../types/sagb';
@@ -36,6 +39,8 @@ import type {
 interface IdeaEvaluationModalProps {
   idea: IdeaSubmission | null;
   defaultReviewerName: string;
+  reviewerRole?: IdeaCommitteeRole | 'admin' | null;
+  committee?: IdeaReviewCommittee;
   onClose: () => void;
   onSave: (ideaId: string, status: IdeaStatus, feedback: string) => Promise<boolean>;
   onPrintIdea?: (idea: IdeaSubmission) => void;
@@ -46,6 +51,8 @@ const SCORE_OPTIONS = [1, 2, 3, 4, 5] as const;
 export const IdeaEvaluationModal: React.FC<IdeaEvaluationModalProps> = ({
   idea,
   defaultReviewerName,
+  reviewerRole,
+  committee,
   onClose,
   onSave,
   onPrintIdea,
@@ -66,10 +73,12 @@ export const IdeaEvaluationModal: React.FC<IdeaEvaluationModalProps> = ({
   const [decisionRationale, setDecisionRationale] = useState('');
   const [headName, setHeadName] = useState('');
   const [deputyName, setDeputyName] = useState('');
+  const [deputy2Name, setDeputy2Name] = useState('');
   const [approvalDate, setApprovalDate] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const activeRoleMeta = useMemo(() => getReviewerRoleMeta(reviewerRole, 'ar'), [reviewerRole]);
 
   // Hydrate existing structured evaluation if present when opening an idea
   useEffect(() => {
@@ -91,8 +100,9 @@ export const IdeaEvaluationModal: React.FC<IdeaEvaluationModalProps> = ({
       setRecommendations(existing.recommendations || '');
       setDecision(existing.decision || '');
       setDecisionRationale(existing.decisionRationale || '');
-      setHeadName(existing.headName || '');
-      setDeputyName(existing.deputyName || '');
+      setHeadName(existing.headName || committee?.lead_reviewer?.displayName || '');
+      setDeputyName(existing.deputyName || committee?.deputy_1?.displayName || '');
+      setDeputy2Name(existing.deputy2Name || committee?.deputy_2?.displayName || '');
       setApprovalDate(existing.approvalDate || '');
     } else {
       setReviewerName(defaultReviewerName);
@@ -109,12 +119,13 @@ export const IdeaEvaluationModal: React.FC<IdeaEvaluationModalProps> = ({
       setRecommendations('');
       setDecision('');
       setDecisionRationale(idea.feedback && !idea.feedback.startsWith('[') ? idea.feedback : '');
-      setHeadName('');
-      setDeputyName('');
+      setHeadName(committee?.lead_reviewer?.displayName || '');
+      setDeputyName(committee?.deputy_1?.displayName || '');
+      setDeputy2Name(committee?.deputy_2?.displayName || '');
       setApprovalDate(getTodayIsoDate());
     }
     setFieldErrors({});
-  }, [idea, defaultReviewerName]);
+  }, [committee, idea, defaultReviewerName]);
 
   useEffect(() => {
     if (!idea) return;
@@ -161,6 +172,7 @@ export const IdeaEvaluationModal: React.FC<IdeaEvaluationModalProps> = ({
       decisionRationale,
       headName,
       deputyName,
+      deputy2Name,
       approvalDate,
     });
 
@@ -180,6 +192,7 @@ export const IdeaEvaluationModal: React.FC<IdeaEvaluationModalProps> = ({
     const evaluationData: IdeaAdminEvaluation = {
       ideaRef,
       reviewerName: parsed.data.reviewerName,
+      ...(reviewerRole ? { reviewerRole, reviewerRoleLabel: activeRoleMeta?.label } : {}),
       reviewDate: parsed.data.reviewDate,
       scores: parsed.data.scores,
       totalScore: computeEvaluationTotal(parsed.data.scores),
@@ -190,6 +203,7 @@ export const IdeaEvaluationModal: React.FC<IdeaEvaluationModalProps> = ({
       decisionRationale: parsed.data.decisionRationale,
       headName: parsed.data.headName,
       deputyName: parsed.data.deputyName,
+      deputy2Name: parsed.data.deputy2Name,
       approvalDate: parsed.data.approvalDate,
     };
 
@@ -326,9 +340,18 @@ export const IdeaEvaluationModal: React.FC<IdeaEvaluationModalProps> = ({
                   <div>
                     <label
                       htmlFor="ev-reviewer-name"
-                      className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
+                      className="flex flex-wrap items-center gap-2 text-xs font-extrabold text-[var(--text)] mb-1.5"
                     >
-                      اسم المراجع <span className="text-[#630404]">*</span>
+                      <span>
+                        اسم المراجع <span className="text-[#630404]">*</span>
+                      </span>
+                      {activeRoleMeta && (
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${activeRoleMeta.uiClass}`}
+                        >
+                          {activeRoleMeta.label}
+                        </span>
+                      )}
                     </label>
                     <input
                       id="ev-reviewer-name"
@@ -577,13 +600,13 @@ export const IdeaEvaluationModal: React.FC<IdeaEvaluationModalProps> = ({
                   <UserCheck className="w-4 h-4 text-[#630404] dark:text-red-300" />
                   <span>الاعتماد</span>
                 </h3>
-                <div className="grid sm:grid-cols-3 gap-3">
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div>
                     <label
                       htmlFor="ev-head-name"
                       className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
                     >
-                      اسم رئيس قسم الأفكار
+                      مدير المراجعة والتقييم
                     </label>
                     <input
                       id="ev-head-name"
@@ -600,13 +623,30 @@ export const IdeaEvaluationModal: React.FC<IdeaEvaluationModalProps> = ({
                       htmlFor="ev-deputy-name"
                       className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
                     >
-                      اسم نائب رئيس قسم الأفكار
+                      النائب الأول
                     </label>
                     <input
                       id="ev-deputy-name"
                       type="text"
                       value={deputyName}
                       onChange={(e) => setDeputyName(e.target.value)}
+                      maxLength={80}
+                      placeholder="الاسم الكامل"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="ev-deputy2-name"
+                      className="block text-xs font-extrabold text-[var(--text)] mb-1.5"
+                    >
+                      النائب الثاني
+                    </label>
+                    <input
+                      id="ev-deputy2-name"
+                      type="text"
+                      value={deputy2Name}
+                      onChange={(e) => setDeputy2Name(e.target.value)}
                       maxLength={80}
                       placeholder="الاسم الكامل"
                       className={inputClass}

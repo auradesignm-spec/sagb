@@ -199,6 +199,12 @@ export const ideaAdminEvaluationSchema = z.object({
     .max(80, 'يجب ألا يتجاوز اسم نائب رئيس القسم 80 حرفاً')
     .optional()
     .default(''),
+  deputy2Name: z
+    .string()
+    .trim()
+    .max(80, 'يجب ألا يتجاوز اسم النائب الثاني 80 حرفاً')
+    .optional()
+    .default(''),
   approvalDate: z
     .string()
     .trim()

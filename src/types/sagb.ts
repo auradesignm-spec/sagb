@@ -87,9 +87,31 @@ export interface IdeaQuickMeta {
   attachmentsOrNotes: string;
 }
 
+export type IdeaCommitteeRole = 'lead_reviewer' | 'deputy_1' | 'deputy_2';
+
+export interface IdeaCommitteeMember {
+  uid: string;
+  displayName: string;
+  title?: string;
+  photoURL?: string;
+  assignedAt: string;
+  assignedBy: string;
+}
+
+export interface IdeaReviewCommittee {
+  lead_reviewer: IdeaCommitteeMember | null;
+  deputy_1: IdeaCommitteeMember | null;
+  deputy_2: IdeaCommitteeMember | null;
+  updatedAt: string;
+  updatedBy: string;
+}
+
 export interface IdeaAdminEvaluation {
   ideaRef: string;
   reviewerName: string;
+  reviewerUid?: string;
+  reviewerRole?: IdeaCommitteeRole | 'admin';
+  reviewerRoleLabel?: string;
   reviewDate: string;
   scores: IdeaEvalScores;
   totalScore: number;
@@ -100,6 +122,7 @@ export interface IdeaAdminEvaluation {
   decisionRationale: string;
   headName: string;
   deputyName: string;
+  deputy2Name?: string;
   approvalDate: string;
 }
 

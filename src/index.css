@@ -1648,13 +1648,101 @@ html.dark select:-webkit-autofill {
 /* =====================================================================
  * Executive Branded RTL Arabic PDF Template (ALWAYS Crisp White + Maroon)
  * Shared between on-screen preview modal and @media print output.
+ * Fully isolated from html.dark / html.light overrides.
  * ===================================================================== */
-.sagb-pdf-doc {
-  background-color: #ffffff !important;
-  color: #0a0a0a !important;
-  padding: 28px 32px;
+.sagb-print-portal {
+  box-sizing: border-box;
   direction: rtl;
   font-family: "Cairo", ui-sans-serif, sans-serif;
+  color: #0a0a0a;
+}
+
+.sagb-print-portal *,
+.sagb-print-portal *::before,
+.sagb-print-portal *::after {
+  box-sizing: border-box;
+}
+
+.sagb-print-sheet {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 210mm;
+  margin-left: auto;
+  margin-right: auto;
+  background-color: #ffffff !important;
+  color: #0a0a0a !important;
+  direction: rtl;
+  font-family: "Cairo", ui-sans-serif, sans-serif;
+  overflow-x: hidden;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+
+.sagb-print-page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 24px 28px;
+  background-color: #ffffff !important;
+  color: #0a0a0a !important;
+  direction: rtl;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+
+.sagb-print-page + .sagb-print-page {
+  border-top: 8px solid #f4f4f5;
+}
+
+.sagb-print-table {
+  width: 100% !important;
+  table-layout: fixed !important;
+  border-collapse: collapse !important;
+}
+
+.sagb-print-table th,
+.sagb-print-table td {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  vertical-align: middle;
+}
+
+.sagb-print-avoid-break {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.sagb-print-logo-img {
+  display: block;
+  width: 52px;
+  height: 52px;
+  min-width: 52px;
+  min-height: 52px;
+  object-fit: contain;
+  background-color: #ffffff !important;
+  border: 1.5px solid #5a0a0e;
+  border-radius: 10px;
+  padding: 4px;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+
+.sagb-pdf-doc {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  background-color: #ffffff !important;
+  color: #0a0a0a !important;
+  padding: 24px 28px;
+  direction: rtl;
+  font-family: "Cairo", ui-sans-serif, sans-serif;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   -webkit-print-color-adjust: exact !important;
   print-color-adjust: exact !important;
 }
@@ -1665,8 +1753,8 @@ html.dark select:-webkit-autofill {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding-bottom: 16px;
-  margin-bottom: 18px;
+  padding-bottom: 14px;
+  margin-bottom: 16px;
   border-bottom: 2px solid #5a0a0e;
   background-color: #ffffff !important;
   break-inside: avoid;
@@ -1676,13 +1764,21 @@ html.dark select:-webkit-autofill {
 .sagb-pdf-logo {
   width: 52px;
   height: 52px;
+  min-width: 52px;
+  min-height: 52px;
   object-fit: contain;
   display: block;
+  background-color: #ffffff !important;
+  border: 1.5px solid #5a0a0e;
+  border-radius: 10px;
+  padding: 4px;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
 }
 
 .sagb-pdf-title {
   margin: 0;
-  font-size: 21px;
+  font-size: 20px;
   font-weight: 800;
   line-height: 1.25;
   color: #0a0a0a !important;
@@ -1690,7 +1786,7 @@ html.dark select:-webkit-autofill {
 
 .sagb-pdf-subtitle {
   margin: 2px 0 0;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
   color: #6e0c12 !important;
 }
@@ -1699,7 +1795,7 @@ html.dark select:-webkit-autofill {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 11.5px;
+  font-size: 11px;
   color: #27272a !important;
   text-align: left;
 }
@@ -1712,34 +1808,37 @@ html.dark select:-webkit-autofill {
   background-color: #fdf4f5 !important;
   border: 1px solid rgba(90, 10, 14, 0.28);
   color: #5a0a0e !important;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   align-self: flex-end;
 }
 
 .sagb-pdf-notice {
-  margin-bottom: 16px;
+  margin-bottom: 14px;
   padding: 10px 14px;
   border-radius: 8px;
   background-color: #fffbeb !important;
   border: 1px solid #f59e0b;
   color: #78350f !important;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 
 .sagb-pdf-kpi-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 20px;
+  gap: 8px;
+  margin-bottom: 16px;
   break-inside: avoid;
   page-break-inside: avoid;
 }
 
 @media screen and (max-width: 640px) {
-  .sagb-pdf-doc {
-    padding: 20px 16px;
+  .sagb-pdf-doc,
+  .sagb-print-page {
+    padding: 16px 14px;
   }
   .sagb-pdf-header-meta {
     text-align: right;
@@ -1756,23 +1855,24 @@ html.dark select:-webkit-autofill {
 }
 
 .sagb-pdf-kpi {
-  padding: 10px 8px;
+  padding: 9px 6px;
   border-radius: 8px;
   background-color: #f8f9fb !important;
   border: 1px solid #e4e4e7;
   text-align: center;
+  min-width: 0;
 }
 
 .sagb-pdf-kpi-label {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   line-height: 1.35;
   color: #52525b !important;
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 .sagb-pdf-kpi-value {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 800;
   line-height: 1.15;
   color: #0a0a0a !important;
@@ -1784,7 +1884,7 @@ html.dark select:-webkit-autofill {
 }
 
 .sagb-pdf-kpi-avg .sagb-pdf-kpi-label {
-  color: rgba(255, 255, 255, 0.88) !important;
+  color: rgba(255, 255, 255, 0.92) !important;
 }
 
 .sagb-pdf-kpi-avg .sagb-pdf-kpi-value {
@@ -1792,19 +1892,19 @@ html.dark select:-webkit-autofill {
 }
 
 .sagb-pdf-kpi-denom {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.78) !important;
+  color: rgba(255, 255, 255, 0.85) !important;
 }
 
 .sagb-pdf-cards {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .sagb-pdf-empty {
-  padding: 28px;
+  padding: 24px;
   border-radius: 10px;
   border: 1px dashed #d4d4d8;
   text-align: center;
@@ -1815,7 +1915,7 @@ html.dark select:-webkit-autofill {
 
 .sagb-pdf-card {
   border-radius: 10px;
-  border: 1px solid #e4e4e7;
+  border: 1px solid #d4d4d8;
   border-right: 3.5px solid #6e0c12;
   background-color: #ffffff !important;
   overflow: hidden;
@@ -1824,10 +1924,10 @@ html.dark select:-webkit-autofill {
 }
 
 .sagb-pdf-card-body {
-  padding: 14px 16px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
 }
 
 .sagb-pdf-card-top {
@@ -1835,8 +1935,8 @@ html.dark select:-webkit-autofill {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding-bottom: 8px;
+  gap: 8px;
+  padding-bottom: 7px;
   border-bottom: 1px solid #f1f1f4;
 }
 
@@ -1849,19 +1949,19 @@ html.dark select:-webkit-autofill {
   background-color: #0a0a0a !important;
   color: #ffffff !important;
   font-family: "JetBrains Mono", ui-monospace, monospace;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
 }
 
 .sagb-pdf-cat-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 10px;
+  padding: 2px 9px;
   border-radius: 9999px;
   background-color: #fdf4f5 !important;
   border: 1px solid rgba(90, 10, 14, 0.28);
   color: #5a0a0e !important;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
 }
 
@@ -1873,15 +1973,27 @@ html.dark select:-webkit-autofill {
   background-color: #f4f4f5 !important;
   border: 1px solid #d4d4d8;
   color: #3f3f46 !important;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
+}
+
+.sagb-pdf-role-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background-color: #fbf8f1 !important;
+  border: 1px solid rgba(140, 109, 46, 0.45);
+  color: #6b521e !important;
+  font-size: 10px;
+  font-weight: 800;
 }
 
 .sagb-pdf-score-pill {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 4px 10px;
+  gap: 8px;
+  padding: 3px 9px;
   border-radius: 8px;
   background-color: #fdf4f5 !important;
   border: 1px solid rgba(110, 12, 18, 0.24);
@@ -1892,13 +2004,13 @@ html.dark select:-webkit-autofill {
   align-items: center;
   gap: 4px;
   font-family: "JetBrains Mono", ui-monospace, monospace;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 800;
   color: #5a0a0e !important;
 }
 
 .sagb-pdf-score-denom {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   color: #71717a !important;
 }
@@ -1907,38 +2019,41 @@ html.dark select:-webkit-autofill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   color: #5a0a0e !important;
-  padding-right: 8px;
+  padding-right: 7px;
   border-right: 1px solid rgba(90, 10, 14, 0.18);
 }
 
 .sagb-pdf-card-title {
   margin: 0;
-  font-size: 15.5px;
+  font-size: 14.5px;
   font-weight: 800;
   line-height: 1.4;
   color: #0a0a0a !important;
+  overflow-wrap: anywhere;
 }
 
 .sagb-pdf-card-desc {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.8;
+  font-size: 12px;
+  line-height: 1.7;
   color: #18181b !important;
   white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .sagb-pdf-note-box {
-  padding: 7px 11px;
+  padding: 7px 10px;
   border-radius: 6px;
   background-color: #f8f9fb !important;
   border: 1px solid #e4e4e7;
-  font-size: 11.5px;
-  line-height: 1.65;
+  font-size: 11px;
+  line-height: 1.6;
   color: #27272a !important;
   white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .sagb-pdf-note-label {
@@ -1950,11 +2065,11 @@ html.dark select:-webkit-autofill {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  padding: 8px 16px;
+  gap: 6px 10px;
+  padding: 7px 14px;
   background-color: #f8f9fb !important;
   border-top: 1px solid #e5e7eb;
-  font-size: 11px;
+  font-size: 10.5px;
   color: #3f3f46 !important;
 }
 
@@ -1977,21 +2092,59 @@ html.dark select:-webkit-autofill {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 22px;
-  padding-top: 10px;
-  border-top: 1px solid #e4e4e7;
-  font-size: 10.5px;
+  margin-top: 18px;
+  padding-top: 9px;
+  border-top: 1px solid #d4d4d8;
+  font-size: 10px;
   font-weight: 600;
   color: #52525b !important;
   break-inside: avoid;
   page-break-inside: avoid;
 }
 
-/* Force crisp white/black/maroon inside preview modal even when app is in Dark Mode */
+/* Strong isolation from global html.dark / html.light utility overrides */
+html.dark .sagb-print-sheet,
+html.light .sagb-print-sheet,
 html.dark .sagb-pdf-doc,
 html.light .sagb-pdf-doc {
   background-color: #ffffff !important;
   color: #0a0a0a !important;
+}
+html.dark .sagb-print-sheet .bg-white,
+html.light .sagb-print-sheet .bg-white {
+  background-color: #ffffff !important;
+}
+html.dark .sagb-print-sheet .bg-zinc-50,
+html.light .sagb-print-sheet .bg-zinc-50 {
+  background-color: #f8f9fb !important;
+}
+html.dark .sagb-print-sheet .text-\[\#0A0A0A\],
+html.light .sagb-print-sheet .text-\[\#0A0A0A\] {
+  color: #0a0a0a !important;
+}
+html.dark .sagb-print-sheet .text-\[\#18181B\],
+html.light .sagb-print-sheet .text-\[\#18181B\] {
+  color: #18181b !important;
+}
+html.dark .sagb-print-sheet .text-\[\#52525B\],
+html.light .sagb-print-sheet .text-\[\#52525B\],
+html.dark .sagb-print-sheet .text-zinc-500,
+html.light .sagb-print-sheet .text-zinc-500,
+html.dark .sagb-print-sheet .text-zinc-600,
+html.light .sagb-print-sheet .text-zinc-600 {
+  color: #52525b !important;
+}
+html.dark .sagb-print-sheet .text-\[\#71717A\],
+html.light .sagb-print-sheet .text-\[\#71717A\] {
+  color: #71717a !important;
+}
+html.dark .sagb-print-sheet .text-\[\#8C6D2E\],
+html.light .sagb-print-sheet .text-\[\#8C6D2E\] {
+  color: #8c6d2e !important;
+}
+html.dark .sagb-print-sheet .text-white,
+html.light .sagb-print-sheet .text-white {
+  color: #ffffff !important;
 }
 html.dark .sagb-pdf-doc .sagb-pdf-kpi-avg .sagb-pdf-kpi-label,
 html.dark .sagb-pdf-doc .sagb-pdf-kpi-avg .sagb-pdf-kpi-value,
@@ -2002,26 +2155,11 @@ html.light .sagb-pdf-doc .sagb-pdf-index {
   color: #ffffff !important;
 }
 
-/* Print-optimized RTL Arabic PDF Compilation (ALWAYS White + Black + Maroon) */
+/* Print-optimized RTL Arabic PDF Compilation (EXACT A4 Portrait, Zero Shift/Clip) */
 @media print {
   @page {
     size: A4 portrait;
-    margin: 14mm 12mm 16mm 12mm;
-
-    @bottom-right {
-      content: "وكالة ساجب (SAGB) — وثيقة داخلية خاصة بقسم الأفكار";
-      font-family: "Cairo", ui-sans-serif, sans-serif;
-      font-size: 9px;
-      color: #52525b;
-    }
-
-    @bottom-left {
-      content: "صفحة " counter(page) " من " counter(pages);
-      font-family: "Cairo", ui-sans-serif, sans-serif;
-      font-size: 9px;
-      font-weight: 700;
-      color: #5a0a0e;
-    }
+    margin: 12mm;
   }
 
   :root,
@@ -2029,6 +2167,11 @@ html.light .sagb-pdf-doc .sagb-pdf-index {
   html.dark,
   html.light,
   body {
+    box-sizing: border-box !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
     --bg: #ffffff !important;
     --surface: #ffffff !important;
     --text: #0a0a0a !important;
@@ -2038,9 +2181,18 @@ html.light .sagb-pdf-doc .sagb-pdf-index {
     color: #0a0a0a !important;
     color-scheme: light !important;
     direction: rtl !important;
+    overflow-x: hidden !important;
+    overflow-y: visible !important;
+    height: auto !important;
+    min-height: 0 !important;
     font-family: "Cairo", ui-sans-serif, sans-serif !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+
+  /* When a report preview portal is mounted on body, completely hide the entire app shell */
+  body[data-sagb-print-active="true"] > #root {
+    display: none !important;
   }
 
   .no-print,
@@ -2055,8 +2207,50 @@ html.light .sagb-pdf-doc .sagb-pdf-index {
   *,
   *::before,
   *::after {
+    box-sizing: border-box !important;
     animation: none !important;
     transition: none !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  img {
+    max-width: 100% !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .sagb-print-portal {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0a0a0a !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+  }
+
+  .sagb-print-sheet {
+    display: block !important;
+    width: 100% !important;
+    max-width: 186mm !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
   }
 
   .print-only-report {
@@ -2066,45 +2260,66 @@ html.light .sagb-pdf-doc .sagb-pdf-index {
     background: #ffffff !important;
     color: #0a0a0a !important;
     width: 100% !important;
-    max-width: none !important;
+    max-width: 186mm !important;
     height: auto !important;
     overflow: visible !important;
     padding: 0 !important;
-    margin: 0 !important;
+    margin: 0 auto !important;
     box-shadow: none !important;
     border: none !important;
     border-radius: 0 !important;
   }
 
   .sagb-pdf-doc {
+    width: 100% !important;
+    max-width: 186mm !important;
+    margin: 0 auto !important;
     padding: 0 !important;
+    overflow: visible !important;
   }
 
   .sagb-pdf-kpi-grid {
     grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
   }
 
-  .sagb-pdf-card {
-    break-inside: avoid !important;
-    page-break-inside: avoid !important;
-  }
-
+  .sagb-pdf-card,
   .sagb-pdf-header,
-  .sagb-pdf-footer {
+  .sagb-pdf-footer,
+  .sagb-print-avoid-break,
+  .sagb-print-table tr,
+  .sagb-print-table thead,
+  .sagb-print-table tfoot {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
 
   .sagb-print-page {
+    width: 100% !important;
+    max-width: 186mm !important;
     padding: 0 !important;
-    margin: 0 !important;
+    margin: 0 auto !important;
+    border-top: none !important;
+    overflow: visible !important;
+    break-inside: avoid-page !important;
+    page-break-inside: avoid !important;
     break-after: page !important;
     page-break-after: always !important;
+  }
+
+  .sagb-print-page + .sagb-print-page {
+    border-top: none !important;
   }
 
   .sagb-print-page:last-child {
     break-after: auto !important;
     page-break-after: auto !important;
+  }
+
+  .sagb-print-logo-img,
+  .sagb-pdf-logo {
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
   }
 }
 

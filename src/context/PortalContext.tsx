@@ -143,9 +143,22 @@ import {
 import { isTransientFirestoreError } from '../lib/ideaDrafts';
 import {
   EVAL_MARKER,
+  packAdminEvaluationFeedback,
   parseAdminEvaluationFromFeedback,
   parseQuickIdeaDetails,
 } from '../lib/ideaForms';
+import {
+  canOfficiallyEvaluateIdea,
+  getCommitteeSlotMeta,
+  getCommitteeUids,
+  getReviewerRoleMeta,
+  IDEA_COMMITTEE_ROLE_KEYS,
+  ideaReviewCommitteeSchema,
+  loadCachedIdeaCommittee,
+  normalizeIdeaReviewCommittee,
+  resolveEffectiveReviewerRole,
+  saveCachedIdeaCommittee,
+} from '../lib/ideaCommittee';
 import {
   dedupeTargetUserIds,
   formatBatchAuditSummary,
@@ -191,6 +204,7 @@ import type {
   EngagementConfig,
   IdeaAdminEvaluation,
   IdeaCategoryId,
+  IdeaReviewCommittee,
   IdeaStatus,
   IdeaSubmission,
   JoinRequest,
@@ -431,6 +445,10 @@ interface PortalContextValue {
   engagementConfig: EngagementConfig;
   saveEngagementConfig: (
     next: Omit<EngagementConfig, 'updatedAt' | 'updatedBy'>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  ideaReviewCommittee: IdeaReviewCommittee;
+  saveIdeaReviewCommittee: (
+    next: Pick<IdeaReviewCommittee, 'lead_reviewer' | 'deputy_1' | 'deputy_2'>
   ) => Promise<{ ok: boolean; error?: string }>;
   assignMemberBadges: (uid: string, badgeIds: string[]) => Promise<{ ok: boolean; error?: string }>;
   trackIdeaHandoffRollup: () => Promise<void>;
@@ -694,6 +712,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [engagementConfig, setEngagementConfig] = useState<EngagementConfig>(() =>
     loadCachedEngagementConfig()
+  );
+  const [ideaReviewCommittee, setIdeaReviewCommittee] = useState<IdeaReviewCommittee>(() =>
+    loadCachedIdeaCommittee()
   );
   const [customAccessories, setCustomAccessories] = useState<CustomAvatarAccessory[]>([]);
   const dailyVisitAttemptedUidRef = useRef<string>('');
@@ -1171,6 +1192,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         } catch {
           // Keep cached/default engagement config silently if not yet initialized
+        }
+
+        // Single cached read for 3-seat idea review committee (portal_config/idea_committee)
+        try {
+          const committeeSnap = await getDoc(doc(db, 'portal_config', 'idea_committee'));
+          trackRead(1, 'portal_config/idea_committee');
+          if (committeeSnap.exists()) {
+            const normalizedCommittee = normalizeIdeaReviewCommittee(committeeSnap.data());
+            setIdeaReviewCommittee(normalizedCommittee);
+            saveCachedIdeaCommittee(normalizedCommittee);
+          }
+        } catch {
+          // Keep cached/empty committee silently if not yet initialized
         }
 
         // Single bounded read for shared custom avatar accessories (zero live listeners)
@@ -6105,34 +6139,161 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [currentUser, featuredIdeas, ideas, incrementMonthlyRollup, members, pushNotificationEvent, sendMemberTransactionalEmail, showToast]
   );
 
+  const saveIdeaReviewCommittee = useCallback(
+    async (
+      next: Pick<IdeaReviewCommittee, 'lead_reviewer' | 'deputy_1' | 'deputy_2'>
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser || !isAdminPermission(currentUser)) {
+        return { ok: false, error: 'تشكيل لجنة مراجعة الأفكار مخصص للإدارة العليا فقط.' };
+      }
+      const parsed = ideaReviewCommitteeSchema.safeParse(next);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: parsed.error.issues[0]?.message || 'يرجى التحقق من تشكيل لجنة المراجعة.',
+        };
+      }
+
+      const nowIso = new Date().toISOString();
+      const sanitizeSeat = (
+        seat: IdeaReviewCommittee['lead_reviewer']
+      ): IdeaReviewCommittee['lead_reviewer'] => {
+        if (!seat) return null;
+        return {
+          uid: seat.uid,
+          displayName: sanitizePlainText(seat.displayName).slice(0, 80),
+          ...(seat.title ? { title: sanitizePlainText(seat.title).slice(0, 80) } : {}),
+          ...(seat.photoURL && /^https:\/\/|^\/assets\/|^\/api\//.test(seat.photoURL)
+            ? { photoURL: seat.photoURL.slice(0, 500) }
+            : {}),
+          assignedAt: seat.assignedAt || nowIso,
+          assignedBy: currentUser.uid,
+        };
+      };
+
+      const cleanPayload = {
+        lead_reviewer: sanitizeSeat(parsed.data.lead_reviewer),
+        deputy_1: sanitizeSeat(parsed.data.deputy_1),
+        deputy_2: sanitizeSeat(parsed.data.deputy_2),
+      };
+
+      const cleanState: IdeaReviewCommittee = {
+        ...cleanPayload,
+        updatedAt: nowIso,
+        updatedBy: currentUser.uid,
+      };
+
+      const prevCommittee = ideaReviewCommittee;
+      try {
+        await setDoc(doc(db, 'portal_config', 'idea_committee'), {
+          ...cleanPayload,
+          updatedBy: currentUser.uid,
+          updatedAt: serverTimestamp(),
+        });
+        trackWrite(1);
+        setIdeaReviewCommittee(cleanState);
+        saveCachedIdeaCommittee(cleanState);
+
+        const summaryParts = IDEA_COMMITTEE_ROLE_KEYS.map((slot) => {
+          const meta = getCommitteeSlotMeta(slot);
+          const seat = cleanState[slot];
+          return `${meta.shortLabelAr}: ${seat ? seat.displayName : 'شاغر'}`;
+        });
+        void appendAuditLog({
+          actorId: currentUser.uid,
+          actorName: currentUser.displayName,
+          targetId: 'idea_committee',
+          targetName: 'لجنة مراجعة وتقييم الأفكار',
+          action: 'IDEA_COMMITTEE_UPDATED',
+          summary: summaryParts.join(' | ').slice(0, 260),
+        });
+
+        const prevUids = new Set(getCommitteeUids(prevCommittee));
+        const nextUids = new Set(getCommitteeUids(cleanState));
+        const addedUids = Array.from(nextUids).filter((uid) => !prevUids.has(uid));
+        const removedUids = Array.from(prevUids).filter((uid) => !nextUids.has(uid));
+
+        if (addedUids.length > 0) {
+          void pushNotificationEvent(
+            'ON_ROLE_CHANGED',
+            addedUids,
+            'تعيينك في لجنة مراجعة وتقييم الأفكار',
+            'تم تعيينك رسمياً ضمن لجنة مراجعة وتقييم الأفكار في بوابة ساجب (صلاحية التقييم الإداري).',
+            'dept-ideas'
+          );
+        }
+        if (removedUids.length > 0) {
+          void pushNotificationEvent(
+            'ON_ROLE_CHANGED',
+            removedUids,
+            'تحديث عضوية لجنة مراجعة الأفكار',
+            'تم تحديث تشكيل لجنة مراجعة وتقييم الأفكار وإلغاء مقعدك من اللجنة.',
+            'dept-ideas'
+          );
+        }
+
+        showToast('تم حفظ تشكيل لجنة مراجعة الأفكار وتحديث الصلاحيات.');
+        return { ok: true };
+      } catch (err) {
+        if (import.meta.env.DEV) {
+          console.error('[saveIdeaReviewCommittee] failed:', err);
+        }
+        return {
+          ok: false,
+          error: 'تعذّر حفظ تشكيل لجنة المراجعة في قاعدة البيانات.',
+        };
+      }
+    },
+    [appendAuditLog, currentUser, ideaReviewCommittee, pushNotificationEvent, showToast]
+  );
+
   const reviewIdea = useCallback(
     async (ideaId: string, status: IdeaStatus, feedback: string): Promise<boolean> => {
       if (!currentUser) return false;
-      const isAllowed = canEditIdea(currentUser);
+      const isAllowed = canOfficiallyEvaluateIdea(currentUser, ideaReviewCommittee);
       if (!isAllowed) {
-        showToast('تغيير حالة الأفكار مخصص لمدير قسم الأفكار أو الأدمن.', 'error');
+        showToast(
+          'التقييم والمراجعة الرسمية محصوران بأعضاء لجنة المراجعة الثلاثية أو الإدارة العليا.',
+          'error'
+        );
         return false;
       }
       const targetIdea =
         ideas.find((i) => i.id === ideaId) || featuredIdeas.find((i) => i.id === ideaId);
       if (!targetIdea) return false;
 
-      const cleanFeedback = sanitizePlainText(feedback);
+      let cleanFeedback = sanitizePlainText(feedback);
       const isStructuredAdminEval = cleanFeedback.startsWith(EVAL_MARKER);
-      if (
-        isStructuredAdminEval &&
-        !isAdminPermission(currentUser) &&
-        !canManageDepartment(currentUser, 'ideas')
-      ) {
-        showToast('التقييم والمراجعة الإدارية مخصصان لقادة قسم الأفكار أو الإدارة.', 'error');
-        return false;
+      const effectiveRole = resolveEffectiveReviewerRole(currentUser, ideaReviewCommittee);
+      let parsedEval = parseAdminEvaluationFromFeedback(cleanFeedback, ideaId);
+      if (isStructuredAdminEval && parsedEval && effectiveRole && !parsedEval.reviewerRole) {
+        const enrichedEval: IdeaAdminEvaluation = {
+          ...parsedEval,
+          reviewerRole: effectiveRole,
+          reviewerRoleLabel: getReviewerRoleMeta(effectiveRole, 'ar')?.label,
+        };
+        cleanFeedback = packAdminEvaluationFeedback(enrichedEval);
+        parsedEval = {
+          ...enrichedEval,
+          reviewerUid: currentUser.uid,
+        };
+      } else if (parsedEval) {
+        parsedEval = {
+          ...parsedEval,
+          reviewerUid: currentUser.uid,
+          ...(effectiveRole && !parsedEval.reviewerRole
+            ? {
+                reviewerRole: effectiveRole,
+                reviewerRoleLabel: getReviewerRoleMeta(effectiveRole, 'ar')?.label,
+              }
+            : {}),
+        };
       }
       // No-op guard: skip write & notification when status and feedback did not change
       if (targetIdea.status === status && targetIdea.feedback === cleanFeedback) {
         trackSkippedNoOp();
         return true;
       }
-      const parsedEval = parseAdminEvaluationFromFeedback(cleanFeedback, ideaId);
       const nowIso = new Date().toISOString();
       const applyReview = (i: IdeaSubmission): IdeaSubmission =>
         i.id === ideaId
@@ -6355,7 +6516,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return true;
     },
-    [currentUser, featuredIdeas, ideas, members, pushNotificationEvent, sendMemberTransactionalEmail, showToast]
+    [currentUser, featuredIdeas, ideaReviewCommittee, ideas, members, pushNotificationEvent, sendMemberTransactionalEmail, showToast]
   );
 
   const updateIdea = useCallback(
@@ -6414,9 +6575,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         optimisticPatch.goal = cleanGoal;
       }
 
-      // Strictly include review fields only for Admin / Ideas Dept Manager so
-      // author updates satisfy `affectedKeys().hasOnly(['title','description','goal','category','updatedAt'])`
-      if (isManager) {
+      // Strictly include review fields only for Global Admin or appointed 3-seat committee reviewers
+      const canEditReviewFields = canOfficiallyEvaluateIdea(currentUser, ideaReviewCommittee);
+      if (canEditReviewFields) {
         if (input.status && input.status !== targetIdea.status) {
           updatePayload.status = input.status;
           optimisticPatch.status = input.status;
@@ -6580,7 +6741,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightMutationsRef.current.delete(lockKey);
       }
     },
-    [appendAuditLog, currentUser, featuredIdeas, ideas, showToast]
+    [appendAuditLog, currentUser, featuredIdeas, ideaReviewCommittee, ideas, members, showToast]
   );
 
   const deleteIdea = useCallback(
@@ -7243,6 +7404,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     refreshWorkspace,
     engagementConfig,
     saveEngagementConfig,
+    ideaReviewCommittee,
+    saveIdeaReviewCommittee,
     assignMemberBadges,
     trackIdeaHandoffRollup,
   };

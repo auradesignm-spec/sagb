@@ -50,6 +50,7 @@ import {
   type ModerationTarget,
 } from './AdminMemberModerationModal';
 import { AvatarWithFlame } from './AvatarWithFlame';
+import { IdeaCommitteePanel } from './IdeaCommitteePanel';
 import { MaroonBadgeStrip } from './MemberIdentityRow';
 import { PermissionsDrawer } from './PermissionsDrawer';
 
@@ -446,6 +447,9 @@ export const AdminRolesView: React.FC = () => {
     members,
     joinRequests,
     departments,
+    ideas,
+    ideaReviewCommittee,
+    saveIdeaReviewCommittee,
     grantMemberToDepartment,
     removeMemberFromDepartment,
     toggleDepartmentHead,
@@ -583,6 +587,15 @@ export const AdminRolesView: React.FC = () => {
           />
         </div>
       </div>
+
+      {/* 3-Member Idea Review Committee Management (Admin Only) */}
+      <IdeaCommitteePanel
+        committee={ideaReviewCommittee}
+        members={members}
+        ideas={ideas}
+        editable={isAdminUser(currentUser)}
+        onSave={saveIdeaReviewCommittee}
+      />
 
       <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
         <div className="grid xl:grid-cols-12 gap-5 items-start">
