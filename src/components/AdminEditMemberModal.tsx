@@ -14,6 +14,7 @@ import { pickText, roleLabel, useLang } from '../lib/i18n';
 import {
   adminEditMemberSchema,
   COUNTRY_DIAL_OPTIONS,
+  isAvatarDataUrl,
   splitStoredPhone,
 } from '../lib/onboarding';
 import { usePortal, type AdminUpdateMemberInput } from '../context/PortalContext';
@@ -49,6 +50,8 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
   const [emergencyPhoneLocal, setEmergencyPhoneLocal] = useState('');
   const [photoURL, setPhotoURL] = useState('');
   const [photoDirty, setPhotoDirty] = useState(false);
+  const [photoRemoved, setPhotoRemoved] = useState(false);
+  const [useExternalPhotoInput, setUseExternalPhotoInput] = useState(true);
   const [role, setRole] = useState<UserRole>('member');
   const [approvalStatus, setApprovalStatus] = useState<ApprovalStatus>('approved');
 
@@ -88,8 +91,11 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
     setPhoneLocal(basePhone.localNumber);
     setEmergencyPhoneCountryCode(baseEmergency.dialCode || '+966');
     setEmergencyPhoneLocal(baseEmergency.localNumber);
-    setPhotoURL(member.photoURL || '');
+    const existingPhoto = member.photoURL || '';
+    setPhotoURL(existingPhoto);
     setPhotoDirty(false);
+    setPhotoRemoved(false);
+    setUseExternalPhotoInput(!isAvatarDataUrl(existingPhoto));
     setRole(member.role);
     setApprovalStatus(member.approvalStatus);
     setErrorMsg('');
@@ -146,6 +152,11 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
     setErrorMsg('');
     setFieldErrors({});
 
+    const existingPhotoTrimmed = (member.photoURL || '').trim();
+    const cleanedPhotoInput = photoURL.trim();
+    const photoActuallyChanged =
+      photoRemoved || (photoDirty && cleanedPhotoInput !== existingPhotoTrimmed);
+
     const payload: AdminUpdateMemberInput = {
       uid: member.uid,
       displayName: displayName.trim(),
@@ -155,7 +166,11 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
       phoneLocal: phoneLocal.trim(),
       emergencyPhoneCountryCode: emergencyPhoneLocal.trim() ? emergencyPhoneCountryCode : '',
       emergencyPhoneLocal: emergencyPhoneLocal.trim(),
-      ...(photoDirty ? { photoURL: photoURL.trim() } : {}),
+      ...(photoRemoved
+        ? { photoURL: '', explicitRemovePhoto: true }
+        : photoActuallyChanged
+        ? { photoURL: cleanedPhotoInput }
+        : {}),
       role: isSelf ? 'admin' : role,
       approvalStatus: isSelf ? 'approved' : approvalStatus,
     };
@@ -347,23 +362,84 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 htmlFor="admin-edit-photo"
                 className="block text-xs font-bold text-zinc-200 mb-1.5"
               >
-                {pickText(lang, 'رابط الصورة الشخصية (اختياري)', 'Avatar URL (optional)')}
+                {pickText(lang, 'الصورة الشخصية (رابط أو Base64)', 'Avatar (URL or Base64)')}
               </label>
-              <input
-                id="admin-edit-photo"
-                type="url"
-                dir="ltr"
-                value={photoURL}
-                onChange={(e) => {
-                  setPhotoURL(e.target.value);
-                  setPhotoDirty(true);
-                }}
-                maxLength={1000}
-                placeholder="https://example.com/avatar.jpg"
-                className={`w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white ${
-                  isEn ? 'text-left' : 'text-right'
-                } font-mono placeholder:text-zinc-500 focus:border-[#630404]`}
-              />
+              {!useExternalPhotoInput && isAvatarDataUrl(photoURL) && !photoRemoved ? (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#070709] border border-emerald-500/30 text-[11px]">
+                  <span className="text-emerald-300 font-semibold truncate">
+                    {pickText(
+                      lang,
+                      `صورة مضغوطة محفوظة (${Math.max(1, Math.round(photoURL.length / 1024))} KB)`,
+                      `Saved Base64 (${Math.max(1, Math.round(photoURL.length / 1024))} KB)`
+                    )}
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPhotoURL('');
+                        setUseExternalPhotoInput(true);
+                        setPhotoDirty(false);
+                        setPhotoRemoved(false);
+                      }}
+                      className="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 cursor-pointer"
+                    >
+                      {pickText(lang, 'رابط', 'URL')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPhotoURL('');
+                        setPhotoRemoved(true);
+                        setPhotoDirty(true);
+                        setUseExternalPhotoInput(true);
+                      }}
+                      className="px-2 py-1 rounded bg-red-500/15 hover:bg-red-500/25 text-red-300 cursor-pointer"
+                    >
+                      {pickText(lang, 'حذف', 'Remove')}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <input
+                    id="admin-edit-photo"
+                    type="text"
+                    dir="ltr"
+                    value={photoURL}
+                    onChange={(e) => {
+                      setPhotoURL(e.target.value);
+                      setPhotoRemoved(false);
+                      setPhotoDirty(true);
+                    }}
+                    maxLength={260000}
+                    placeholder="https://example.com/avatar.jpg"
+                    className={`w-full px-3.5 py-2.5 rounded-lg bg-[#070709] border border-white/[0.12] text-sm text-white ${
+                      isEn ? 'text-left' : 'text-right'
+                    } font-mono placeholder:text-zinc-500 focus:border-[#630404]`}
+                  />
+                  {photoRemoved && (
+                    <p className="text-[11px] text-amber-300">
+                      {pickText(lang, 'سيتم حذف الصورة عند الحفظ.', 'Avatar will be removed on save.')}
+                    </p>
+                  )}
+                  {isAvatarDataUrl(member.photoURL || '') &&
+                    (photoRemoved || photoURL !== member.photoURL) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPhotoURL(member.photoURL || '');
+                          setPhotoDirty(false);
+                          setPhotoRemoved(false);
+                          setUseExternalPhotoInput(false);
+                        }}
+                        className="text-[11px] text-zinc-400 hover:text-white underline cursor-pointer"
+                      >
+                        {pickText(lang, 'التراجع والإبقاء على الصورة الحالية', 'Revert to saved photo')}
+                      </button>
+                    )}
+                </div>
+              )}
               {fieldErrors.photoURL && (
                 <p className="text-xs text-red-400 mt-1">{fieldErrors.photoURL}</p>
               )}

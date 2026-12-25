@@ -500,11 +500,23 @@ service cloud.firestore {
     }
 
     function isValidMemberPhotoUrl(val) {
-      return val is string && (
-        val == '' ||
-        (val.size() <= 2000 && val.matches('^(https://|http://|/(api/avatars/file/|assets/)).*')) ||
-        (val.size() <= 260000 && val.matches('^data:image/(webp|jpeg|jpg|png);base64,[ \t\r\n]*[A-Za-z0-9+/=\\s_\\-]+$'))
+      return val == null || (
+        val is string && (
+          val == '' ||
+          (val.size() <= 2000 && val.matches('^(https://|http://|/(api/avatars/file/|assets/)).*')) ||
+          (val.size() <= 260000 && val.matches('^data:image/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=\\s_\\-]+$'))
+        )
       );
+    }
+
+    function isValidMemberPhotoOnUpdate(newData, oldData) {
+      return !newData.diff(oldData).affectedKeys().hasAny(['photoURL']) ||
+        !('photoURL' in newData) ||
+        isValidMemberPhotoUrl(newData.photoURL);
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || data[field] == null || isStringBounded(data[field], minLen, maxLen);
     }
 
     function isValidMemberAvatarAccessory(val) {
@@ -573,19 +585,72 @@ service cloud.firestore {
         (!('stats' in data) || isValidMemberStats(data.stats)) &&
         (!('lastActiveDay' in data) || (data.lastActiveDay is string && data.lastActiveDay.matches('^\\d{4}-\\d{2}-\\d{2}$'))) &&
         (!('lastActiveAt' in data) || data.lastActiveAt is timestamp) &&
-        (!('moderationReason' in data) || isStringBounded(data.moderationReason, 0, 400)) &&
+        (!('moderationReason' in data) || data.moderationReason == null || isStringBounded(data.moderationReason, 0, 400)) &&
         (!('suspendedUntil' in data) || data.suspendedUntil == null || data.suspendedUntil is timestamp || isStringBounded(data.suspendedUntil, 0, 40)) &&
         (!('moderatedAt' in data) || data.moderatedAt == null || data.moderatedAt is timestamp) &&
         (!('moderatedBy' in data) || data.moderatedBy == null || isValidId(data.moderatedBy)) &&
-        (!('moderatedByName' in data) || isStringBounded(data.moderatedByName, 0, 80)) &&
-        (!('phone' in data) || isStringBounded(data.phone, 0, 24)) &&
-        (!('phoneCountryCode' in data) || isStringBounded(data.phoneCountryCode, 0, 12)) &&
-        (!('emergencyPhone' in data) || isStringBounded(data.emergencyPhone, 0, 24)) &&
-        (!('emergencyPhoneCountryCode' in data) || isStringBounded(data.emergencyPhoneCountryCode, 0, 12)) &&
-        (!('email' in data) || isStringBounded(data.email, 0, 160)) &&
-        (!('userEmail' in data) || isStringBounded(data.userEmail, 0, 160)) &&
+        (!('moderatedByName' in data) || data.moderatedByName == null || isStringBounded(data.moderatedByName, 0, 80)) &&
+        isValidOptionalString(data, 'phone', 0, 24) &&
+        isValidOptionalString(data, 'phoneCountryCode', 0, 12) &&
+        isValidOptionalString(data, 'emergencyPhone', 0, 24) &&
+        isValidOptionalString(data, 'emergencyPhoneCountryCode', 0, 12) &&
+        isValidOptionalString(data, 'email', 0, 160) &&
+        isValidOptionalString(data, 'userEmail', 0, 160) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidMemberUpdateFields(newData, oldData) {
+      let affected = newData.diff(oldData).affectedKeys();
+      return affected.hasOnly([
+          'uid', 'displayName', 'title', 'photoURL', 'photoUpdatedAt',
+          'avatarAccessory', 'avatarAccessoryId', 'avatarAccessoryConfig',
+          'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus',
+          'requestedDepartmentId', 'secondaryDepartmentId', 'points',
+          'departmentIds', 'assignedDepartments', 'headDepartmentIds', 'writeDepartmentIds',
+          'permissions', 'badgeIds', 'stats', 'lastActiveDay', 'lastActiveAt',
+          'moderationReason', 'suspendedUntil', 'moderatedAt', 'moderatedBy', 'moderatedByName',
+          'phone', 'phoneCountryCode', 'emergencyPhone', 'emergencyPhoneCountryCode',
+          'email', 'userEmail',
+          'createdAt', 'updatedAt'
+        ]) &&
+        (!affected.hasAny(['uid']) || newData.uid == oldData.uid) &&
+        (!affected.hasAny(['createdAt']) || newData.createdAt == oldData.createdAt) &&
+        (!affected.hasAny(['displayName']) || isStringBounded(newData.displayName, 2, 80)) &&
+        (!affected.hasAny(['title']) || isStringBounded(newData.title, 2, 120)) &&
+        isValidMemberPhotoOnUpdate(newData, oldData) &&
+        (!affected.hasAny(['photoUpdatedAt']) || newData.photoUpdatedAt == null || newData.photoUpdatedAt is timestamp) &&
+        (!affected.hasAny(['avatarAccessory']) || isValidMemberAvatarAccessory(newData.avatarAccessory)) &&
+        (!affected.hasAny(['avatarAccessoryId']) || newData.avatarAccessoryId == null || newData.avatarAccessoryId == '' || isValidId(newData.avatarAccessoryId)) &&
+        (!affected.hasAny(['avatarAccessoryConfig']) || newData.avatarAccessoryConfig == null || isValidAccessoryConfig(newData.avatarAccessoryConfig)) &&
+        (!affected.hasAny(['role']) || newData.role in ['executive', 'admin', 'head', 'department_head', 'deputy_head', 'member']) &&
+        (!affected.hasAny(['approvalStatus']) || newData.approvalStatus in ['pending', 'approved', 'rejected', 'suspended', 'banned']) &&
+        (!affected.hasAny(['onboardingCompleted']) || newData.onboardingCompleted is bool) &&
+        (!affected.hasAny(['onboardingStatus']) || newData.onboardingStatus in ['incomplete', 'pending_approval', 'approved', 'rejected']) &&
+        (!affected.hasAny(['requestedDepartmentId']) || newData.requestedDepartmentId == null || newData.requestedDepartmentId in ['management', 'planning', 'ideas']) &&
+        (!affected.hasAny(['secondaryDepartmentId']) || newData.secondaryDepartmentId == null || newData.secondaryDepartmentId in ['management', 'planning', 'ideas']) &&
+        (!affected.hasAny(['points']) || (newData.points is int && newData.points >= -100000 && newData.points <= 1000000)) &&
+        (!affected.hasAny(['departmentIds']) || isBoundedStringArray(newData.departmentIds, 10)) &&
+        (!affected.hasAny(['assignedDepartments']) || isBoundedStringArray(newData.assignedDepartments, 10)) &&
+        (!affected.hasAny(['headDepartmentIds']) || isBoundedStringArray(newData.headDepartmentIds, 10)) &&
+        (!affected.hasAny(['writeDepartmentIds']) || isBoundedStringArray(newData.writeDepartmentIds, 10)) &&
+        (!affected.hasAny(['permissions']) || isValidPermissions(newData.permissions)) &&
+        (!affected.hasAny(['badgeIds']) || isBoundedStringArray(newData.badgeIds, 20)) &&
+        (!affected.hasAny(['stats']) || isValidMemberStats(newData.stats)) &&
+        (!affected.hasAny(['lastActiveDay']) || (newData.lastActiveDay is string && newData.lastActiveDay.matches('^\\d{4}-\\d{2}-\\d{2}$'))) &&
+        (!affected.hasAny(['lastActiveAt']) || newData.lastActiveAt is timestamp) &&
+        (!affected.hasAny(['moderationReason']) || newData.moderationReason == null || isStringBounded(newData.moderationReason, 0, 400)) &&
+        (!affected.hasAny(['suspendedUntil']) || newData.suspendedUntil == null || newData.suspendedUntil is timestamp || isStringBounded(newData.suspendedUntil, 0, 40)) &&
+        (!affected.hasAny(['moderatedAt']) || newData.moderatedAt == null || newData.moderatedAt is timestamp) &&
+        (!affected.hasAny(['moderatedBy']) || newData.moderatedBy == null || isValidId(newData.moderatedBy)) &&
+        (!affected.hasAny(['moderatedByName']) || newData.moderatedByName == null || isStringBounded(newData.moderatedByName, 0, 80)) &&
+        (!affected.hasAny(['phone']) || isValidOptionalString(newData, 'phone', 0, 24)) &&
+        (!affected.hasAny(['phoneCountryCode']) || isValidOptionalString(newData, 'phoneCountryCode', 0, 12)) &&
+        (!affected.hasAny(['emergencyPhone']) || isValidOptionalString(newData, 'emergencyPhone', 0, 24)) &&
+        (!affected.hasAny(['emergencyPhoneCountryCode']) || isValidOptionalString(newData, 'emergencyPhoneCountryCode', 0, 12)) &&
+        (!affected.hasAny(['email']) || isValidOptionalString(newData, 'email', 0, 160)) &&
+        (!affected.hasAny(['userEmail']) || isValidOptionalString(newData, 'userEmail', 0, 160)) &&
+        newData.updatedAt == request.time;
     }
 
     function isValidBannedUser(data) {
@@ -606,21 +671,42 @@ service cloud.firestore {
         isValidId(data.uid) &&
         isStringBounded(data.displayName, 2, 80) &&
         isStringBounded(data.email, 3, 160) &&
-        (!('phone' in data) || isStringBounded(data.phone, 0, 24)) &&
-        (!('phoneCountryCode' in data) || isStringBounded(data.phoneCountryCode, 0, 12)) &&
-        (!('emergencyPhone' in data) || isStringBounded(data.emergencyPhone, 0, 24)) &&
-        (!('emergencyPhoneCountryCode' in data) || isStringBounded(data.emergencyPhoneCountryCode, 0, 12)) &&
+        isValidOptionalString(data, 'phone', 0, 24) &&
+        isValidOptionalString(data, 'phoneCountryCode', 0, 12) &&
+        isValidOptionalString(data, 'emergencyPhone', 0, 24) &&
+        isValidOptionalString(data, 'emergencyPhoneCountryCode', 0, 12) &&
         (!('photoURL' in data) || isValidMemberPhotoUrl(data.photoURL)) &&
         isStringBounded(data.title, 2, 120) &&
-        isStringBounded(data.note, 0, 500) &&
+        isValidOptionalString(data, 'note', 0, 500) &&
         (!('requestedDepartmentId' in data) || data.requestedDepartmentId == null || data.requestedDepartmentId in ['management', 'planning', 'ideas']) &&
         (!('secondaryDepartmentId' in data) || data.secondaryDepartmentId == null || data.secondaryDepartmentId in ['management', 'planning', 'ideas']) &&
         (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
         data.status in ['pending', 'approved', 'rejected', 'suspended', 'banned'] &&
-        (!('adminNote' in data) || isStringBounded(data.adminNote, 0, 400)) &&
-        (!('reviewedBy' in data) || isStringBounded(data.reviewedBy, 0, 80)) &&
+        isValidOptionalString(data, 'adminNote', 0, 400) &&
+        isValidOptionalString(data, 'reviewedBy', 0, 80) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidJoinRequestUpdateFields(newData, oldData) {
+      let affected = newData.diff(oldData).affectedKeys();
+      return affected.hasOnly(['displayName', 'email', 'phone', 'phoneCountryCode', 'emergencyPhone', 'emergencyPhoneCountryCode', 'photoURL', 'title', 'note', 'requestedDepartmentId', 'secondaryDepartmentId', 'onboardingCompleted', 'status', 'adminNote', 'reviewedBy', 'updatedAt']) &&
+        (!affected.hasAny(['displayName']) || isStringBounded(newData.displayName, 2, 80)) &&
+        (!affected.hasAny(['email']) || isStringBounded(newData.email, 3, 160)) &&
+        (!affected.hasAny(['phone']) || isValidOptionalString(newData, 'phone', 0, 24)) &&
+        (!affected.hasAny(['phoneCountryCode']) || isValidOptionalString(newData, 'phoneCountryCode', 0, 12)) &&
+        (!affected.hasAny(['emergencyPhone']) || isValidOptionalString(newData, 'emergencyPhone', 0, 24)) &&
+        (!affected.hasAny(['emergencyPhoneCountryCode']) || isValidOptionalString(newData, 'emergencyPhoneCountryCode', 0, 12)) &&
+        isValidMemberPhotoOnUpdate(newData, oldData) &&
+        (!affected.hasAny(['title']) || isStringBounded(newData.title, 2, 120)) &&
+        (!affected.hasAny(['note']) || isValidOptionalString(newData, 'note', 0, 500)) &&
+        (!affected.hasAny(['requestedDepartmentId']) || newData.requestedDepartmentId == null || newData.requestedDepartmentId in ['management', 'planning', 'ideas']) &&
+        (!affected.hasAny(['secondaryDepartmentId']) || newData.secondaryDepartmentId == null || newData.secondaryDepartmentId in ['management', 'planning', 'ideas']) &&
+        (!affected.hasAny(['onboardingCompleted']) || newData.onboardingCompleted is bool) &&
+        (!affected.hasAny(['status']) || newData.status in ['pending', 'approved', 'rejected', 'suspended', 'banned']) &&
+        (!affected.hasAny(['adminNote']) || isValidOptionalString(newData, 'adminNote', 0, 400)) &&
+        (!affected.hasAny(['reviewedBy']) || isValidOptionalString(newData, 'reviewedBy', 0, 80)) &&
+        newData.updatedAt == request.time;
     }
 
     function isValidPrivateInfo(data) {
@@ -628,13 +714,13 @@ service cloud.firestore {
         data.keys().hasOnly(['uid', 'id', 'email', 'displayName', 'phone', 'phoneCountryCode', 'emergencyPhone', 'emergencyPhoneCountryCode', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         (!('id' in data) || isValidId(data.id)) &&
-        (!('displayName' in data) || isStringBounded(data.displayName, 0, 80)) &&
+        isValidOptionalString(data, 'displayName', 0, 80) &&
         isStringBounded(data.email, 3, 160) &&
-        (!('phone' in data) || isStringBounded(data.phone, 0, 24)) &&
-        (!('phoneCountryCode' in data) || isStringBounded(data.phoneCountryCode, 0, 12)) &&
-        (!('emergencyPhone' in data) || isStringBounded(data.emergencyPhone, 0, 24)) &&
-        (!('emergencyPhoneCountryCode' in data) || isStringBounded(data.emergencyPhoneCountryCode, 0, 12)) &&
-        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        isValidOptionalString(data, 'phone', 0, 24) &&
+        isValidOptionalString(data, 'phoneCountryCode', 0, 12) &&
+        isValidOptionalString(data, 'emergencyPhone', 0, 24) &&
+        isValidOptionalString(data, 'emergencyPhoneCountryCode', 0, 12) &&
+        (!('createdAt' in data) || data.createdAt == null || data.createdAt is timestamp) &&
         data.updatedAt is timestamp;
     }
 
@@ -1056,10 +1142,7 @@ service cloud.firestore {
         );
       allow update: if isVerified() && isValidId(uid) && (
         isValidMemberAvatarAndAccessoryFastPath(uid) || (
-          isValidMember(incoming()) &&
-          incoming().uid == existing().uid &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
+          isValidMemberUpdateFields(incoming(), existing()) &&
           (
             canManagePermissions() || (
               isOwner(uid) &&
@@ -1129,10 +1212,8 @@ service cloud.firestore {
         incoming().status == 'pending' &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(uid) && isValidJoinRequest(incoming()) &&
-        incoming().uid == existing().uid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
+      allow update: if isVerified() && isValidId(uid) &&
+        isValidJoinRequestUpdateFields(incoming(), existing()) &&
         (
           isAdmin() || (
             isOwner(uid) &&

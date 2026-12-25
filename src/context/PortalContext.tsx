@@ -257,6 +257,7 @@ export interface UpdateMyProfileInput {
   emergencyPhoneCountryCode?: string;
   emergencyPhoneLocal?: string;
   photoURL?: string;
+  explicitRemovePhoto?: boolean;
 }
 
 export interface MemberPrivateInfo {
@@ -278,6 +279,7 @@ export interface AdminUpdateMemberInput {
   emergencyPhoneCountryCode?: string;
   emergencyPhoneLocal?: string;
   photoURL?: string;
+  explicitRemovePhoto?: boolean;
   role: UserRole;
   approvalStatus: ApprovalStatus;
 }
@@ -2349,7 +2351,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, error: 'يجب تسجيل الدخول أولاً.' };
       }
 
-      const parsed = profileEditSchema.safeParse(input);
+      const parsed = profileEditSchema.safeParse({
+        fullName: input.fullName,
+        title: input.title,
+        phoneCountryCode: input.phoneCountryCode,
+        phoneLocal: input.phoneLocal,
+        emergencyPhoneCountryCode: input.emergencyPhoneCountryCode,
+        emergencyPhoneLocal: input.emergencyPhoneLocal,
+        ...(input.photoURL !== undefined ? { photoURL: input.photoURL } : {}),
+      });
       if (!parsed.success) {
         return {
           ok: false,
@@ -2357,18 +2367,71 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       }
 
+      const extractErr = (err: unknown): { code: string; message: string } => {
+        const code =
+          err && typeof err === 'object' && 'code' in err
+            ? String((err as { code?: unknown }).code || '')
+            : '';
+        const message =
+          err instanceof Error
+            ? err.message
+            : err && typeof err === 'object' && 'message' in err
+            ? String((err as { message?: unknown }).message || '')
+            : String(err || '');
+        return { code, message };
+      };
+
+      const runWithTokenRetry = async <T,>(op: () => Promise<T>): Promise<T> => {
+        try {
+          return await op();
+        } catch (err) {
+          const info = extractErr(err);
+          if (info.code === 'permission-denied') {
+            console.warn(
+              '[SAGB Profile] permission-denied — refreshing ID token and retrying once...',
+              { uid: fbUser.uid, code: info.code, message: info.message }
+            );
+            try {
+              await fbUser.getIdToken(true);
+            } catch (tokErr) {
+              console.warn('[SAGB Profile] getIdToken(true) failed:', tokErr);
+            }
+            return await op();
+          }
+          throw err;
+        }
+      };
+
       const isAdmin = currentUser.role === 'admin' || currentUser.role === 'executive';
       const cleanFullName = sanitizePlainText(parsed.data.fullName).slice(0, 80);
       const cleanTitle = parsed.data.title
         ? sanitizePlainText(parsed.data.title).slice(0, 80)
         : currentUser.title;
-      const cleanPhoto = sanitizeStoredPhotoUrl(
-        resolveSafePreservedPhotoUrl(
-          parsed.data.photoURL,
-          currentUser.photoURL,
-          parsed.data.photoURL === ''
-        )
-      );
+
+      const photoExplicitlySubmitted =
+        input.photoURL !== undefined || Boolean(input.explicitRemovePhoto);
+      let cleanPhoto = currentUser.photoURL || '';
+      if (photoExplicitlySubmitted) {
+        if (input.explicitRemovePhoto) {
+          cleanPhoto = '';
+        } else {
+          const rawCandidate = (input.photoURL || '').trim();
+          if (!rawCandidate) {
+            cleanPhoto = currentUser.photoURL || '';
+          } else if (rawCandidate.toLowerCase().startsWith('data:image/')) {
+            const commaIdx = rawCandidate.indexOf(',');
+            cleanPhoto =
+              commaIdx >= 0
+                ? `${rawCandidate.slice(0, commaIdx + 1)}${rawCandidate
+                    .slice(commaIdx + 1)
+                    .replace(/\s+/g, '')}`
+                : '';
+          } else {
+            cleanPhoto = sanitizeStoredPhotoUrl(rawCandidate);
+          }
+        }
+      }
+
       const fullPhone = formatFullPhone(parsed.data.phoneCountryCode, parsed.data.phoneLocal).slice(
         0,
         24
@@ -2384,20 +2447,28 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         160
       );
 
-      const changedFields: string[] = [];
-      if (cleanFullName !== currentUser.displayName) changedFields.push('الاسم الثلاثي');
-      if (cleanTitle !== currentUser.title) changedFields.push('المسمى الوظيفي');
-      if (fullPhone !== (currentUser.phone || '')) changedFields.push('رقم الهاتف');
-      if (
+      const nameChanged = cleanFullName !== currentUser.displayName;
+      const titleChanged = cleanTitle !== currentUser.title;
+      const photoChanged =
+        photoExplicitlySubmitted && cleanPhoto !== (currentUser.photoURL || '');
+      const phoneChanged =
+        fullPhone !== (currentUser.phone || '') ||
+        parsed.data.phoneCountryCode !== (currentUser.phoneCountryCode || '');
+      const emergencyChanged =
         input.emergencyPhoneLocal !== undefined &&
-        fullEmergency !== (currentUser.emergencyPhone || '')
-      ) {
-        changedFields.push('رقم الطوارئ');
-      }
-      if (input.photoURL !== undefined && cleanPhoto !== (currentUser.photoURL || '')) {
-        changedFields.push('الصورة الشخصية');
-      }
-      if (changedFields.length === 0) {
+        fullEmergency !== (currentUser.emergencyPhone || '');
+
+      const memberChanged = nameChanged || titleChanged || photoChanged;
+      const privateChanged = phoneChanged || emergencyChanged;
+
+      const changedFields: string[] = [];
+      if (nameChanged) changedFields.push('الاسم الثلاثي');
+      if (titleChanged) changedFields.push('المسمى الوظيفي');
+      if (phoneChanged) changedFields.push('رقم الهاتف');
+      if (emergencyChanged) changedFields.push('رقم الطوارئ');
+      if (photoChanged) changedFields.push('الصورة الشخصية');
+
+      if (!memberChanged && !privateChanged) {
         trackSkippedNoOp();
         return { ok: true };
       }
@@ -2409,102 +2480,71 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       inFlightMutationsRef.current.add(lockKey);
 
-      const emergencyChanged =
-        input.emergencyPhoneLocal !== undefined &&
-        fullEmergency !== (currentUser.emergencyPhone || '');
-      const photoChanged =
-        input.photoURL !== undefined && cleanPhoto !== (currentUser.photoURL || '');
+      const nowIso = new Date().toISOString();
+      const logId = generateSafeId('log');
+      let memberSaved = false;
+      let privateSaved = false;
+      let privateErrorDetail = '';
+      let auditSaved = false;
 
       try {
-        const logId = generateSafeId('log');
-
-        // Step 1: Primary Member document update (guaranteed and isolated first)
-        const memberPatch: Record<string, unknown> = {
-          displayName: cleanFullName,
-          updatedAt: serverTimestamp(),
-        };
-        if (cleanTitle !== currentUser.title) {
-          memberPatch.title = cleanTitle;
-        }
-        if (photoChanged) {
-          memberPatch.photoURL = cleanPhoto;
-          memberPatch.photoUpdatedAt = serverTimestamp();
-        }
-        await updateDoc(doc(db, 'members', fbUser.uid), memberPatch);
-        trackWrite(1);
-
-        // Step 2: Secondary Private Info (PII) update (isolated from primary document)
-        const privatePatch: Record<string, unknown> = {
-          uid: fbUser.uid,
-          email: emailToKeep,
-          phone: fullPhone,
-          phoneCountryCode: parsed.data.phoneCountryCode,
-          updatedAt: serverTimestamp(),
-        };
-        if (fullEmergency || (emergencyChanged && currentUser.emergencyPhone)) {
-          privatePatch.emergencyPhone = fullEmergency;
-          privatePatch.emergencyPhoneCountryCode = emCode;
-        }
-        try {
-          await setDoc(doc(db, 'users', fbUser.uid, 'private', 'info'), privatePatch, { merge: true });
+        // Step 1: Primary Member document update (ONLY changed fields, isolated from PII & audit)
+        if (memberChanged) {
+          const memberPatch: Record<string, unknown> = {
+            updatedAt: serverTimestamp(),
+          };
+          if (nameChanged) memberPatch.displayName = cleanFullName;
+          if (titleChanged) memberPatch.title = cleanTitle;
+          if (photoChanged) {
+            memberPatch.photoURL = cleanPhoto;
+            memberPatch.photoUpdatedAt = serverTimestamp();
+          }
+          await runWithTokenRetry(() => updateDoc(doc(db, 'members', fbUser.uid), memberPatch));
+          memberSaved = true;
           trackWrite(1);
-        } catch (privErr) {
-          console.warn('[SAGB Profile] Updating private info encountered an issue:', privErr);
         }
 
-        // Step 3: Immutable Audit Log entry (non-blocking)
-        try {
-          await setDoc(doc(db, 'audit_logs', logId), {
-            id: logId,
-            actorId: fbUser.uid,
-            actorName: cleanFullName,
-            targetId: fbUser.uid,
-            targetName: cleanFullName,
-            action: 'PROFILE_UPDATED',
-            summary: `تحديث البيانات الشخصية (${changedFields.join('، ')})`,
-            createdAt: serverTimestamp(),
-          });
-          trackWrite(1);
-        } catch (auditErr) {
-          console.warn('[SAGB Profile] Audit log write skipped or failed:', auditErr);
+        // Step 2: Secondary Private Info (PII) update — isolated so failures never roll back member fields
+        if (privateChanged) {
+          const privatePatch: Record<string, unknown> = {
+            uid: fbUser.uid,
+            email: emailToKeep,
+            updatedAt: serverTimestamp(),
+          };
+          if (phoneChanged) {
+            privatePatch.phone = fullPhone;
+            privatePatch.phoneCountryCode = parsed.data.phoneCountryCode;
+          }
+          if (emergencyChanged) {
+            privatePatch.emergencyPhone = fullEmergency;
+            privatePatch.emergencyPhoneCountryCode = emCode;
+          }
+          try {
+            await runWithTokenRetry(() =>
+              setDoc(doc(db, 'users', fbUser.uid, 'private', 'info'), privatePatch, {
+                merge: true,
+              })
+            );
+            privateSaved = true;
+            trackWrite(1);
+          } catch (privErr) {
+            const pInfo = extractErr(privErr);
+            privateErrorDetail = `${pInfo.code || 'unknown'}: ${pInfo.message}`;
+            console.error('[SAGB Profile] users/{uid}/private/info update failed:', {
+              path: `users/${fbUser.uid}/private/info`,
+              uid: fbUser.uid,
+              fields: Object.keys(privatePatch),
+              code: pInfo.code,
+              message: pInfo.message,
+              err: privErr,
+            });
+          }
         }
 
-        const nowIso = new Date().toISOString();
-        setCurrentUser((prev) =>
-          prev
-            ? {
-                ...prev,
-                displayName: cleanFullName,
-                title: cleanTitle,
-                photoURL: photoChanged ? cleanPhoto || undefined : prev.photoURL,
-                ...(photoChanged ? { photoUpdatedAt: nowIso } : {}),
-                phone: fullPhone,
-                phoneCountryCode: parsed.data.phoneCountryCode,
-                emergencyPhone: emergencyChanged ? fullEmergency : prev.emergencyPhone,
-                emergencyPhoneCountryCode: emergencyChanged
-                  ? emCode
-                  : prev.emergencyPhoneCountryCode,
-                updatedAt: nowIso,
-              }
-            : prev
-        );
-        setMembers((prev) =>
-          prev.map((m) =>
-            m.uid === fbUser.uid
-              ? {
-                  ...m,
-                  displayName: cleanFullName,
-                  title: cleanTitle,
-                  photoURL: photoChanged ? cleanPhoto || undefined : m.photoURL,
-                  ...(photoChanged ? { photoUpdatedAt: nowIso } : {}),
-                  updatedAt: nowIso,
-                }
-              : m
-          )
-        );
-        if (isAdmin) {
-          setAuditLogs((prev) => [
-            {
+        // Step 3: Non-blocking Immutable Audit Log entry
+        if (memberSaved || privateSaved) {
+          try {
+            await setDoc(doc(db, 'audit_logs', logId), {
               id: logId,
               actorId: fbUser.uid,
               actorName: cleanFullName,
@@ -2512,30 +2552,108 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               targetName: cleanFullName,
               action: 'PROFILE_UPDATED',
               summary: `تحديث البيانات الشخصية (${changedFields.join('، ')})`,
-              createdAt: nowIso,
-            },
-            ...prev,
-          ]);
+              createdAt: serverTimestamp(),
+            });
+            auditSaved = true;
+            trackWrite(1);
+          } catch (auditErr) {
+            const aInfo = extractErr(auditErr);
+            console.warn('[SAGB Profile] audit_logs write skipped/failed:', {
+              path: `audit_logs/${logId}`,
+              code: aInfo.code,
+              message: aInfo.message,
+            });
+          }
         }
 
-        showToast('تم حفظ تحديثات الملف الشخصي بنجاح.');
+        // Update local state strictly for the documents that ACTUALLY succeeded
+        if (memberSaved || privateSaved) {
+          setCurrentUser((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ...(memberSaved && nameChanged ? { displayName: cleanFullName } : {}),
+                  ...(memberSaved && titleChanged ? { title: cleanTitle } : {}),
+                  ...(memberSaved && photoChanged
+                    ? { photoURL: cleanPhoto || undefined, photoUpdatedAt: nowIso }
+                    : {}),
+                  ...(privateSaved && phoneChanged
+                    ? { phone: fullPhone, phoneCountryCode: parsed.data.phoneCountryCode }
+                    : {}),
+                  ...(privateSaved && emergencyChanged
+                    ? { emergencyPhone: fullEmergency, emergencyPhoneCountryCode: emCode }
+                    : {}),
+                  updatedAt: nowIso,
+                }
+              : prev
+          );
+          if (memberSaved) {
+            setMembers((prev) =>
+              prev.map((m) =>
+                m.uid === fbUser.uid
+                  ? {
+                      ...m,
+                      ...(nameChanged ? { displayName: cleanFullName } : {}),
+                      ...(titleChanged ? { title: cleanTitle } : {}),
+                      ...(photoChanged
+                        ? { photoURL: cleanPhoto || undefined, photoUpdatedAt: nowIso }
+                        : {}),
+                      updatedAt: nowIso,
+                    }
+                  : m
+              )
+            );
+          }
+          if (isAdmin && auditSaved) {
+            setAuditLogs((prev) => [
+              {
+                id: logId,
+                actorId: fbUser.uid,
+                actorName: cleanFullName,
+                targetId: fbUser.uid,
+                targetName: cleanFullName,
+                action: 'PROFILE_UPDATED',
+                summary: `تحديث البيانات الشخصية (${changedFields.join('، ')})`,
+                createdAt: nowIso,
+              },
+              ...prev,
+            ]);
+          }
+        }
+
+        if (privateChanged && !privateSaved) {
+          const msg = memberSaved
+            ? `تم حفظ بيانات الملف الأساسية (الاسم/المسمى/الصورة)، لكن تعذّر حفظ بيانات التواصل الخاصة في users/${fbUser.uid}/private/info (${privateErrorDetail}).`
+            : `رُفض تحديث بيانات التواصل الخاصة (${privateErrorDetail}). تأكد من نشر أحدث ملف firestore.rules.`;
+          showToast(msg, 'error');
+          return { ok: false, error: msg };
+        }
+
+        showToast(
+          auditSaved
+            ? 'تم حفظ تحديثات الملف الشخصي وتسجيلها في سجل التدقيق.'
+            : 'تم حفظ تحديثات الملف الشخصي بنجاح.'
+        );
         return { ok: true };
       } catch (err) {
-        const code =
-          err && typeof err === 'object' && 'code' in err
-            ? String((err as { code?: unknown }).code)
-            : '';
-        const message =
-          err && typeof err === 'object' && 'message' in err
-            ? String((err as { message?: unknown }).message)
-            : '';
-        console.error('updateMyProfile failed:', code, message, err);
+        const info = extractErr(err);
+        console.error('[SAGB Profile] members/{uid} update failed:', {
+          path: `members/${fbUser.uid}`,
+          uid: fbUser.uid,
+          role: currentUser.role,
+          email: fbUser.email,
+          emailVerified: fbUser.emailVerified,
+          code: info.code,
+          message: info.message,
+          err,
+        });
+        const detail = info.code ? ` [${info.code}${info.message ? `: ${info.message}` : ''}]` : '';
         return {
           ok: false,
           error:
-            code === 'permission-denied'
-              ? 'رُفض التعديل من قواعد الأمان في Firestore. تأكد من نشر أحدث ملف firestore.rules.'
-              : 'تعذّر حفظ التعديلات حالياً. يرجى المحاولة مجدداً.',
+            info.code === 'permission-denied'
+              ? `رُفض التعديل من قواعد الأمان في Firestore على members/${fbUser.uid}${detail}. تأكد من نشر أحدث ملف firestore.rules وتطابق projectId.`
+              : `تعذّر حفظ التعديلات حالياً${detail}. يرجى المحاولة مجدداً.`,
         };
       } finally {
         inFlightMutationsRef.current.delete(lockKey);
@@ -3092,12 +3210,29 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const cleanName = sanitizePlainText(data.displayName).slice(0, 80);
       const cleanTitle = sanitizePlainText(data.title).slice(0, 80);
       const cleanEmail = data.email.trim().slice(0, 160);
-      const cleanPhoto =
-        data.photoURL === undefined
-          ? target.photoURL || ''
-          : sanitizeStoredPhotoUrl(
-              resolveSafePreservedPhotoUrl(data.photoURL, target.photoURL, false)
-            );
+      const photoExplicitlySubmitted =
+        input.photoURL !== undefined || Boolean(input.explicitRemovePhoto);
+      let cleanPhoto = target.photoURL || '';
+      if (photoExplicitlySubmitted) {
+        if (input.explicitRemovePhoto) {
+          cleanPhoto = '';
+        } else {
+          const rawCandidate = (input.photoURL || '').trim();
+          if (!rawCandidate) {
+            cleanPhoto = target.photoURL || '';
+          } else if (rawCandidate.toLowerCase().startsWith('data:image/')) {
+            const commaIdx = rawCandidate.indexOf(',');
+            cleanPhoto =
+              commaIdx >= 0
+                ? `${rawCandidate.slice(0, commaIdx + 1)}${rawCandidate
+                    .slice(commaIdx + 1)
+                    .replace(/\s+/g, '')}`
+                : '';
+          } else {
+            cleanPhoto = sanitizeStoredPhotoUrl(rawCandidate);
+          }
+        }
+      }
       const hasPhone = Boolean((data.phoneLocal || '').trim() && data.phoneCountryCode);
       const fullPhone = hasPhone
         ? formatFullPhone(data.phoneCountryCode || '', data.phoneLocal || '').slice(0, 24)
@@ -3165,11 +3300,48 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: true };
       }
 
+      const extractAdminErr = (err: unknown): { code: string; message: string } => {
+        const code =
+          err && typeof err === 'object' && 'code' in err
+            ? String((err as { code?: unknown }).code || '')
+            : '';
+        const message =
+          err instanceof Error
+            ? err.message
+            : err && typeof err === 'object' && 'message' in err
+            ? String((err as { message?: unknown }).message || '')
+            : String(err || '');
+        return { code, message };
+      };
+
+      const runAdminWithRetry = async <T,>(op: () => Promise<T>): Promise<T> => {
+        try {
+          return await op();
+        } catch (err) {
+          const info = extractAdminErr(err);
+          if (info.code === 'permission-denied') {
+            console.warn(
+              '[SAGB AdminEdit] permission-denied — refreshing ID token and retrying once...',
+              { actorUid: fbUser.uid, targetUid: data.uid, code: info.code, message: info.message }
+            );
+            try {
+              await fbUser.getIdToken(true);
+            } catch (tokErr) {
+              console.warn('[SAGB AdminEdit] getIdToken(true) failed:', tokErr);
+            }
+            return await op();
+          }
+          throw err;
+        }
+      };
+
       try {
         const logId = generateSafeId('log');
-        const coreBatch = writeBatch(db);
-        let coreWriteCount = 0;
+        const summary = `تعديل ملف ${cleanName} (${
+          uniqueChanged.length > 0 ? uniqueChanged.join('، ') : 'تحديث البيانات'
+        })`;
 
+        // Step 1: Decoupled primary members/{uid} update (ONLY changed fields)
         if (memberChanged) {
           const memberUpdate: Record<string, unknown> = {
             updatedAt: serverTimestamp(),
@@ -3190,40 +3362,49 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               memberUpdate.suspendedUntil = null;
             }
           }
-          coreBatch.update(doc(db, 'members', data.uid), memberUpdate);
-          coreWriteCount += 1;
+          await runAdminWithRetry(() => updateDoc(doc(db, 'members', data.uid), memberUpdate));
+          trackWrite(1);
         }
 
-        // Keep /admins/{uid} marker in sync with role transitions
+        // Step 2: Sync /admins/{uid} marker separately if role transitioned
         if (roleChanged && data.role === 'admin' && target.role !== 'admin') {
-          coreBatch.set(doc(db, 'admins', data.uid), {
-            uid: data.uid,
-            grantedBy: fbUser.uid,
+          try {
+            await runAdminWithRetry(() =>
+              setDoc(doc(db, 'admins', data.uid), {
+                uid: data.uid,
+                grantedBy: fbUser.uid,
+                createdAt: serverTimestamp(),
+              })
+            );
+            trackWrite(1);
+          } catch (admErr) {
+            console.error('[SAGB AdminEdit] admins/{uid} marker set failed:', admErr);
+          }
+        } else if (roleChanged && data.role !== 'admin' && target.role === 'admin' && !isSelf) {
+          try {
+            await runAdminWithRetry(() => deleteDoc(doc(db, 'admins', data.uid)));
+            trackWrite(1);
+          } catch (admErr) {
+            console.error('[SAGB AdminEdit] admins/{uid} marker delete failed:', admErr);
+          }
+        }
+
+        // Step 3: Non-blocking audit log write
+        try {
+          await setDoc(doc(db, 'audit_logs', logId), {
+            id: logId,
+            actorId: fbUser.uid,
+            actorName: currentUser.displayName,
+            targetId: data.uid,
+            targetName: cleanName,
+            action: 'ADMIN_MEMBER_UPDATED',
+            summary,
             createdAt: serverTimestamp(),
           });
-          coreWriteCount += 1;
-        } else if (roleChanged && data.role !== 'admin' && target.role === 'admin' && !isSelf) {
-          coreBatch.delete(doc(db, 'admins', data.uid));
-          coreWriteCount += 1;
+          trackWrite(1);
+        } catch (auditErr) {
+          console.warn('[SAGB AdminEdit] audit_logs write skipped/failed:', auditErr);
         }
-
-        const summary = `تعديل ملف ${cleanName} (${
-          uniqueChanged.length > 0 ? uniqueChanged.join('، ') : 'تحديث البيانات'
-        })`;
-        coreBatch.set(doc(db, 'audit_logs', logId), {
-          id: logId,
-          actorId: fbUser.uid,
-          actorName: currentUser.displayName,
-          targetId: data.uid,
-          targetName: cleanName,
-          action: 'ADMIN_MEMBER_UPDATED',
-          summary,
-          createdAt: serverTimestamp(),
-        });
-        coreWriteCount += 1;
-
-        await coreBatch.commit();
-        trackWrite(coreWriteCount);
 
         // Step 2: Sync isolated PII & join_request only when relevant.
         // Never write empty emergencyPhone strings unless clearing an existing value,
@@ -3459,17 +3640,23 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         return { ok: true };
       } catch (err) {
-        const code =
-          err && typeof err === 'object' && 'code' in err
-            ? String((err as { code?: unknown }).code)
-            : '';
-        console.error('adminUpdateMemberProfile core batch failed:', code, err);
+        const info = extractAdminErr(err);
+        console.error('[SAGB AdminEdit] member update failed:', {
+          path: `members/${data.uid}`,
+          actorUid: fbUser.uid,
+          actorEmail: fbUser.email,
+          actorEmailVerified: fbUser.emailVerified,
+          code: info.code,
+          message: info.message,
+          err,
+        });
+        const detail = info.code ? ` [${info.code}${info.message ? `: ${info.message}` : ''}]` : '';
         return {
           ok: false,
           error:
-            code === 'permission-denied'
-              ? 'رُفض حفظ التعديل من قواعد الأمان في Firestore. تأكد من نشر أحدث firestore.rules أو وجود حسابك داخل admins.'
-              : 'تعذّر حفظ تعديلات ملف العضو. تحقق من الاتصال وحاول مجدداً.',
+            info.code === 'permission-denied'
+              ? `رُفض حفظ التعديل من قواعد الأمان في Firestore على members/${data.uid}${detail}. تأكد من نشر أحدث firestore.rules أو وجود حسابك داخل admins.`
+              : `تعذّر حفظ تعديلات ملف العضو${detail}. تحقق من الاتصال وحاول مجدداً.`,
         };
       } finally {
         inFlightMutationsRef.current.delete(lockKey);
@@ -3679,40 +3866,87 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const cleanTitle = sanitizePlainText(title).slice(0, 80);
       const cleanNote = sanitizePlainText(note).slice(0, 500);
 
+      const extractJrErr = (err: unknown): { code: string; message: string } => {
+        const code =
+          err && typeof err === 'object' && 'code' in err
+            ? String((err as { code?: unknown }).code || '')
+            : '';
+        const message =
+          err instanceof Error
+            ? err.message
+            : err && typeof err === 'object' && 'message' in err
+            ? String((err as { message?: unknown }).message || '')
+            : String(err || '');
+        return { code, message };
+      };
+
+      const runJrWithRetry = async <T,>(op: () => Promise<T>): Promise<T> => {
+        try {
+          return await op();
+        } catch (err) {
+          if (extractJrErr(err).code === 'permission-denied') {
+            try {
+              await fbUser.getIdToken(true);
+            } catch (tokErr) {
+              console.warn('[SAGB JoinRequest] getIdToken(true) failed:', tokErr);
+            }
+            return await op();
+          }
+          throw err;
+        }
+      };
+
       try {
         const jrRef = doc(db, 'join_requests', fbUser.uid);
         const jrExists = Boolean(myJoinRequest) || (await getDoc(jrRef)).exists();
-        const batch = writeBatch(db);
         if (jrExists) {
-          batch.update(jrRef, {
-            displayName: currentUser.displayName,
-            title: cleanTitle,
-            note: cleanNote,
-            status: 'pending',
-            updatedAt: serverTimestamp(),
-          });
+          await runJrWithRetry(() =>
+            updateDoc(jrRef, {
+              displayName: currentUser.displayName,
+              title: cleanTitle,
+              note: cleanNote,
+              status: 'pending',
+              updatedAt: serverTimestamp(),
+            })
+          );
         } else {
-          batch.set(jrRef, {
-            uid: fbUser.uid,
-            displayName: currentUser.displayName,
-            email: fbUser.email || 'no-email@pending.local',
-            photoURL: fbUser.photoURL || '',
-            title: cleanTitle,
-            note: cleanNote,
-            status: 'pending',
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
+          await runJrWithRetry(() =>
+            setDoc(jrRef, {
+              uid: fbUser.uid,
+              displayName: currentUser.displayName,
+              email: fbUser.email || 'no-email@pending.local',
+              photoURL: toCompactExternalPhotoUrl(fbUser.photoURL || ''),
+              title: cleanTitle,
+              note: cleanNote,
+              status: 'pending',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            })
+          );
+        }
+        trackWrite(1);
+
+        try {
+          await runJrWithRetry(() =>
+            updateDoc(doc(db, 'members', fbUser.uid), {
+              title: cleanTitle,
+              updatedAt: serverTimestamp(),
+            })
+          );
+          trackWrite(1);
+        } catch (memberErr) {
+          const mInfo = extractJrErr(memberErr);
+          console.warn('[SAGB JoinRequest] members/{uid} title sync failed:', {
+            path: `members/${fbUser.uid}`,
+            code: mInfo.code,
+            message: mInfo.message,
           });
         }
-        batch.update(doc(db, 'members', fbUser.uid), {
-          title: cleanTitle,
-          updatedAt: serverTimestamp(),
-        });
-        await batch.commit();
 
+        const nowIso = new Date().toISOString();
         setMyJoinRequest((prev) =>
           prev
-            ? { ...prev, title: cleanTitle, note: cleanNote, status: 'pending', updatedAt: new Date().toISOString() }
+            ? { ...prev, title: cleanTitle, note: cleanNote, status: 'pending', updatedAt: nowIso }
             : {
                 uid: fbUser.uid,
                 displayName: currentUser.displayName,
@@ -3720,15 +3954,25 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 title: cleanTitle,
                 note: cleanNote,
                 status: 'pending',
-                createdAt: new Date().toISOString(),
-                updatedAt: new Date().toISOString(),
+                createdAt: nowIso,
+                updatedAt: nowIso,
               }
         );
         setCurrentUser((prev) => (prev ? { ...prev, title: cleanTitle } : prev));
         showToast('تم إرسال تحديث طلب الانضمام إلى الأدمن بنجاح.');
         return true;
-      } catch {
-        showToast('تعذّر تحديث طلب الانضمام. يرجى المحاولة مجدداً.', 'error');
+      } catch (err) {
+        const info = extractJrErr(err);
+        console.error('[SAGB JoinRequest] update failed:', {
+          path: `join_requests/${fbUser.uid}`,
+          code: info.code,
+          message: info.message,
+          err,
+        });
+        showToast(
+          `تعذّر تحديث طلب الانضمام${info.code ? ` [${info.code}]` : ''}. يرجى المحاولة مجدداً.`,
+          'error'
+        );
         return false;
       }
     },

@@ -9,6 +9,7 @@ import {
 import {
   COUNTRY_DIAL_OPTIONS,
   departmentLabelArabic,
+  isAvatarDataUrl,
   profileEditSchema,
   splitStoredPhone,
 } from '../lib/onboarding';
@@ -56,6 +57,8 @@ export const ProfileView: React.FC = () => {
   const [emergencyPhoneLocal, setEmergencyPhoneLocal] = useState('');
   const [photoURL, setPhotoURL] = useState('');
   const [photoDirty, setPhotoDirty] = useState(false);
+  const [photoRemoved, setPhotoRemoved] = useState(false);
+  const [useExternalPhotoInput, setUseExternalPhotoInput] = useState(false);
   const [editError, setEditError] = useState('');
   const [saving, setSaving] = useState(false);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
@@ -92,14 +95,17 @@ export const ProfileView: React.FC = () => {
   );
 
   const startEdit = () => {
+    const existingPhoto = currentUser.photoURL || '';
     setFullName(currentUser.displayName);
     setTitle(currentUser.title);
     setPhoneCountryCode(initialPhone.dialCode || '+966');
     setPhoneLocal(initialPhone.localNumber);
     setEmergencyPhoneCountryCode(initialEmergencyPhone.dialCode || '+966');
     setEmergencyPhoneLocal(initialEmergencyPhone.localNumber);
-    setPhotoURL(currentUser.photoURL || '');
+    setPhotoURL(existingPhoto);
     setPhotoDirty(false);
+    setPhotoRemoved(false);
+    setUseExternalPhotoInput(!isAvatarDataUrl(existingPhoto));
     setEditError('');
     setEditing(true);
   };
@@ -107,7 +113,11 @@ export const ProfileView: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setEditError('');
+    const existingPhotoTrimmed = (currentUser.photoURL || '').trim();
     const cleanedPhotoInput = photoURL.trim();
+    const photoActuallyChanged =
+      photoRemoved || (photoDirty && cleanedPhotoInput !== existingPhotoTrimmed);
+
     const parsed = profileEditSchema.safeParse({
       fullName,
       title: title.trim(),
@@ -115,7 +125,7 @@ export const ProfileView: React.FC = () => {
       phoneLocal,
       emergencyPhoneCountryCode: emergencyPhoneLocal.trim() ? emergencyPhoneCountryCode : '',
       emergencyPhoneLocal: emergencyPhoneLocal.trim(),
-      ...(photoDirty ? { photoURL: cleanedPhotoInput } : {}),
+      ...(photoActuallyChanged && !photoRemoved ? { photoURL: cleanedPhotoInput } : {}),
     });
     if (!parsed.success) {
       setEditError(parsed.error.issues[0]?.message || 'تحقق من الحقول المدخلة.');
@@ -129,7 +139,11 @@ export const ProfileView: React.FC = () => {
       phoneLocal: parsed.data.phoneLocal,
       emergencyPhoneCountryCode: parsed.data.emergencyPhoneCountryCode,
       emergencyPhoneLocal: parsed.data.emergencyPhoneLocal,
-      ...(photoDirty ? { photoURL: parsed.data.photoURL } : {}),
+      ...(photoRemoved
+        ? { photoURL: '', explicitRemovePhoto: true }
+        : photoActuallyChanged
+        ? { photoURL: parsed.data.photoURL }
+        : {}),
     });
     setSaving(false);
     if (!res.ok) {
@@ -482,9 +496,9 @@ export const ProfileView: React.FC = () => {
               </div>
 
               <div className="md:col-span-2">
-                <div className="flex items-center justify-between gap-2 mb-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                   <label htmlFor="prof-photo" className="block text-xs font-semibold text-zinc-300">
-                    {pickText(lang, 'رابط الصورة الشخصية (اختياري)', 'Profile Photo URL (optional)')}
+                    {pickText(lang, 'الصورة الشخصية (اختياري)', 'Profile Photo (optional)')}
                   </label>
                   <button
                     type="button"
@@ -495,26 +509,102 @@ export const ProfileView: React.FC = () => {
                     <span>{pickText(lang, 'رفع صورة أو اختيار إكسسوار', 'Upload photo or pick accessory')}</span>
                   </button>
                 </div>
-                <input
-                  id="prof-photo"
-                  type="text"
-                  dir="ltr"
-                  value={photoURL}
-                  onChange={(e) => {
-                    setPhotoURL(e.target.value);
-                    setPhotoDirty(true);
-                  }}
-                  maxLength={260000}
-                  placeholder={pickText(lang, 'رابط الصورة (HTTPS) أو بيانات Base64', 'https://example.com/avatar.jpg or Base64 data URL')}
-                  className={`w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white ${
-                    isEn ? 'text-left' : 'text-right'
-                  } font-mono focus:border-[#630404]`}
-                />
+
+                {!useExternalPhotoInput && isAvatarDataUrl(photoURL) && !photoRemoved ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-emerald-500/30 text-xs">
+                    <div className="flex items-center gap-2 text-emerald-300 min-w-0">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span className="font-semibold">
+                        {pickText(
+                          lang,
+                          `صورة شخصية مضغوطة محفوظة (Base64 · ${Math.max(1, Math.round(photoURL.length / 1024))} KB)`,
+                          `Saved compressed avatar (Base64 · ${Math.max(1, Math.round(photoURL.length / 1024))} KB)`
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPhotoURL('');
+                          setUseExternalPhotoInput(true);
+                          setPhotoDirty(false);
+                          setPhotoRemoved(false);
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-zinc-200 cursor-pointer"
+                      >
+                        {pickText(lang, 'استبدال برابط', 'Use URL')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPhotoURL('');
+                          setPhotoRemoved(true);
+                          setPhotoDirty(true);
+                          setUseExternalPhotoInput(true);
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 cursor-pointer"
+                      >
+                        {pickText(lang, 'حذف الصورة', 'Remove')}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <input
+                      id="prof-photo"
+                      type="text"
+                      dir="ltr"
+                      value={photoURL}
+                      onChange={(e) => {
+                        setPhotoURL(e.target.value);
+                        setPhotoRemoved(false);
+                        setPhotoDirty(true);
+                      }}
+                      maxLength={260000}
+                      placeholder={pickText(
+                        lang,
+                        'https://example.com/avatar.jpg أو بيانات data:image/webp;base64,...',
+                        'https://example.com/avatar.jpg or data:image/webp;base64,...'
+                      )}
+                      className={`w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white ${
+                        isEn ? 'text-left' : 'text-right'
+                      } font-mono focus:border-[#630404]`}
+                    />
+                    {photoRemoved && (
+                      <p className="text-[11px] text-amber-300">
+                        {pickText(
+                          lang,
+                          'سيتم حذف الصورة الشخصية عند حفظ التعديلات.',
+                          'Your profile photo will be removed when you save.'
+                        )}
+                      </p>
+                    )}
+                    {isAvatarDataUrl(currentUser.photoURL || '') &&
+                      (photoRemoved || photoURL !== currentUser.photoURL) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPhotoURL(currentUser.photoURL || '');
+                            setPhotoDirty(false);
+                            setPhotoRemoved(false);
+                            setUseExternalPhotoInput(false);
+                          }}
+                          className="text-[11px] text-zinc-400 hover:text-white underline underline-offset-4 cursor-pointer"
+                        >
+                          {pickText(lang, 'التراجع والإبقاء على الصورة الحالية', 'Revert to current saved photo')}
+                        </button>
+                      )}
+                  </div>
+                )}
               </div>
             </div>
 
             {editError && (
-              <div role="alert" className="text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3.5 py-2">
+              <div
+                role="alert"
+                className="text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3.5 py-2.5 break-words whitespace-pre-wrap leading-relaxed"
+              >
                 {editError}
               </div>
             )}

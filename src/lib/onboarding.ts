@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import type { DepartmentSlug } from '../types/sagb';
-import { AVATAR_DATA_URL_MAX_CHARS, isValidFirestoreAvatarDataUrl } from './avatarAccessories';
+import {
+  AVATAR_FIRESTORE_MAX_CHARS,
+  isValidFirestoreAvatarDataUrl,
+  MAX_PHOTO_URL_LENGTH,
+} from './avatarAccessories';
 
 export interface CountryDialOption {
   code: string;
@@ -170,10 +174,13 @@ export const onboardingSubmissionSchema = z
     }
   });
 
+const SAFE_STORED_AVATAR_DATA_URL_RE =
+  /^data:image\/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=\s_-]+$/i;
+
 export function isSafePhotoUrl(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed) return true;
-  if (trimmed.length > 1000 || hasUnsafeMarkup(trimmed)) return false;
+  if (trimmed.length > MAX_PHOTO_URL_LENGTH || hasUnsafeMarkup(trimmed)) return false;
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
   try {
     const parsed = new URL(trimmed);
@@ -183,17 +190,28 @@ export function isSafePhotoUrl(url: string): boolean {
   }
 }
 
+export function isAvatarDataUrl(url: string): boolean {
+  return url.trim().toLowerCase().startsWith('data:image/');
+}
+
 export function isSafeStoredOrExternalPhotoUrl(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed) return true;
   if (isValidFirestoreAvatarDataUrl(trimmed)) return true;
+  if (
+    trimmed.length <= AVATAR_FIRESTORE_MAX_CHARS &&
+    SAFE_STORED_AVATAR_DATA_URL_RE.test(trimmed) &&
+    !hasUnsafeMarkup(trimmed)
+  ) {
+    return true;
+  }
   return isSafePhotoUrl(trimmed);
 }
 
 export const optionalPhotoUrlSchema = z
   .string()
   .trim()
-  .max(AVATAR_DATA_URL_MAX_CHARS, 'حجم رابط أو بيانات الصورة يتجاوز الحد المسموح')
+  .max(AVATAR_FIRESTORE_MAX_CHARS, 'حجم رابط أو بيانات الصورة يتجاوز الحد المسموح (260KB)')
   .refine(
     isSafeStoredOrExternalPhotoUrl,
     'رابط الصورة يجب أن يبدأ بـ https:// أو يكون صورة مضغوطة آمنة (WebP/JPEG/PNG)'
