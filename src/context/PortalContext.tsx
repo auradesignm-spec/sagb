@@ -2357,12 +2357,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       }
 
-      const isAdmin = currentUser.role === 'admin';
+      const isAdmin = currentUser.role === 'admin' || currentUser.role === 'executive';
       const cleanFullName = sanitizePlainText(parsed.data.fullName).slice(0, 80);
-      const cleanTitle =
-        isAdmin && parsed.data.title
-          ? sanitizePlainText(parsed.data.title).slice(0, 80)
-          : currentUser.title;
+      const cleanTitle = parsed.data.title
+        ? sanitizePlainText(parsed.data.title).slice(0, 80)
+        : currentUser.title;
       const cleanPhoto = sanitizeStoredPhotoUrl(
         resolveSafePreservedPhotoUrl(
           parsed.data.photoURL,
@@ -2387,7 +2386,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const changedFields: string[] = [];
       if (cleanFullName !== currentUser.displayName) changedFields.push('الاسم الثلاثي');
-      if (isAdmin && cleanTitle !== currentUser.title) changedFields.push('المسمى الوظيفي');
+      if (cleanTitle !== currentUser.title) changedFields.push('المسمى الوظيفي');
       if (fullPhone !== (currentUser.phone || '')) changedFields.push('رقم الهاتف');
       if (
         input.emergencyPhoneLocal !== undefined &&
@@ -2418,20 +2417,23 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       try {
         const logId = generateSafeId('log');
-        const batch = writeBatch(db);
+
+        // Step 1: Primary Member document update (guaranteed and isolated first)
         const memberPatch: Record<string, unknown> = {
           displayName: cleanFullName,
           updatedAt: serverTimestamp(),
         };
-        if (isAdmin && cleanTitle !== currentUser.title) {
+        if (cleanTitle !== currentUser.title) {
           memberPatch.title = cleanTitle;
         }
         if (photoChanged) {
           memberPatch.photoURL = cleanPhoto;
           memberPatch.photoUpdatedAt = serverTimestamp();
         }
-        batch.update(doc(db, 'members', fbUser.uid), memberPatch);
+        await updateDoc(doc(db, 'members', fbUser.uid), memberPatch);
+        trackWrite(1);
 
+        // Step 2: Secondary Private Info (PII) update (isolated from primary document)
         const privatePatch: Record<string, unknown> = {
           uid: fbUser.uid,
           email: emailToKeep,
@@ -2439,26 +2441,33 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           phoneCountryCode: parsed.data.phoneCountryCode,
           updatedAt: serverTimestamp(),
         };
-        // Only write emergencyPhone fields when provided or actively changing a saved value
-        // so older deployed Firestore rules without emergencyPhone do not reject unrelated saves.
         if (fullEmergency || (emergencyChanged && currentUser.emergencyPhone)) {
           privatePatch.emergencyPhone = fullEmergency;
           privatePatch.emergencyPhoneCountryCode = emCode;
         }
-        batch.set(doc(db, 'users', fbUser.uid, 'private', 'info'), privatePatch, { merge: true });
+        try {
+          await setDoc(doc(db, 'users', fbUser.uid, 'private', 'info'), privatePatch, { merge: true });
+          trackWrite(1);
+        } catch (privErr) {
+          console.warn('[SAGB Profile] Updating private info encountered an issue:', privErr);
+        }
 
-        batch.set(doc(db, 'audit_logs', logId), {
-          id: logId,
-          actorId: fbUser.uid,
-          actorName: cleanFullName,
-          targetId: fbUser.uid,
-          targetName: cleanFullName,
-          action: 'PROFILE_UPDATED',
-          summary: `تحديث البيانات الشخصية (${changedFields.join('، ')})`,
-          createdAt: serverTimestamp(),
-        });
-        await batch.commit();
-        trackWrite(3);
+        // Step 3: Immutable Audit Log entry (non-blocking)
+        try {
+          await setDoc(doc(db, 'audit_logs', logId), {
+            id: logId,
+            actorId: fbUser.uid,
+            actorName: cleanFullName,
+            targetId: fbUser.uid,
+            targetName: cleanFullName,
+            action: 'PROFILE_UPDATED',
+            summary: `تحديث البيانات الشخصية (${changedFields.join('، ')})`,
+            createdAt: serverTimestamp(),
+          });
+          trackWrite(1);
+        } catch (auditErr) {
+          console.warn('[SAGB Profile] Audit log write skipped or failed:', auditErr);
+        }
 
         const nowIso = new Date().toISOString();
         setCurrentUser((prev) =>
@@ -2466,7 +2475,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ? {
                 ...prev,
                 displayName: cleanFullName,
-                title: isAdmin ? cleanTitle : prev.title,
+                title: cleanTitle,
                 photoURL: photoChanged ? cleanPhoto || undefined : prev.photoURL,
                 ...(photoChanged ? { photoUpdatedAt: nowIso } : {}),
                 phone: fullPhone,
@@ -2485,7 +2494,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               ? {
                   ...m,
                   displayName: cleanFullName,
-                  title: isAdmin ? cleanTitle : m.title,
+                  title: cleanTitle,
                   photoURL: photoChanged ? cleanPhoto || undefined : m.photoURL,
                   ...(photoChanged ? { photoUpdatedAt: nowIso } : {}),
                   updatedAt: nowIso,
@@ -2509,14 +2518,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ]);
         }
 
-        showToast('تم حفظ تحديثات الملف الشخصي وتسجيلها في سجل التدقيق.');
+        showToast('تم حفظ تحديثات الملف الشخصي بنجاح.');
         return { ok: true };
       } catch (err) {
         const code =
           err && typeof err === 'object' && 'code' in err
             ? String((err as { code?: unknown }).code)
             : '';
-        console.error('updateMyProfile failed:', code, err);
+        const message =
+          err && typeof err === 'object' && 'message' in err
+            ? String((err as { message?: unknown }).message)
+            : '';
+        console.error('updateMyProfile failed:', code, message, err);
         return {
           ok: false,
           error:

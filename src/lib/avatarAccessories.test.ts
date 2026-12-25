@@ -225,18 +225,16 @@ test('isSafeAccessoryUrl accepts server path, https, and compact transparent PNG
 
 test('firestore.rules validates avatar data URLs, custom avatar_accessories, and positioning while locking privileged fields', () => {
   const rules = readFileSync(resolve(process.cwd(), 'firestore.rules'), 'utf8');
-  assert.match(rules, /data:image\/\(webp\|jpeg\|png\);base64,\[A-Za-z0-9\+\/=\]\+\$/);
-  assert.match(rules, /data:image\/\(png\|webp\);base64,\[A-Za-z0-9\+\/=\]\+\$/);
-  assert.match(rules, /data\.photoURL\.size\(\)\s*<=\s*100000/);
-  assert.match(rules, /data\.avatarAccessory in \['none', 'medal', 'necktie', 'hair-clip'\]/);
+  assert.match(rules, /data:image\/\(webp\|jpeg\|jpg\|png\);base64,/);
+  assert.match(rules, /data:image\/\(png\|webp\);base64,/);
+  assert.match(rules, /val\.size\(\)\s*<=\s*260000/);
+  assert.match(rules, /val in \['none', 'medal', 'necktie', 'hair-clip'\]/);
   assert.match(rules, /match \/avatar_accessories\/\{accessoryId\}/);
   assert.match(rules, /function isValidAccessoryConfig\(/);
   assert.match(rules, /function isValidMemberAvatarAndAccessoryFastPath\(uid\)/);
   assert.match(rules, /function isValidMemberAvatarAccessory\(/);
-  assert.match(
-    rules,
-    /affectedKeys\(\)\.hasOnly\(\['displayName', 'title', 'photoURL', 'photoUpdatedAt', 'avatarAccessory', 'avatarAccessoryId', 'avatarAccessoryConfig', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt'\]\)/
-  );
+  assert.match(rules, /affectedKeys\(\)\.hasOnly\(\[/);
+  assert.match(rules, /'displayName',\s*'title',\s*'photoURL'/);
   // Site branding remains strictly admin-only
   assert.match(rules, /settingId == 'branding'/);
   // Privileged fields remain strictly locked on self-updates

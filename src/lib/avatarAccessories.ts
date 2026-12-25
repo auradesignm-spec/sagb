@@ -318,13 +318,14 @@ export async function compactAvatarDataUrlForLocal(dataUrl: string): Promise<str
 export const AVATAR_DATA_URL_MAX_DIM = 192;
 export const AVATAR_DATA_URL_MAX_BYTES = 65 * 1024; // 65 KB binary target
 export const AVATAR_DATA_URL_MAX_CHARS = 95_000; // ~88.8 KB base64 + prefix with safety margin
+export const AVATAR_FIRESTORE_MAX_CHARS = 260_000; // Cap supported by firestore.rules
 export const AVATAR_TARGET_MAX_BYTES = AVATAR_DATA_URL_MAX_BYTES;
 export const AVATAR_STORAGE_MAX_BYTES = 2 * 1024 * 1024; // Legacy storage cap
-export const MAX_PHOTO_URL_LENGTH = 1000;
+export const MAX_PHOTO_URL_LENGTH = 2000;
 export const EMBEDDED_REF_PHOTO_URL_MAX_LENGTH = 500;
 
 const FIRESTORE_AVATAR_DATA_URL_RE =
-  /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/i;
+  /^data:image\/(webp|jpeg|jpg|png);base64,\s*[A-Za-z0-9+/=\s_-]+$/i;
 const SAFE_EXTERNAL_PHOTO_URL_RE =
   /^(https?:\/\/.+|\/(api\/avatars\/file\/[a-f0-9\-]{8,64}\.(png|webp|jpg|jpeg|gif)|assets\/[a-zA-Z0-9_\-./]+))$/i;
 const UNSAFE_PHOTO_MARKUP_RE = /<|>|script\s*:|javascript\s*:|on\w+\s*=/i;
@@ -347,7 +348,7 @@ export interface PreparedAvatarUpload {
 export function estimateDataUrlBytes(dataUrl: string): number {
   const commaIdx = dataUrl.indexOf(',');
   if (commaIdx < 0) return 0;
-  const b64 = dataUrl.slice(commaIdx + 1).trim();
+  const b64 = dataUrl.slice(commaIdx + 1).replace(/\s+/g, '');
   if (!b64) return 0;
   const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
   return Math.max(0, Math.floor((b64.length * 3) / 4) - padding);
@@ -355,7 +356,7 @@ export function estimateDataUrlBytes(dataUrl: string): number {
 
 /**
  * Strict validator for compressed profile avatar data URLs stored directly in Firestore.
- * Allows only image/webp, image/jpeg, or image/png base64 within the safe character & byte cap.
+ * Allows image/webp, image/jpeg, or image/png base64 within the safe character & byte cap.
  */
 export function isValidFirestoreAvatarDataUrl(val: unknown): boolean {
   if (typeof val !== 'string') return false;
@@ -367,12 +368,18 @@ export function isValidFirestoreAvatarDataUrl(val: unknown): boolean {
 
 /**
  * Validates any stored member photoURL without ever truncating a valid data URL.
+ * Automatically cleans any accidental whitespace inside the base64 payload.
  */
 export function sanitizeStoredPhotoUrl(raw?: string | null): string {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  if (isValidFirestoreAvatarDataUrl(trimmed)) return trimmed;
+  if (isValidFirestoreAvatarDataUrl(trimmed)) {
+    const commaIdx = trimmed.indexOf(',');
+    const prefix = trimmed.slice(0, commaIdx + 1);
+    const b64 = trimmed.slice(commaIdx + 1).replace(/\s+/g, '');
+    return `${prefix}${b64}`;
+  }
   if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return '';
   if (trimmed.length > MAX_PHOTO_URL_LENGTH || UNSAFE_PHOTO_MARKUP_RE.test(trimmed)) return '';
   return SAFE_EXTERNAL_PHOTO_URL_RE.test(trimmed) ? trimmed : '';

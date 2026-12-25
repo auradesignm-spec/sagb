@@ -211,7 +211,7 @@ service cloud.firestore {
         isValidId(seat.uid) &&
         isStringBounded(seat.displayName, 2, 80) &&
         (!('title' in seat) || isStringBounded(seat.title, 0, 80)) &&
-        (!('photoURL' in seat) || isStringBounded(seat.photoURL, 0, 500)) &&
+        (!('photoURL' in seat) || isStringBounded(seat.photoURL, 0, 260000)) &&
         isStringBounded(seat.assignedAt, 4, 64) &&
         isValidId(seat.assignedBy)
       );
@@ -314,8 +314,6 @@ service cloud.firestore {
       );
     }
 
-    // Updated: allow all approved, non-banned, non-suspended members to vote on ideas
-    // unless ideas is explicitly set to 'none' in their permissions.
     function canVoteOnIdeasRule() {
       return isAdmin() || (
         isApprovedMember() &&
@@ -504,8 +502,8 @@ service cloud.firestore {
     function isValidMemberPhotoUrl(val) {
       return val is string && (
         val == '' ||
-        (val.size() <= 1000 && val.matches('^(https://|http://|/(api/avatars/file/|assets/)).*')) ||
-        (val.size() <= 100000 && val.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$'))
+        (val.size() <= 2000 && val.matches('^(https://|http://|/(api/avatars/file/|assets/)).*')) ||
+        (val.size() <= 260000 && val.matches('^data:image/(webp|jpeg|jpg|png);base64,[ \t\r\n]*[A-Za-z0-9+/=\\s_\\-]+$'))
       );
     }
 
@@ -538,19 +536,24 @@ service cloud.firestore {
 
     function isValidMember(data) {
       return data.keys().hasAll(['uid', 'displayName', 'title', 'role', 'approvalStatus', 'points', 'departmentIds', 'headDepartmentIds', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'title', 'photoURL', 'photoUpdatedAt', 'avatarAccessory', 'avatarAccessoryId', 'avatarAccessoryConfig', 'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'points', 'departmentIds', 'assignedDepartments', 'headDepartmentIds', 'writeDepartmentIds', 'permissions', 'badgeIds', 'stats', 'lastActiveDay', 'lastActiveAt', 'moderationReason', 'suspendedUntil', 'moderatedAt', 'moderatedBy', 'moderatedByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'title', 'photoURL', 'photoUpdatedAt',
+          'avatarAccessory', 'avatarAccessoryId', 'avatarAccessoryConfig',
+          'role', 'approvalStatus', 'onboardingCompleted', 'onboardingStatus',
+          'requestedDepartmentId', 'secondaryDepartmentId', 'points',
+          'departmentIds', 'assignedDepartments', 'headDepartmentIds', 'writeDepartmentIds',
+          'permissions', 'badgeIds', 'stats', 'lastActiveDay', 'lastActiveAt',
+          'moderationReason', 'suspendedUntil', 'moderatedAt', 'moderatedBy', 'moderatedByName',
+          'phone', 'phoneCountryCode', 'emergencyPhone', 'emergencyPhoneCountryCode',
+          'email', 'userEmail',
+          'createdAt', 'updatedAt'
+        ]) &&
         isValidId(data.uid) &&
         isStringBounded(data.displayName, 2, 80) &&
-        isStringBounded(data.title, 2, 80) &&
-        (!('photoURL' in data) || (
-          data.photoURL is string && (
-            data.photoURL == '' ||
-            (data.photoURL.size() <= 1000 && data.photoURL.matches('^(https://|http://|/(api/avatars/file/|assets/)).*')) ||
-            (data.photoURL.size() <= 100000 && data.photoURL.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$'))
-          )
-        )) &&
+        isStringBounded(data.title, 2, 120) &&
+        (!('photoURL' in data) || isValidMemberPhotoUrl(data.photoURL)) &&
         (!('photoUpdatedAt' in data) || data.photoUpdatedAt == null || data.photoUpdatedAt is timestamp) &&
-        (!('avatarAccessory' in data) || data.avatarAccessory == null || data.avatarAccessory == '' || data.avatarAccessory in ['none', 'medal', 'necktie', 'hair-clip'] || isValidId(data.avatarAccessory)) &&
+        (!('avatarAccessory' in data) || isValidMemberAvatarAccessory(data.avatarAccessory)) &&
         (!('avatarAccessoryId' in data) || data.avatarAccessoryId == null || data.avatarAccessoryId == '' || isValidId(data.avatarAccessoryId)) &&
         (!('avatarAccessoryConfig' in data) || data.avatarAccessoryConfig == null || isValidAccessoryConfig(data.avatarAccessoryConfig)) &&
         data.role in ['executive', 'admin', 'head', 'department_head', 'deputy_head', 'member'] &&
@@ -575,6 +578,12 @@ service cloud.firestore {
         (!('moderatedAt' in data) || data.moderatedAt == null || data.moderatedAt is timestamp) &&
         (!('moderatedBy' in data) || data.moderatedBy == null || isValidId(data.moderatedBy)) &&
         (!('moderatedByName' in data) || isStringBounded(data.moderatedByName, 0, 80)) &&
+        (!('phone' in data) || isStringBounded(data.phone, 0, 24)) &&
+        (!('phoneCountryCode' in data) || isStringBounded(data.phoneCountryCode, 0, 12)) &&
+        (!('emergencyPhone' in data) || isStringBounded(data.emergencyPhone, 0, 24)) &&
+        (!('emergencyPhoneCountryCode' in data) || isStringBounded(data.emergencyPhoneCountryCode, 0, 12)) &&
+        (!('email' in data) || isStringBounded(data.email, 0, 160)) &&
+        (!('userEmail' in data) || isStringBounded(data.userEmail, 0, 160)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -598,11 +607,11 @@ service cloud.firestore {
         isStringBounded(data.displayName, 2, 80) &&
         isStringBounded(data.email, 3, 160) &&
         (!('phone' in data) || isStringBounded(data.phone, 0, 24)) &&
-        (!('phoneCountryCode' in data) || isStringBounded(data.phoneCountryCode, 0, 8)) &&
+        (!('phoneCountryCode' in data) || isStringBounded(data.phoneCountryCode, 0, 12)) &&
         (!('emergencyPhone' in data) || isStringBounded(data.emergencyPhone, 0, 24)) &&
-        (!('emergencyPhoneCountryCode' in data) || isStringBounded(data.emergencyPhoneCountryCode, 0, 8)) &&
-        (!('photoURL' in data) || isStringBounded(data.photoURL, 0, 500)) &&
-        isStringBounded(data.title, 2, 80) &&
+        (!('emergencyPhoneCountryCode' in data) || isStringBounded(data.emergencyPhoneCountryCode, 0, 12)) &&
+        (!('photoURL' in data) || isValidMemberPhotoUrl(data.photoURL)) &&
+        isStringBounded(data.title, 2, 120) &&
         isStringBounded(data.note, 0, 500) &&
         (!('requestedDepartmentId' in data) || data.requestedDepartmentId == null || data.requestedDepartmentId in ['management', 'planning', 'ideas']) &&
         (!('secondaryDepartmentId' in data) || data.secondaryDepartmentId == null || data.secondaryDepartmentId in ['management', 'planning', 'ideas']) &&
@@ -616,13 +625,16 @@ service cloud.firestore {
 
     function isValidPrivateInfo(data) {
       return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'phone', 'phoneCountryCode', 'emergencyPhone', 'emergencyPhoneCountryCode', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'id', 'email', 'displayName', 'phone', 'phoneCountryCode', 'emergencyPhone', 'emergencyPhoneCountryCode', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
+        (!('id' in data) || isValidId(data.id)) &&
+        (!('displayName' in data) || isStringBounded(data.displayName, 0, 80)) &&
         isStringBounded(data.email, 3, 160) &&
         (!('phone' in data) || isStringBounded(data.phone, 0, 24)) &&
-        (!('phoneCountryCode' in data) || isStringBounded(data.phoneCountryCode, 0, 8)) &&
+        (!('phoneCountryCode' in data) || isStringBounded(data.phoneCountryCode, 0, 12)) &&
         (!('emergencyPhone' in data) || isStringBounded(data.emergencyPhone, 0, 24)) &&
-        (!('emergencyPhoneCountryCode' in data) || isStringBounded(data.emergencyPhoneCountryCode, 0, 8)) &&
+        (!('emergencyPhoneCountryCode' in data) || isStringBounded(data.emergencyPhoneCountryCode, 0, 12)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
         data.updatedAt is timestamp;
     }
 
@@ -658,7 +670,7 @@ service cloud.firestore {
         data.status in ['new', 'reviewing', 'approved', 'rejected'] &&
         isValidId(data.authorId) &&
         isStringBounded(data.authorName, 2, 80) &&
-        (!('authorPhotoURL' in data) || isStringBounded(data.authorPhotoURL, 0, 500)) &&
+        (!('authorPhotoURL' in data) || isStringBounded(data.authorPhotoURL, 0, 260000)) &&
         isStringBounded(data.feedback, 0, 1200) &&
         (!('reviewedBy' in data) || isStringBounded(data.reviewedBy, 0, 128)) &&
         (!('ratingSum' in data) || (data.ratingSum is int && data.ratingSum >= 0 && data.ratingSum <= 1000000)) &&
@@ -814,7 +826,7 @@ service cloud.firestore {
         isValidId(data.id) &&
         isValidId(data.uid) &&
         isStringBounded(data.memberName, 1, 80) &&
-        isStringBounded(data.memberPhotoURL, 0, 500) &&
+        isStringBounded(data.memberPhotoURL, 0, 260000) &&
         isBoundedStringArray(data.departmentNames, 10) &&
         isStringBounded(data.startDate, 10, 10) &&
         data.startDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
@@ -861,7 +873,7 @@ service cloud.firestore {
         isValidId(data.authorId) &&
         isStringBounded(data.authorName, 1, 80) &&
         data.authorRole in ['executive', 'admin', 'head', 'department_head', 'deputy_head', 'member'] &&
-        (!('authorPhotoURL' in data) || isStringBounded(data.authorPhotoURL, 0, 500)) &&
+        (!('authorPhotoURL' in data) || isStringBounded(data.authorPhotoURL, 0, 260000)) &&
         data.type in ['text', 'media', 'voice', 'sticker'] &&
         isStringBounded(data.text, 0, 2000) &&
         (!('mediaUrl' in data) || (isStringBounded(data.mediaUrl, 1, 600) && data.mediaUrl.matches('^https?://.+'))) &&
@@ -1049,57 +1061,60 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
-          canManagePermissions() || (
-            isOwner(uid) &&
-            isNotBanned(uid) &&
-            !(existing().approvalStatus in ['suspended', 'banned']) &&
-            incoming().role == existing().role &&
-            incoming().approvalStatus == existing().approvalStatus &&
-            incoming().points == existing().points &&
-            incoming().departmentIds == existing().departmentIds &&
-            (
-              (!('assignedDepartments' in incoming()) && !('assignedDepartments' in existing())) ||
-              (incoming().assignedDepartments == existing().assignedDepartments)
-            ) &&
-            incoming().headDepartmentIds == existing().headDepartmentIds &&
-            (
-              (!('writeDepartmentIds' in incoming()) && !('writeDepartmentIds' in existing())) ||
-              (incoming().writeDepartmentIds == existing().writeDepartmentIds)
-            ) &&
-            (
-              (!('permissions' in incoming()) && !('permissions' in existing())) ||
-              (incoming().permissions == existing().permissions)
-            ) &&
-            (
-              (!('badgeIds' in incoming()) && !('badgeIds' in existing())) ||
-              (incoming().badgeIds == existing().badgeIds)
-            ) &&
-            (
-              isValidDailyVisitTouch() ||
+            canManagePermissions() || (
+              isOwner(uid) &&
+              isNotBanned(uid) &&
+              !(existing().approvalStatus in ['suspended', 'banned']) &&
+              incoming().role == existing().role &&
+              incoming().approvalStatus == existing().approvalStatus &&
+              incoming().points == existing().points &&
+              incoming().departmentIds == existing().departmentIds &&
               (
-                incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'photoURL', 'photoUpdatedAt', 'avatarAccessory', 'avatarAccessoryId', 'avatarAccessoryConfig', 'onboardingCompleted', 'onboardingStatus', 'requestedDepartmentId', 'secondaryDepartmentId', 'updatedAt']) &&
+                (!('assignedDepartments' in incoming()) && !('assignedDepartments' in existing())) ||
+                (incoming().assignedDepartments == existing().assignedDepartments)
+              ) &&
+              incoming().headDepartmentIds == existing().headDepartmentIds &&
+              (
+                (!('writeDepartmentIds' in incoming()) && !('writeDepartmentIds' in existing())) ||
+                (incoming().writeDepartmentIds == existing().writeDepartmentIds)
+              ) &&
+              (
+                (!('permissions' in incoming()) && !('permissions' in existing())) ||
+                (incoming().permissions == existing().permissions)
+              ) &&
+              (
+                (!('badgeIds' in incoming()) && !('badgeIds' in existing())) ||
+                (incoming().badgeIds == existing().badgeIds)
+              ) &&
+              (
+                isValidDailyVisitTouch() ||
                 (
-                  !incoming().diff(existing()).affectedKeys().hasAny(['avatarAccessoryId']) ||
-                  incoming().avatarAccessoryId == null ||
-                  incoming().avatarAccessoryId == '' ||
-                  exists(/databases/$(database)/documents/avatar_accessories/$(incoming().avatarAccessoryId))
-                ) &&
-                (
-                  !incoming().diff(existing()).affectedKeys().hasAny(['title']) ||
-                  existing().approvalStatus != 'approved'
-                ) &&
-                (
-                  !incoming().diff(existing()).affectedKeys().hasAny(['onboardingStatus']) ||
-                  (existing().approvalStatus != 'approved' && incoming().onboardingStatus == 'pending_approval')
-                ) &&
-                (
-                  !incoming().diff(existing()).affectedKeys().hasAny(['onboardingCompleted']) ||
-                  (incoming().onboardingCompleted == true && (!('onboardingCompleted' in existing()) || existing().onboardingCompleted == false))
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'displayName', 'title', 'photoURL', 'photoUpdatedAt',
+                    'avatarAccessory', 'avatarAccessoryId', 'avatarAccessoryConfig',
+                    'onboardingCompleted', 'onboardingStatus',
+                    'requestedDepartmentId', 'secondaryDepartmentId',
+                    'phone', 'phoneCountryCode', 'emergencyPhone', 'emergencyPhoneCountryCode',
+                    'updatedAt'
+                  ]) &&
+                  (
+                    !incoming().diff(existing()).affectedKeys().hasAny(['avatarAccessoryId']) ||
+                    incoming().avatarAccessoryId == null ||
+                    incoming().avatarAccessoryId == '' ||
+                    exists(/databases/$(database)/documents/avatar_accessories/$(incoming().avatarAccessoryId))
+                  ) &&
+                  (
+                    !incoming().diff(existing()).affectedKeys().hasAny(['onboardingStatus']) ||
+                    (existing().approvalStatus != 'approved' && incoming().onboardingStatus == 'pending_approval')
+                  ) &&
+                  (
+                    !incoming().diff(existing()).affectedKeys().hasAny(['onboardingCompleted']) ||
+                    (incoming().onboardingCompleted == true && (!('onboardingCompleted' in existing()) || existing().onboardingCompleted == false))
+                  )
                 )
               )
             )
           )
-        )
         )
       );
       allow delete: if isAdmin() && isValidId(uid);
@@ -1124,7 +1139,7 @@ service cloud.firestore {
             isNotBanned(uid) &&
             !(existing().status in ['suspended', 'banned']) &&
             incoming().status == 'pending' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'phoneCountryCode', 'emergencyPhone', 'emergencyPhoneCountryCode', 'title', 'note', 'requestedDepartmentId', 'secondaryDepartmentId', 'onboardingCompleted', 'status', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'phoneCountryCode', 'emergencyPhone', 'emergencyPhoneCountryCode', 'photoURL', 'title', 'note', 'requestedDepartmentId', 'secondaryDepartmentId', 'onboardingCompleted', 'status', 'updatedAt'])
           )
         );
       allow delete: if isAdmin() && isValidId(uid);
@@ -1241,7 +1256,6 @@ service cloud.firestore {
         );
       allow delete: if isAdmin() && isValidId(ideaId);
 
-      // Per-user 1-10 ratings keyed by uid to prevent duplicate votes
       match /votes/{uid} {
         allow get: if isSignedIn() && isValidId(ideaId) && isValidId(uid) && (canAccessIdeas() || isApprovedMember()) && (isOwner(uid) || canManageIdeasRule());
         allow list: if isValidId(ideaId) && canManageIdeasRule();
@@ -1321,7 +1335,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 10. Immutable Audit Logs (Admin full access; committee logs archive/restore; members may log own PROFILE_UPDATED)
+    // 10. Immutable Audit Logs
     match /audit_logs/{logId} {
       allow get: if isValidId(logId) && isAdmin();
       allow list: if isAdmin();
@@ -1338,7 +1352,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 11. Notifications (approved members can send chat mention/announcement notifications)
+    // 11. Notifications
     match /notifications/{notifId} {
       allow get: if isValidId(notifId) && (isAdmin() || existing().recipientId == request.auth.uid);
       allow list: if isAdmin() || (isSignedIn() && resource.data.recipientId == request.auth.uid);
@@ -1372,7 +1386,7 @@ service cloud.firestore {
       allow delete: if isValidId(notifId) && (isAdmin() || existing().recipientId == request.auth.uid);
     }
 
-    // 12. Real-Time Internal Chat Channels (General + Department-Isolated)
+    // 12. Real-Time Internal Chat Channels
     match /chat_channels/{channelId} {
       allow get: if isValidId(channelId) && canAccessChatChannel(channelId);
       allow list: if isAdmin();
@@ -1383,7 +1397,6 @@ service cloud.firestore {
         (isAdmin() || isChatModerator(channelId));
       allow delete: if false;
 
-      // Messages subcollection with server-side RBAC, mute, lock & policy checks
       match /messages/{messageId} {
         allow get: if isValidId(channelId) && isValidId(messageId) && canAccessChatChannel(channelId);
         allow list: if isValidId(channelId) && canAccessChatChannel(channelId);
@@ -1427,7 +1440,6 @@ service cloud.firestore {
         allow delete: if isAdmin() && isValidId(channelId) && isValidId(messageId);
       }
 
-      // Per-channel member mutes (Admin / Channel Moderator only)
       match /mutes/{uid} {
         allow get: if isValidId(channelId) && isValidId(uid) && (isOwner(uid) || isAdmin() || isChatModerator(channelId));
         allow list: if isValidId(channelId) && (isAdmin() || isChatModerator(channelId));
@@ -1436,13 +1448,12 @@ service cloud.firestore {
         allow delete: if isValidId(channelId) && isValidId(uid) && (isAdmin() || isChatModerator(channelId));
       }
 
-      // Ephemeral typing indicators are handled client-side (BroadcastChannel); zero DB writes allowed
       match /typing/{uid} {
         allow read, write: if false;
       }
     }
 
-    // 13. Custom Uploaded Stickers (PNG/WebP validated server-side <= 512x512, <= 512KB)
+    // 13. Custom Uploaded Stickers
     match /custom_stickers/{stickerId} {
       allow get: if isValidId(stickerId) && isApprovedMember();
       allow list: if isApprovedMember();
@@ -1455,7 +1466,7 @@ service cloud.firestore {
       allow delete: if isValidId(stickerId) && (isAdmin() || existing().uploadedBy == request.auth.uid);
     }
 
-    // 14. Site Branding Settings (public read for non-PII name/logo; Admin-only write)
+    // 14. Site Branding Settings
     match /site_settings/{settingId} {
       allow get: if settingId == 'branding';
       allow list: if false;
@@ -1467,7 +1478,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 15. Leave Requests (owner creates/reads own; Admin reads all and performs atomic approve/reject)
+    // 15. Leave Requests
     match /leave_requests/{leaveId} {
       allow get: if isValidId(leaveId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
       allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
@@ -1518,7 +1529,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(reportId);
     }
 
-    // 17. Management Incident / Behavior Alerts (strict audience scoping; regular members NEVER read)
+    // 17. Management Incident / Behavior Alerts
     match /admin_incidents/{incidentId} {
       allow get: if isValidId(incidentId) && (
         isAdmin() ||
@@ -1549,7 +1560,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(incidentId);
     }
 
-    // 18. Member Reporting / Whistleblowing Box (create-only for members; Global Admins ONLY read/manage)
+    // 18. Member Reporting / Whistleblowing Box
     match /member_reports/{reportId} {
       allow get: if isValidId(reportId) && (
         canAccessExecutive() ||
@@ -1609,7 +1620,7 @@ service cloud.firestore {
       }
     }
 
-    // 20. Private 1-on-1 Direct Messaging (STRICTLY participants only; zero spying)
+    // 20. Private 1-on-1 Direct Messaging
     match /dm_threads/{threadId} {
       allow get: if isValidId(threadId) && isSignedIn() && (resource == null || request.auth.uid in existing().participants);
       allow list: if isSignedIn() && request.auth.uid in resource.data.participants;
@@ -1660,7 +1671,7 @@ service cloud.firestore {
       }
     }
 
-    // 21. Portal Gamification & Ideas Review Committee Config (readable by approved members; Primary Admins ONLY write)
+    // 21. Portal Gamification & Ideas Review Committee Config
     match /portal_config/{configId} {
       allow get: if configId in ['engagement', 'idea_committee', 'ideas_review_board'] && (isAdmin() || isApprovedMember());
       allow list: if false;
@@ -1675,7 +1686,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 22. Pre-Aggregated Monthly Analytics Rollups (Primary Admins ONLY read; strictly bounded +1 increments on write)
+    // 22. Pre-Aggregated Monthly Analytics Rollups
     match /analytics_rollups/{monthKey} {
       allow get: if isAdmin() && monthKey.matches('^\\d{4}-\\d{2}$');
       allow list: if isAdmin();
@@ -1688,7 +1699,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 23. Idea Drafts (private per-author workspace, synced with localStorage)
+    // 23. Idea Drafts
     match /idea_drafts/{draftId} {
       allow get: if isValidId(draftId) && (isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
       allow list: if isSignedIn() && (isAdmin() || resource.data.authorId == request.auth.uid);
@@ -1708,7 +1719,7 @@ service cloud.firestore {
       allow delete: if isValidId(draftId) && (isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
     }
 
-    // 24. Shared Custom Avatar Accessories (transparent PNG/WebP with default anchor/scale/offset/rotation)
+    // 24. Shared Custom Avatar Accessories
     match /avatar_accessories/{accessoryId} {
       allow get: if isValidId(accessoryId) && (isAdmin() || isApprovedMember());
       allow list: if isAdmin() || isApprovedMember();

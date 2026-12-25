@@ -107,14 +107,15 @@ export const ProfileView: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setEditError('');
+    const cleanedPhotoInput = photoURL.trim();
     const parsed = profileEditSchema.safeParse({
       fullName,
-      ...(isAdmin ? { title } : {}),
+      title: title.trim(),
       phoneCountryCode,
       phoneLocal,
       emergencyPhoneCountryCode: emergencyPhoneLocal.trim() ? emergencyPhoneCountryCode : '',
       emergencyPhoneLocal: emergencyPhoneLocal.trim(),
-      ...(photoDirty ? { photoURL: photoURL.trim() } : {}),
+      ...(photoDirty ? { photoURL: cleanedPhotoInput } : {}),
     });
     if (!parsed.success) {
       setEditError(parsed.error.issues[0]?.message || 'تحقق من الحقول المدخلة.');
@@ -123,7 +124,7 @@ export const ProfileView: React.FC = () => {
     setSaving(true);
     const res = await updateMyProfile({
       fullName: parsed.data.fullName,
-      ...(isAdmin && parsed.data.title ? { title: parsed.data.title } : {}),
+      title: parsed.data.title || title.trim(),
       phoneCountryCode: parsed.data.phoneCountryCode,
       phoneLocal: parsed.data.phoneLocal,
       emergencyPhoneCountryCode: parsed.data.emergencyPhoneCountryCode,
@@ -403,25 +404,16 @@ export const ProfileView: React.FC = () => {
                 <label htmlFor="prof-job-title" className="block text-xs font-semibold text-zinc-300 mb-1.5">
                   {pickText(lang, 'المسمى الوظيفي', 'Job Title')}
                 </label>
-                {isAdmin ? (
-                  <input
-                    id="prof-job-title"
-                    type="text"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    maxLength={80}
-                    placeholder={pickText(lang, 'مثال: المدير العام / سوبر أدمن', 'e.g., Managing Director / Super Admin')}
-                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-[#630404]/45 text-sm text-white focus:border-[#630404]"
-                    required
-                  />
-                ) : (
-                  <div className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A]/60 border border-white/[0.06] text-sm text-zinc-400">
-                    {currentUser.title}{' '}
-                    <span className="text-[11px] text-zinc-500">
-                      {pickText(lang, '(تعديل المسمى من صلاحيات الإدارة)', '(Edited by Admin only)')}
-                    </span>
-                  </div>
-                )}
+                <input
+                  id="prof-job-title"
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  maxLength={80}
+                  placeholder={pickText(lang, 'مثال: مصمم إبداعي / كاتب محتوى / مدير مشروع', 'e.g., Creative Designer / Content Writer / Project Lead')}
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-[#630404]/45 text-sm text-white focus:border-[#630404]"
+                  required
+                />
               </div>
 
               <div>
@@ -505,15 +497,15 @@ export const ProfileView: React.FC = () => {
                 </div>
                 <input
                   id="prof-photo"
-                  type="url"
+                  type="text"
                   dir="ltr"
                   value={photoURL}
                   onChange={(e) => {
                     setPhotoURL(e.target.value);
                     setPhotoDirty(true);
                   }}
-                  maxLength={1000}
-                  placeholder="https://example.com/avatar.jpg"
+                  maxLength={260000}
+                  placeholder={pickText(lang, 'رابط الصورة (HTTPS) أو بيانات Base64', 'https://example.com/avatar.jpg or Base64 data URL')}
                   className={`w-full px-3.5 py-2.5 rounded-lg bg-[#14141A] border border-white/[0.1] text-sm text-white ${
                     isEn ? 'text-left' : 'text-right'
                   } font-mono focus:border-[#630404]`}
